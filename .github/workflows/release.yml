@@ -190,9 +190,10 @@ jobs:
 
   flatpak:
     name: Flatpak bundle (${{ matrix.arch }})
-    needs: test
+    # Packs the tarball the `build` job made; nothing is compiled again.
+    needs: [test, build]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -206,14 +207,21 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Cache Flatpak runtimes and build state
+      - uses: actions/download-artifact@v8
+        with:
+          name: orf-${{ matrix.arch }}-unknown-linux-gnu
+          path: dist
+
+      - name: Extract the release tarball
+        run: |
+          mkdir -p dist/bin
+          tar -xzf "dist/orf-${VERSION}-${{ matrix.arch }}-unknown-linux-gnu.tar.gz" -C dist/bin --strip-components=1
+
+      - name: Cache Flatpak runtimes
         uses: actions/cache@v6
         with:
-          path: |
-            ~/.local/share/flatpak
-            .flatpak-builder
-          key: flatpak-${{ matrix.arch }}-25.08-${{ hashFiles('packaging/*', 'Cargo.lock') }}
-          restore-keys: flatpak-${{ matrix.arch }}-25.08-
+          path: ~/.local/share/flatpak
+          key: flatpak-${{ matrix.arch }}-25.08
 
       - name: Install Flatpak tooling
         run: |
@@ -221,8 +229,7 @@ jobs:
           sudo apt-get install -y flatpak flatpak-builder
           flatpak remote-add --if-not-exists --user flathub https://flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y --noninteractive --or-update flathub \
-            org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08 \
-            org.freedesktop.Sdk.Extension.rust-stable//25.08
+            org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08
 
       - name: Build bundle
         run: |
@@ -246,9 +253,10 @@ jobs:
 
   image:
     name: Container image
-    needs: test
+    # Packs the `orfd` of both tarballs; no compile and no emulation (the Dockerfile only copies).
+    needs: [test, build]
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: write
@@ -257,7 +265,22 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: docker/setup-qemu-action@v3
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: orf-*-unknown-linux-gnu
+          path: dist
+          merge-multiple: true
+
+      - name: Lay out the image context
+        run: |
+          set -euo pipefail
+          for pair in amd64:x86_64 arm64:aarch64; do
+            arch=${pair%%:*} target=${pair#*:}
+            mkdir -p "dist/image/${arch}"
+            tar -xzf "dist/orf-${VERSION}-${target}-unknown-linux-gnu.tar.gz" -C "dist/image/${arch}" \
+              --strip-components=1 "orf-${VERSION}-${target}-unknown-linux-gnu/orfd"
+          done
+          mkdir -p dist/image/app/downloads
 
       - uses: docker/setup-buildx-action@v3
 
@@ -271,7 +294,8 @@ jobs:
 
       - uses: docker/build-push-action@v6
         with:
-          context: .
+          context: dist/image
+          file: packaging/Dockerfile.release
           platforms: linux/amd64,linux/arm64
           push: ${{ startsWith(github.ref, 'refs/tags/') }}
           tags: |
@@ -281,8 +305,7 @@ jobs:
   release:
     name: Publish
     if: startsWith(github.ref, 'refs/tags/')
-    # The image (arm64 under QEMU) takes over an hour; the release does not wait for it.
-    needs: [test, build, flatpak]
+    needs: [test, build, flatpak, image]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

@@ -1,13 +1,11 @@
-# Build: flatpak-builder --user --install --force-clean build-dir packaging/io.github.m0rf30.Orf.yml
-# Needs the org.freedesktop.Sdk and the Sdk.Extension.rust-stable 25.08 flatpaks.
-# After changing Cargo.lock, run packaging/gen-sources.sh to refresh cargo-sources.json.
-# Only the desktop app (`orf`) is built; the daemon (`orfd`) and the web UI are not part of the Flatpak.
+# Packs the release tarball's `orf` into a Flatpak; nothing is compiled here.
+# CI extracts orf-VERSION-<arch>-unknown-linux-gnu.tar.gz into dist/bin and runs:
+#   flatpak-builder --user --install --force-clean build-dir packaging/io.github.m0rf30.Orf.yml
+# Locally, extract a release tarball (or `target/release/orf` plus `resources/`) the same way.
 app-id: io.github.m0rf30.Orf
 runtime: org.freedesktop.Platform
 runtime-version: '25.08'
 sdk: org.freedesktop.Sdk
-sdk-extensions:
-  - org.freedesktop.Sdk.Extension.rust-stable
 command: orf
 
 finish-args:
@@ -32,30 +30,16 @@ finish-args:
   # Single-instance activation and slsk:// links (D-Bus activation).
   - --own-name=io.github.m0rf30.Orf
 
-build-options:
-  append-path: /usr/lib/sdk/rust-stable/bin
-  env:
-    CARGO_HOME: /run/build/orf/cargo
-    CARGO_NET_OFFLINE: 'true'
-
 modules:
   - name: orf
     buildsystem: simple
     build-commands:
-      - cargo --offline fetch --manifest-path Cargo.toml --locked
-      # The desktop binary with its default `gui` feature, as in the release tarballs.
-      - cargo --offline build --release --locked -p orf
-      - install -Dm755 target/release/orf -t /app/bin
+      - install -Dm755 orf -t /app/bin
       - install -Dm644 resources/io.github.m0rf30.Orf.desktop -t /app/share/applications
       - install -Dm644 resources/io.github.m0rf30.Orf.metainfo.xml -t /app/share/metainfo
       - install -Dm644 resources/icons/hicolor/scalable/apps/io.github.m0rf30.Orf.svg -t /app/share/icons/hicolor/scalable/apps
       - install -Dm644 resources/icons/hicolor/symbolic/apps/io.github.m0rf30.Orf-symbolic.svg -t /app/share/icons/hicolor/symbolic/apps
+      - install -Dm644 LICENSE -t /app/share/licenses/io.github.m0rf30.Orf
     sources:
       - type: dir
-        path: ..
-        skip:
-          - .git
-          - target
-          - packaging
-          - crates/orf-web/dist
-      - cargo-sources.json
+        path: ../dist/bin

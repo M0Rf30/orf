@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: 2026 Gianluca Boiano
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The release image: packs the `orfd` of the release tarballs (glibc, web UI embedded); nothing
+# is compiled, so every platform builds without emulation. CI lays the context out as
+#   dist/image/amd64/orfd, dist/image/arm64/orfd, dist/image/app/downloads/
+# The root Dockerfile builds the same image from source.
+FROM gcr.io/distroless/cc-debian13:nonroot
+ARG TARGETARCH
+COPY --chmod=755 ${TARGETARCH}/orfd /orfd
+COPY --chown=65532:65532 app /app
+ENV SLSKD_APP_DIR=/app \
+    SLSKD_HTTP_PORT=5030 \
+    ORF_LISTEN_PORT=50300 \
+    ORF_DOWNLOAD_DIR=/app/downloads
+# 5030: HTTP API. 5031: HTTPS (behind a reverse proxy; the daemon speaks plain HTTP). 50300: peers.
+EXPOSE 5030 5031 50300
+VOLUME /app
+ENTRYPOINT ["/orfd"]
