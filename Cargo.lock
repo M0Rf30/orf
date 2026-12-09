@@ -5101,7 +5101,7 @@ dependencies = [
 
 [[package]]
 name = "orf"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "clap",
  "orf-api",
@@ -5129,7 +5129,7 @@ dependencies = [
 
 [[package]]
 name = "orf-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "dirs 7.0.0",
  "getrandom 0.3.4",
@@ -5154,7 +5154,7 @@ dependencies = [
 
 [[package]]
 name = "orf-server"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -5190,7 +5190,7 @@ dependencies = [
 
 [[package]]
 name = "orf-ui"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chrono",
  "dirs 7.0.0",
@@ -5221,14 +5221,14 @@ dependencies = [
 
 [[package]]
 name = "orf-web"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "orf-ui",
 ]
 
 [[package]]
 name = "orfd"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "orf-core",
  "orf-server",
