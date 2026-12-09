@@ -3,9 +3,11 @@ name: Pages
 # The browser build of orf on GitHub Pages: the "connect to your orfd" screen. The daemon must
 # allow the Pages origin (CORS) and be reachable over HTTPS.
 
-# Manual only while the repository is private: the account's plan has no Pages for private
-# repositories. Restore the `push` trigger on `main` when the repository goes public.
 on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
   workflow_dispatch:
 
 permissions:
