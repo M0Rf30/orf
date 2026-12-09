@@ -19,7 +19,9 @@ RUN apk add --no-cache build-base cmake perl git
 WORKDIR /src
 COPY . .
 COPY --from=web /src/crates/orf-web/dist crates/orf-web/dist
-ENV CARGO_NET_GIT_FETCH_WITH_CLI=true RUSTFLAGS="-C target-feature=+crt-static"
+# musl targets link statically by default; a global `+crt-static` RUSTFLAGS would also hit
+# proc-macro crates, which the musl host cannot build as dylibs.
+ENV CARGO_NET_GIT_FETCH_WITH_CLI=true
 RUN cargo build --release --locked -p orfd \
  && mkdir -p /out/app/downloads \
  && cp target/release/orfd /out/orfd \
