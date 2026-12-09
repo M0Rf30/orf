@@ -1,0 +1,61 @@
+# Build: flatpak-builder --user --install --force-clean build-dir packaging/io.github.m0rf30.Orf.yml
+# Needs the org.freedesktop.Sdk and the Sdk.Extension.rust-stable 25.08 flatpaks.
+# After changing Cargo.lock, run packaging/gen-sources.sh to refresh cargo-sources.json.
+# Only the desktop app (`orf`) is built; the daemon (`orfd`) and the web UI are not part of the Flatpak.
+app-id: io.github.m0rf30.Orf
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: orf
+
+finish-args:
+  # Window system: gpui-ce renders through Vulkan/GL on Wayland, with an X11 fallback.
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  # The Soulseek server and the peers.
+  - --share=network
+  # Downloads land in the XDG download folder; the music folder is read for sharing.
+  # Other folders and single files come through the file chooser portal.
+  - --filesystem=xdg-download
+  - --filesystem=xdg-music:ro
+  # Desktop notifications.
+  - --talk-name=org.freedesktop.Notifications
+  # System tray icon (StatusNotifierItem; the item name carries the pid).
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --own-name=org.kde.*
+  # Saved credentials (Secret Service).
+  - --talk-name=org.freedesktop.secrets
+  # Single-instance activation and slsk:// links (D-Bus activation).
+  - --own-name=io.github.m0rf30.Orf
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/orf/cargo
+    CARGO_NET_OFFLINE: 'true'
+
+modules:
+  - name: orf
+    buildsystem: simple
+    build-commands:
+      - cargo --offline fetch --manifest-path Cargo.toml --locked
+      # The desktop binary with its default `gui` feature, as in the release tarballs.
+      - cargo --offline build --release --locked -p orf
+      - install -Dm755 target/release/orf -t /app/bin
+      - install -Dm644 resources/io.github.m0rf30.Orf.desktop -t /app/share/applications
+      - install -Dm644 resources/io.github.m0rf30.Orf.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 resources/icons/hicolor/scalable/apps/io.github.m0rf30.Orf.svg -t /app/share/icons/hicolor/scalable/apps
+      - install -Dm644 resources/icons/hicolor/symbolic/apps/io.github.m0rf30.Orf-symbolic.svg -t /app/share/icons/hicolor/symbolic/apps
+    sources:
+      - type: dir
+        path: ..
+        skip:
+          - .git
+          - target
+          - packaging
+          - crates/orf-web/dist
+      - cargo-sources.json

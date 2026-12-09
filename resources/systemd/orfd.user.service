@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: 2026 Gianluca Boiano
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# User service. Packages install it to /usr/lib/systemd/user as orfd.service; by hand: copy it to
+# ~/.config/systemd/user/orfd.service, then `systemctl --user enable --now orfd`.
+# Settings: ~/.config/orf/orf.toml and ~/.config/orf/slskd.yml (see docs/usage/daemon.md).
+[Unit]
+Description=orf daemon (Soulseek client with a slskd-compatible API)
+Documentation=https://github.com/M0Rf30/orf
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/orfd
+Restart=on-failure
+RestartForceExitStatus=75
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=default.target
