@@ -1,0 +1,78 @@
+[workspace]
+members = ["crates/orf-core", "crates/orf-api", "crates/orf-server", "crates/orfd", "crates/orf-ui", "crates/orf-web", "crates/orf"]
+# Plain `cargo test`/`clippy`/`build` at the root cover every crate.
+default-members = ["crates/orf-core", "crates/orf-api", "crates/orf-server", "crates/orfd", "crates/orf-ui", "crates/orf-web", "crates/orf"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/M0Rf30/orf"
+
+# One set of pins for every crate.
+[workspace.dependencies]
+orf-api = { path = "crates/orf-api" }
+orf-core = { path = "crates/orf-core" }
+orf-server = { path = "crates/orf-server" }
+orf-ui = { path = "crates/orf-ui" }
+
+# The protocol library: the M0Rf30 fork, branch `orf` (see
+# docs/development/soulseek-rs-fork.md). The exact commit is pinned in
+# Cargo.lock; `cargo update -p soulseek-rs-lib` moves it.
+soulseek-rs-lib = { git = "https://github.com/M0Rf30/soulseek-rs", branch = "orf" }
+
+# The state database. `bundled` builds SQLite from source, so no system library is needed.
+rusqlite = { version = "0.43", features = ["bundled"] }
+
+# Audio properties of shared files (every format Symphonia reads). GPL-3.0-or-later, like orf.
+tagcore = { git = "https://github.com/M0Rf30/tagcore", tag = "v0.1.1" }
+# Share directory watcher (the version aulos pins).
+notify = "9"
+regex = "1"
+# GeoIP lookups in a DB-IP Lite country database, for the upload geo-block.
+maxminddb = "0.33"
+# UPnP-IGD port mapping.
+igd-next = "0.18"
+unicode-general-category = "1"
+# slskd's settings file.
+yaml_serde = "0.10"
+
+tokio = { version = "1", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+thiserror = "2"
+dirs = "7"
+tracing = "0.1"
+clap = { version = "4", features = ["derive", "env"] }
+
+# The interface toolkit: gpui-ce 0.3.0, the version aulos and emporio pin.
+gpui = { package = "gpui-ce", version = "0.3.0" }
+gpui_platform = { package = "gpui_ce_platform", version = "0.3.0" }
+# Text input element (selection, clipboard, IME, caret).
+gpui_ce_elements = "0.3.0"
+i18n-embed = { version = "0.16", features = ["fluent-system"] }
+i18n-embed-fl = "0.10"
+rust-embed = { version = "8", features = ["debug-embed"] }
+
+# gpui-ce 0.3.0 renders with wgpu 29. This branch of the M0Rf30/gpui-ce fork is the published
+# `gpui_ce_wgpu` 0.3.0 moved to wgpu 31, the wgpu the other M0Rf30 apps (aulos) share, so one
+# GPU stack serves them all. Drop it once gpui-ce releases on wgpu 31.
+[patch.crates-io]
+gpui_ce_wgpu = { git = "https://github.com/M0Rf30/gpui-ce", rev = "95c4afa554ed8f0d071a19b88fd3affc04af5a03" }
+gpui_ce_mobile = { git = "https://github.com/M0Rf30/gpui-ce", rev = "95c4afa554ed8f0d071a19b88fd3affc04af5a03" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_lifetimes = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+opt-level = "s"
+strip = "symbols"

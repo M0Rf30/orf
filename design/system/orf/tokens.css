@@ -1,0 +1,213 @@
+/* ─────────────────────────────────────────────────────────────────────────
+ * design/system/orf/tokens.css
+ *
+ * orf: Soulseek client, daemon and streamer on gpui-ce (desktop + wasm).
+ * Base: a blend of OpenDesign's `spotify` (music-first density, album-led
+ * rows, near-black cocoon) and `warm-editorial` (paper light theme, serif
+ * display, terracotta-style single accent, "never pure black/white").
+ * Identity: the *descent*. Warm underworld-black surfaces, one brass accent
+ * (the lyre string), a serif for music titles, a sans for data.
+ *
+ * Rules these tokens encode:
+ *   - brass (--accent) is reserved for "the string": things in motion on the
+ *     wire (progress, buffer, pipeline), the active nav mark, the one primary
+ *     button. Everything else is warm neutral.
+ *   - hue otherwise only for state (success / warn / danger / remote).
+ *   - two themes, identical roles: dark ("night", default) and light ("paper").
+ *
+ * These names are the contract for the gpui-ce theme struct: one field per
+ * custom property, same name in snake_case (see DESIGN.md §10).
+ * ─────────────────────────────────────────────────────────────────── */
+
+@font-face { font-family: "Geist"; font-weight: 400; src: url("fonts/Geist-Regular.ttf") format("truetype"); }
+@font-face { font-family: "Geist"; font-weight: 500; src: url("fonts/Geist-Medium.ttf") format("truetype"); }
+@font-face { font-family: "Geist"; font-weight: 600; src: url("fonts/Geist-SemiBold.ttf") format("truetype"); }
+@font-face { font-family: "Geist"; font-weight: 700; src: url("fonts/Geist-Bold.ttf") format("truetype"); }
+@font-face { font-family: "Geist Mono"; font-weight: 500; src: url("fonts/GeistMono-Medium.ttf") format("truetype"); }
+@font-face { font-family: "Geist Mono"; font-weight: 600; src: url("fonts/GeistMono-SemiBold.ttf") format("truetype"); }
+@font-face { font-family: "Fraunces"; font-weight: 450; font-style: normal; src: url("fonts/Fraunces-450.ttf") format("truetype"); }
+@font-face { font-family: "Fraunces"; font-weight: 600; font-style: normal; src: url("fonts/Fraunces-600.ttf") format("truetype"); }
+@font-face { font-family: "Fraunces"; font-weight: 450; font-style: italic; src: url("fonts/Fraunces-Italic-450.ttf") format("truetype"); }
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* ─── Surface: "night", warm underworld black, luminance-stepped ── */
+  --bg:          #0c0a09;   /* window canvas, gaps between panels */
+  --panel:       #131009;   /* panel bodies: tables, lists, chat */
+  --surface:     #1a1612;   /* toolbars, inputs, rail, status bar */
+  --surface-2:   #231e19;   /* row hover, menus, popovers */
+  --surface-3:   #2d2721;   /* pressed, selection when unfocused */
+  --overlay:     rgba(8, 6, 4, 0.66);
+
+  /* ─── Foreground ───────────────────────────────────────────────── */
+  --fg:    #f4ede3;          /* titles, primary values */
+  --fg-2:  #d6cbbd;          /* body, table cells */
+  --muted: #a39786;          /* labels, secondary metadata (6.6:1 on panel) */
+  --meta:  #9a8f7e;          /* timestamps, units, disabled (4.5:1+ on every surface) */
+
+  /* ─── Border ───────────────────────────────────────────────────── */
+  --border:        rgba(255, 236, 210, 0.09);
+  --border-soft:   rgba(255, 236, 210, 0.05);
+  --border-strong: rgba(255, 236, 210, 0.17);
+
+  /* ─── Accent: brass, the lyre string ───────────────────────────── */
+  --accent:        #d9a441;  /* string fill, primary button, active mark */
+  --accent-fg:     #e8b95a;  /* accent as text/icon on dark */
+  --accent-on:     #1b1204;  /* text on an accent fill (9.2:1) */
+  --accent-hover:  #ebba5e;
+  --accent-tint:   rgba(217, 164, 65, 0.13);  /* selection, now-playing row */
+  --accent-tint-2: rgba(217, 164, 65, 0.24);  /* selection under focus */
+  --string-track:  rgba(255, 236, 210, 0.13); /* the unplayed/undownloaded string */
+
+  /* ─── Semantic (always paired with an icon or word) ────────────── */
+  --success: #86bb6c;        /* delivered, free slot, buddy online */
+  --warn:    #ee8f4d;        /* queued remotely, retrying, slow */
+  --danger:  #f0706a;        /* failed, banned, refused */
+  --remote:  #84aecb;        /* "Styx": waiting on the other side (remote queue) */
+  --success-tint: rgba(134, 187, 108, 0.14);
+  --warn-tint:    rgba(238, 143, 77, 0.15);
+  --danger-tint:  rgba(240, 112, 106, 0.15);
+  --remote-tint:  rgba(132, 174, 203, 0.15);
+
+  /* ─── Quality tiers (luminance, not hue) ───────────────────────── */
+  --q-lossless-bg: var(--accent-tint-2);
+  --q-lossless-fg: var(--accent-fg);
+  --q-high-bg:     var(--surface-3);
+  --q-high-fg:     var(--fg-2);
+  --q-low-fg:      var(--meta);
+
+  /* ─── Chat roles ───────────────────────────────────────────────── */
+  --chat-self:   #e8b95a;
+  --chat-op:     #86bb6c;
+  --chat-buddy:  #c9a8e6;
+  --chat-system: var(--meta);
+  --chat-mention-tint: rgba(217, 164, 65, 0.16);
+
+  /* ─── Cover placeholder pair (folder without art) ──────────────── */
+  --cover-a: #2d2721;
+  --cover-b: #1a1612;
+
+  /* ─── Shadow (popovers, dialogs only) ──────────────────────────── */
+  --shadow-pop:    0 12px 32px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 236, 210, 0.08);
+  --shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 236, 210, 0.10);
+  --focus-ring:    0 0 0 2px var(--bg), 0 0 0 4px var(--accent-fg);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  /* ─── Surface: "paper", warm parchment, never #fff ─────────────── */
+  --bg:          #e6dccb;
+  --panel:       #f8f3ea;
+  --surface:     #f0e9db;
+  --surface-2:   #e8dfcd;
+  --surface-3:   #ddd2bd;
+  --overlay:     rgba(40, 28, 14, 0.42);
+
+  --fg:    #1d1812;
+  --fg-2:  #3b3329;
+  --muted: #574d40;          /* 7.4:1 on panel */
+  --meta:  #655a4b;          /* 5.4:1 on panel */
+
+  --border:        rgba(60, 40, 14, 0.14);
+  --border-soft:   rgba(60, 40, 14, 0.08);
+  --border-strong: rgba(60, 40, 14, 0.26);
+
+  --accent:        #b27a14;
+  --accent-fg:     #84560a;  /* 5.9:1 on panel */
+  --accent-on:     #1d1812;
+  --accent-hover:  #9a680c;
+  --accent-tint:   rgba(178, 122, 20, 0.12);
+  --accent-tint-2: rgba(178, 122, 20, 0.22);
+  --string-track:  rgba(60, 40, 14, 0.16);
+
+  --success: #2f6a1f;
+  --warn:    #964513;
+  --danger:  #b3322b;
+  --remote:  #2f6389;
+  --success-tint: rgba(47, 106, 31, 0.12);
+  --warn-tint:    rgba(150, 69, 19, 0.12);
+  --danger-tint:  rgba(179, 50, 43, 0.11);
+  --remote-tint:  rgba(47, 99, 137, 0.11);
+
+  --q-lossless-bg: var(--accent-tint-2);
+  --q-lossless-fg: var(--accent-fg);
+  --q-high-bg:     var(--surface-3);
+  --q-high-fg:     var(--fg-2);
+  --q-low-fg:      var(--meta);
+
+  --chat-self:   #84560a;
+  --chat-op:     #3d7a2b;
+  --chat-buddy:  #7a4aa6;
+  --chat-system: var(--meta);
+  --chat-mention-tint: rgba(178, 122, 20, 0.16);
+
+  --cover-a: #ddd2bd;
+  --cover-b: #cfc2aa;
+
+  --shadow-pop:    0 10px 28px rgba(60, 40, 14, 0.22), 0 0 0 1px rgba(60, 40, 14, 0.12);
+  --shadow-dialog: 0 24px 56px rgba(60, 40, 14, 0.30), 0 0 0 1px rgba(60, 40, 14, 0.14);
+  --focus-ring:    0 0 0 2px var(--panel), 0 0 0 4px var(--accent-fg);
+}
+
+/* ─── Theme-independent ─────────────────────────────────────────── */
+:root {
+  /* Fonts. gpui family names; Fraunces/Geist are bundled static instances. */
+  --font-ui:      "Geist", system-ui, sans-serif;
+  --font-display: "Fraunces", "Source Serif 4", Georgia, serif;
+  --font-mono:    "Geist Mono", ui-monospace, monospace;
+  --ui-features:  "tnum" 1, "zero" 0, "ss01" 0;   /* tabular figures everywhere */
+  --mono-features: "zero" 1;
+
+  /* Type scale (px). Dense desktop; the phone layout bumps UI to 15. */
+  --text-micro: 11px;  /* caps labels, badges */
+  --text-xs:    12px;  /* table meta */
+  --text-sm:    13px;  /* table cells, UI default */
+  --text-base:  14px;  /* inputs, chat, body */
+  --text-md:    16px;  /* group titles (serif) */
+  --text-lg:    20px;  /* page titles (serif) */
+  --text-xl:    28px;  /* empty states, connect screen (serif) */
+  --text-2xl:   40px;  /* now-playing title (serif) */
+
+  --w-regular: 400;
+  --w-medium:  500;
+  --w-strong:  600;
+
+  /* Spacing: 4px grid */
+  --space-1: 4px;  --space-2: 8px;  --space-3: 12px;
+  --space-4: 16px; --space-5: 24px; --space-6: 32px; --space-7: 48px;
+
+  /* Radius */
+  --radius-xs:  3px;   /* badges */
+  --radius-sm:  5px;   /* buttons, inputs, rows */
+  --radius-md:  8px;   /* cards, popovers */
+  --radius-lg:  12px;  /* dialogs, covers */
+  --radius-full: 999px;
+
+  /* Metrics */
+  --h-titlebar: 44px;
+  --h-tabs:     34px;
+  --h-toolbar:  44px;
+  --h-status:   26px;
+  --h-row:      28px;   /* dense transfer/result row */
+  --h-row-group:36px;   /* folder group header */
+  --h-control:  28px;
+  --h-control-touch: 44px;
+  --w-rail:     208px;
+  --w-rail-collapsed: 52px;
+  --w-buddies:  248px;
+
+  /* The string */
+  --string-w:    2px;     /* progress line thickness (rows) */
+  --string-w-lg: 4px;     /* stream buffer, pipeline */
+  --bead:        10px;    /* playhead / head-of-string bead */
+
+  /* Motion (animation-discipline: state change only, never ambient) */
+  --dur-fast:   100ms;
+  --dur-base:   150ms;
+  --dur-enter:  220ms;
+  --dur-pluck:  320ms;   /* the single "pluck" on completion */
+  --ease-out:   cubic-bezier(0.2, 0.7, 0.2, 1);
+}

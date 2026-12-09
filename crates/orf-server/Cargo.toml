@@ -1,0 +1,58 @@
+[package]
+name = "orf-server"
+description = "The orf daemon's HTTP API: native /api/orf/v1 and slskd-compatible /api/v0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+orf-api.workspace = true
+orf-core.workspace = true
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "ws", "matched-path", "original-uri"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "net", "process", "fs", "signal"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+serde.workspace = true
+serde_json.workspace = true
+yaml_serde.workspace = true
+toml.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+base64 = "0.22"
+hmac = "0.12"
+sha2 = "0.10"
+sha1 = "0.10"
+subtle = "2"
+ipnet = "2"
+uuid = { version = "1", features = ["v4"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+getrandom = "0.3"
+md-5 = "0.10"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry"] }
+# The web UI, packed by build.rs, and its brotli decoder for clients that do not take `br`.
+rust-embed = { workspace = true, features = ["interpolate-folder-path"] }
+brotli-decompressor = "6"
+
+[build-dependencies]
+brotli = "9"
+
+[dev-dependencies]
+http-body-util = "0.1"
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
+openapiv3 = "2"
+tokio = { workspace = true, features = ["macros", "rt", "time", "rt-multi-thread"] }
+orf-api = { workspace = true, features = ["client"] }
+opensubsonic = { git = "https://github.com/M0Rf30/opensubsonic-rs.git", tag = "v0.7.1" }
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_lifetimes = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"

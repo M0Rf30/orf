@@ -1,0 +1,84 @@
+# cargo-deny configuration
+# See: https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+# The engine and the CLI are native; the browser build (wasm32) only gets orf-api and the UI.
+targets = [
+    { triple = "x86_64-unknown-linux-gnu" },
+    { triple = "aarch64-unknown-linux-gnu" },
+    { triple = "x86_64-pc-windows-msvc" },
+    { triple = "aarch64-apple-darwin" },
+    { triple = "x86_64-apple-darwin" },
+]
+all-features = true
+
+[advisories]
+version = 2
+# Vulnerabilities always fail. "Unmaintained" and "unsound" notices only count for crates we
+# depend on directly: transitive ones have no fix on our side.
+unmaintained = "workspace"
+unsound = "workspace"
+yanked = "warn"
+ignore = [
+    # chrono formats local times for the desktop window. Its replacements read the local UTC
+    # offset only from a single thread, which a GUI process is not; the advisory names no
+    # vulnerability.
+    "RUSTSEC-2026-0543",
+]
+
+[licenses]
+version = 2
+allow = [
+    "GPL-3.0-or-later",
+    # chromaprint-next (via tagcore)
+    "LGPL-2.1-or-later",
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    # xxhash-rust (via notify)
+    "BSL-1.0",
+    "0BSD",
+    "CC0-1.0",
+    "Unlicense",
+    "MPL-2.0",
+]
+confidence-threshold = 0.8
+exceptions = []
+
+[licenses.private]
+ignore = false
+registries = []
+
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+highlight = "all"
+workspace-default-features = "allow"
+external-default-features = "allow"
+allow = []
+deny = []
+skip = []
+skip-tree = []
+
+[sources]
+unknown-registry = "warn"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = [
+    # The protocol library fork (docs/development/soulseek-rs-fork.md)
+    "https://github.com/M0Rf30/soulseek-rs",
+    # The UI toolkit fork the desktop window is built on (patched in the workspace manifest)
+    "https://github.com/M0Rf30/gpui-ce",
+    # Audio properties for the share scanner, and what tagcore is built on
+    "https://github.com/M0Rf30/tagcore",
+    "https://github.com/M0Rf30/playcore",
+    "https://github.com/M0Rf30/Symphonia",
+    # The OpenSubsonic client the /rest facade tests run against (dev-dependency only)
+    "https://github.com/M0Rf30/opensubsonic-rs",
+    "https://github.com/attilagyorffy/chromaprint-next",
+]

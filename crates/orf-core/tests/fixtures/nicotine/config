@@ -1,0 +1,93 @@
+[server]
+server = ('server.slsknet.org', 2242)
+login = alice_example
+passw = not-a-real-password
+interface = 
+ctcpmsgs = False
+autosearch = ['autechre confield', 'burial untrue']
+autoreply = 
+portrange = (2234, 2239)
+upnp = True
+auto_connect_startup = True
+userlist = [['friend_one', 'met on a forum', False, False, False, '12/08/2026 01:15:25', 'flag_IT'], ['friend_two', '', True, True, True, 'Never seen', ''], ['friend_three', '', False, False, False, '', 'flag_NL']]
+banlist = []
+ignorelist = []
+ipignorelist = {}
+ipblocklist = {}
+autojoin = ['nicotine', 'indie']
+autoaway = 15
+away = False
+private_chatrooms = False
+
+[transfers]
+incompletedir = /home/user/.local/share/nicotine/incomplete
+downloaddir = /home/user/Downloads/nicotine
+uploaddir = /home/user/.local/share/nicotine/received
+usernamesubfolders = False
+shared = [('Music', '/home/user/Music')]
+buddyshared = []
+uploadbandwidth = 50
+uploadlimit = 1000
+uploadlimitalt = 100
+downloadlimit = 0
+downloadlimitalt = 100
+preferfriends = False
+useupslots = False
+uploadslots = 2
+afterfinish = 
+afterfolder = 
+fifoqueue = False
+usecustomban = False
+limitby = True
+customban = Banned, don't bother retrying
+usecustomgeoblock = False
+customgeoblock = Sorry, your country is blocked
+queuelimit = 10000
+filelimit = 100
+friendsnolimits = False
+groupdownloads = folder_grouping
+groupuploads = folder_grouping
+geoblock = False
+geoblockcc = ['']
+remotedownloads = True
+uploadallowed = 2
+autoclear_downloads = False
+autoclear_uploads = False
+rescanonstartup = True
+enablefilters = False
+downloadregexp = 
+downloadfilters = [['desktop.ini', 1], ['folder.jpg', 1], ['*.url', 1], ['thumbs.db', 1], ['albumart(_{........-....-....-....-............}_)?(_?(large|small))?\\.jpg', 0]]
+download_doubleclick = 2
+upload_doubleclick = 2
+downloadsexpanded = True
+uploadsexpanded = True
+trustedshared = []
+use_upload_speed_limit = unlimited
+use_download_speed_limit = unlimited
+reveal_buddy_shares = False
+reveal_trusted_shares = False
+
+[userinfo]
+descr = ''
+pic = 
+
+[searches]
+expand_searches = True
+group_searches = user_grouping
+maxresults = 150
+enable_history = True
+history = ['aphex twin', 'boards of canada roygbiv']
+enablefilters = False
+filters_visible = True
+defilter = ['', '', '', '', False, '', '', '']
+filtercc = []
+filterin = []
+filterout = []
+filtersize = []
+filterbr = ['=320', '>320']
+filtertype = ['audio', 'mpc', '.mpc', 'flac']
+search_results = True
+max_displayed_results = 1500
+min_search_chars = 3
+private_search_results = True
+filterlength = []

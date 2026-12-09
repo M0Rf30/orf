@@ -1,0 +1,49 @@
+[package]
+name = "orf-core"
+description = "The orf engine: Soulseek session, search and downloads, with no UI in its tree"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+orf-api.workspace = true
+soulseek-rs-lib.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time", "fs"] }
+serde.workspace = true
+toml.workspace = true
+thiserror.workspace = true
+dirs.workspace = true
+tracing.workspace = true
+serde_json.workspace = true
+rusqlite.workspace = true
+tagcore.workspace = true
+notify.workspace = true
+regex.workspace = true
+maxminddb.workspace = true
+igd-next.workspace = true
+unicode-general-category.workspace = true
+yaml_serde.workspace = true
+getrandom = "0.3"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
+
+# The engine lints from njMule: a library thread that panics takes a session down.
+# (Tests may use them, see clippy.toml.)
+[lints.rust]
+unsafe_code = "forbid"
+unused_lifetimes = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+
+[[bench]]
+name = "share_search"
+harness = false

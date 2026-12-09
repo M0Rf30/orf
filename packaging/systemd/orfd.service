@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 Gianluca Boiano
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# System service: install to /etc/systemd/system, copy orfd to /usr/bin, then
+#   useradd --system --home /var/lib/orf orf && systemctl enable --now orfd
+# Settings go in /etc/orf/orf.toml and /etc/orf/slskd.yml (see docs/usage/daemon.md).
+[Unit]
+Description=orf daemon (Soulseek client with a slskd-compatible API)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+User=orf
+Group=orf
+ExecStart=/usr/bin/orfd
+Environment=SLSKD_APP_DIR=/etc/orf
+Environment=ORF_DOWNLOAD_DIR=/var/lib/orf/downloads
+Environment=ORF_DATABASE=/var/lib/orf/orf.db
+StateDirectory=orf
+ConfigurationDirectory=orf
+# A restart asked through the API exits with 75.
+Restart=on-failure
+RestartForceExitStatus=75
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=/var/lib/orf /etc/orf
+
+[Install]
+WantedBy=multi-user.target

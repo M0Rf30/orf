@@ -1,0 +1,32 @@
+[package]
+name = "orf-api"
+description = "Wire types of orf and a typed async client of the daemon's API"
+version = "0.1.1"
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT OR Apache-2.0"
+repository.workspace = true
+keywords = ["soulseek", "orf", "api", "client", "p2p"]
+categories = ["api-bindings", "network-programming", "wasm"]
+
+[features]
+# The HTTP + WebSocket client. Native (tokio) and wasm32 (browser fetch + WebSocket).
+client = ["dep:reqwest", "dep:futures-util", "dep:tokio-tungstenite", "dep:gloo-net", "dep:web-sys"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+futures-util = { version = "0.3", default-features = false, optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls"], optional = true }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"], optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["json", "query"], optional = true }
+gloo-net = { version = "0.8", default-features = false, features = ["websocket"], optional = true }
+# The CSRF cookie of a login the page made.
+web-sys = { version = "0.3", features = ["Window", "Document", "HtmlDocument"], optional = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,77 @@
+name: Pages
+
+# The browser build of orf on GitHub Pages: the "connect to your orfd" screen. The daemon must
+# allow the Pages origin (CORS) and be reachable over HTTPS.
+
+# Manual only while the repository is private: the account's plan has no Pages for private
+# repositories. Restore the `push` trigger on `main` when the repository goes public.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Let a running deployment finish; only the newest queued run is kept.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+
+jobs:
+  build:
+    name: Build (wasm32)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm
+          cache-on-failure: true
+
+      - name: Install trunk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: trunk
+
+      # Trunk.toml (dist = "dist", public_url = "./") lives next to index.html; the relative URLs
+      # make the dist work under /orf/.
+      - name: Build web app
+        working-directory: crates/orf-web
+        # wasm-bindgen reads the `target_features` section that `strip` would drop; wasm-opt
+        # strips the bundle afterwards.
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: "false"
+        run: trunk build --release
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v6
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: crates/orf-web/dist
+
+  deploy:
+    name: Deploy
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

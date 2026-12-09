@@ -1,0 +1,8 @@
+[
+["peer_one", "music\\Enya\\Paint the Sky With Stars- The Best of Enya (1997)\\Enya - Paint the Sky With Stars- The Best of Enya - 16 - Boadicea.flac", "/home/user/Downloads/nicotine/Paint the Sky With Stars- The Best of Enya (1997)", "Finished", 18400025, 18400025, {"1": 208, "4": 44100, "5": 16}],
+["peer_one", "music\\Enya\\Paint the Sky With Stars- The Best of Enya (1997)\\Enya - Paint the Sky With Stars- The Best of Enya - 15 - The Memory of Trees.flac", "/home/user/Downloads/nicotine/Paint the Sky With Stars- The Best of Enya (1997)", "Finished", 24579931, 24579931, {"1": 259, "4": 44100, "5": 16}],
+["peer_one", "music\\Enya\\Paint the Sky With Stars- The Best of Enya (1997)\\Enya - Paint the Sky With Stars- The Best of Enya - 14 - On My Way Home.flac", "/home/user/Downloads/nicotine/Paint the Sky With Stars- The Best of Enya (1997)", "Finished", 23271330, 23271330, {"1": 218, "4": 44100, "5": 16}],
+["peer_two", "music\\Demo\\song.mp3", "/home/user/Downloads/nicotine/Demo", "Paused", 5000000, 1200000, {"0": 192, "1": 240, "2": 0}],
+["peer_two", "music\\Demo\\old.mp3", "/home/user/Downloads/nicotine/Demo", "Connection timeout", 3000000, 0, "256 (vbr)", "0:03:25"],
+["peer_one", "music\\Demo\\gone.mp3", "/home/user/Downloads/nicotine/Demo", "Filtered", 1000, 0, {}]
+]

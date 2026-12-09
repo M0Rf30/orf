@@ -1,0 +1,245 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  # Full debuginfo for the gpui tree fills the runner's disk and crashes ld (SIGBUS);
+  # line tables keep backtraces useful.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  # The Nicotine+ release the e2e peer runs, installed without its PyGObject dependency:
+  # `--headless` never imports it.
+  NICOTINE_VERSION: "3.3.11"
+  # System libraries gpui-ce (orf-ui) links against, as in aulos.
+  APT_DEPS: >-
+    pkg-config
+    libxkbcommon-dev
+    libxkbcommon-x11-dev
+    libwayland-dev
+    libx11-dev
+    libxcb-shape0-dev
+    libxcb-xfixes0-dev
+    libxcb-randr0-dev
+    libxcb-xinput-dev
+    libegl1-mesa-dev
+    libglib2.0-dev
+    libfontconfig-dev
+    libsqlite3-dev
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  format:
+    name: Format
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+  check:
+    name: Clippy and tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      # The native + wasm32 workspace build outgrows the runner's free disk.
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          # shellcheck disable=SC2086
+          sudo apt-get install -y $APT_DEPS
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: wasm32-unknown-unknown
+
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Run clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      # The browser build of the UI: orf-ui and its entry crate for wasm32.
+      - name: Run clippy for wasm32
+        run: cargo clippy --target wasm32-unknown-unknown -p orf-ui -p orf-web --locked -- -D warnings
+
+      # The e2e tests are #[ignore]d; the e2e job runs them.
+      - name: Run tests
+        run: cargo test --workspace --locked
+
+      # `orf-core` is the engine: it must build on its own and never pull in a UI toolkit or the
+      # GPU stack.
+      - name: Check the engine stays UI-free
+        run: |
+          cargo check -p orf-core --all-targets --locked
+          if cargo tree -p orf-core -e normal --prefix none --locked \
+            | grep -E '^(gpui[a-z_-]*|wgpu[a-z_-]*|winit|egui[a-z_]*|eframe) '; then
+            echo "::error::orf-core must not depend on a UI toolkit or wgpu"
+            exit 1
+          fi
+
+      # The daemon is headless: no UI toolkit, no GPU stack.
+      - name: Check the daemon stays UI-free
+        run: |
+          if cargo tree -p orfd -e normal --prefix none --locked \
+            | grep -E '^(gpui[a-z_-]*|wgpu[a-z_-]*|winit|egui[a-z_]*|eframe) '; then
+            echo "::error::orfd must not depend on a UI toolkit or wgpu"
+            exit 1
+          fi
+
+      # The UI's remote backend runs in a browser, so the client crate has to build for wasm.
+      - name: Check orf-api builds for wasm32
+        run: |
+          cargo check --target wasm32-unknown-unknown -p orf-api --locked
+          cargo check --target wasm32-unknown-unknown -p orf-api --features client --locked
+
+  # The browser build, bundled by trunk, embedded in orfd and served by it.
+  web:
+    name: Web build (trunk)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm
+          cache-on-failure: true
+
+      - name: Install trunk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: trunk
+
+      # Trunk.toml (dist = "dist", public_url = "./") lives next to index.html.
+      - name: Build the web app
+        working-directory: crates/orf-web
+        # wasm-bindgen reads the `target_features` section that `strip` would drop; wasm-opt
+        # strips the bundle afterwards.
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: "false"
+        run: trunk build --release
+
+      - name: Report the bundle size
+        run: |
+          sudo apt-get install -y brotli
+          {
+            echo "### Web bundle"
+            for f in crates/orf-web/dist/*.wasm; do
+              raw=$(stat -c %s "$f")
+              br=$(brotli -q 11 -c "$f" | wc -c)
+              echo "- \`$(basename "$f")\`: $raw bytes raw, $br bytes brotli"
+            done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # orfd embeds the dist at build time: the UI must come out of its HTTP server.
+      - name: Serve the bundle from orfd
+        env:
+          ORF_WEB_DIST: ${{ github.workspace }}/crates/orf-web/dist
+        run: cargo test -p orf-server --test api --locked
+
+  deny:
+    name: Cargo Deny
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+
+      - name: Run cargo-deny
+        run: cargo deny check
+
+  # `orf` against a local soulfind and a Nicotine+ headless peer. Never the real network.
+  e2e:
+    name: End-to-end (soulfind + Nicotine+)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: e2e
+          cache-on-failure: true
+
+      - name: Install just
+        uses: taiki-e/install-action@v2
+        with:
+          tool: just
+
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          # shellcheck disable=SC2086
+          sudo apt-get install -y $APT_DEPS
+
+      - name: Install D toolchain (LDC)
+        uses: dlang-community/setup-dlang@v2
+        with:
+          compiler: ldc-latest
+
+      # The pin lives in scripts/build-soulfind.sh, which the cache key reads. Outside target/,
+      # which the Rust cache manages.
+      - name: Cache soulfind
+        uses: actions/cache@v4
+        with:
+          path: ~/soulfind
+          key: soulfind-${{ runner.os }}-${{ hashFiles('scripts/build-soulfind.sh') }}
+
+      - name: Build soulfind
+        run: |
+          scripts/build-soulfind.sh "$HOME/soulfind"
+          echo "SOULFIND_DIR=$HOME/soulfind" >> "$GITHUB_ENV"
+
+      - name: Install Nicotine+
+        run: |
+          python3 -m venv "$RUNNER_TEMP/nicotine"
+          "$RUNNER_TEMP/nicotine/bin/pip" install --no-deps "nicotine-plus==$NICOTINE_VERSION"
+          echo "NICOTINE_BIN=$RUNNER_TEMP/nicotine/bin/nicotine" >> "$GITHUB_ENV"
+
+      - name: Run the end-to-end tests
+        env:
+          ORF_E2E: "1"
+        run: just e2e

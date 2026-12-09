@@ -1,0 +1,4218 @@
+{
+ "Soulseek.Directory": {
+  "properties": {
+   "fileCount": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "files": {
+    "items": {
+     "$ref": "Soulseek.File"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "name": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "Soulseek.File": {
+  "properties": {
+   "attributeCount": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "attributes": {
+    "items": {
+     "$ref": "Soulseek.FileAttribute"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "bitDepth": {
+    "format": "int32",
+    "nullable": true,
+    "type": "integer"
+   },
+   "bitRate": {
+    "format": "int32",
+    "nullable": true,
+    "type": "integer"
+   },
+   "code": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "extension": {
+    "nullable": true,
+    "type": "string"
+   },
+   "filename": {
+    "nullable": true,
+    "type": "string"
+   },
+   "isVariableBitRate": {
+    "nullable": true,
+    "type": "boolean"
+   },
+   "length": {
+    "format": "int32",
+    "nullable": true,
+    "type": "integer"
+   },
+   "sampleRate": {
+    "format": "int32",
+    "nullable": true,
+    "type": "integer"
+   },
+   "size": {
+    "format": "int64",
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "Soulseek.FileAttribute": {
+  "properties": {
+   "type": {
+    "$ref": "Soulseek.FileAttributeType"
+   },
+   "value": {
+    "format": "int32",
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "Soulseek.FileAttributeType": {
+  "enum": [
+   "BitRate",
+   "Length",
+   "VariableBitRate",
+   "SampleRate",
+   "BitDepth"
+  ],
+  "type": "string"
+ },
+ "Soulseek.RoomInfo": {
+  "properties": {
+   "name": {
+    "nullable": true,
+    "type": "string"
+   },
+   "userCount": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "users": {
+    "items": {
+     "type": "string"
+    },
+    "nullable": true,
+    "type": "array"
+   }
+  },
+  "type": "object"
+ },
+ "Soulseek.SoulseekClientStates": {
+  "enum": [
+   "None",
+   "Disconnected",
+   "Connected",
+   "LoggedIn",
+   "Connecting",
+   "LoggingIn",
+   "Disconnecting"
+  ],
+  "type": "string"
+ },
+ "Soulseek.Transfer": {
+  "properties": {
+   "averageSpeed": {
+    "format": "double",
+    "type": "number"
+   },
+   "bytesRemaining": {
+    "format": "int64",
+    "type": "integer"
+   },
+   "bytesTransferred": {
+    "format": "int64",
+    "type": "integer"
+   },
+   "direction": {
+    "$ref": "Soulseek.TransferDirection"
+   },
+   "elapsedTime": {
+    "format": "date-span",
+    "nullable": true,
+    "type": "string"
+   },
+   "endTime": {
+    "format": "date-time",
+    "nullable": true,
+    "type": "string"
+   },
+   "exception": {
+    "$ref": "System.Exception"
+   },
+   "filename": {
+    "nullable": true,
+    "type": "string"
+   },
+   "ipEndPoint": {
+    "$ref": "System.Net.IPEndPoint"
+   },
+   "percentComplete": {
+    "format": "double",
+    "type": "number"
+   },
+   "remainingTime": {
+    "format": "date-span",
+    "nullable": true,
+    "type": "string"
+   },
+   "remoteToken": {
+    "format": "int32",
+    "nullable": true,
+    "type": "integer"
+   },
+   "size": {
+    "format": "int64",
+    "type": "integer"
+   },
+   "startOffset": {
+    "format": "int64",
+    "type": "integer"
+   },
+   "startTime": {
+    "format": "date-time",
+    "nullable": true,
+    "type": "string"
+   },
+   "state": {
+    "$ref": "Soulseek.TransferStates"
+   },
+   "token": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "username": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "Soulseek.TransferDirection": {
+  "enum": [
+   "Download",
+   "Upload"
+  ],
+  "type": "string"
+ },
+ "Soulseek.TransferStates": {
+  "enum": [
+   "None",
+   "Requested",
+   "Queued",
+   "Initializing",
+   "InProgress",
+   "Completed",
+   "Succeeded",
+   "Cancelled",
+   "TimedOut",
+   "Errored",
+   "Rejected",
+   "Aborted",
+   "Locally",
+   "Remotely"
+  ],
+  "type": "string"
+ },
+ "Soulseek.UserData": {
+  "properties": {
+   "averageSpeed": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "countryCode": {
+    "nullable": true,
+    "type": "string"
+   },
+   "directoryCount": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "fileCount": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "slotsFree": {
+    "format": "int32",
+    "nullable": true,
+    "type": "integer"
+   },
+   "status": {
+    "$ref": "Soulseek.UserPresence"
+   },
+   "uploadCount": {
+    "format": "int64",
+    "type": "integer"
+   },
+   "username": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "Soulseek.UserPresence": {
+  "enum": [
+   "Offline",
+   "Away",
+   "Online"
+  ],
+  "type": "string"
+ },
+ "System.Exception": {
+  "properties": {
+   "data": {
+    "additionalProperties": {},
+    "nullable": true,
+    "type": "object"
+   },
+   "hResult": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "helpLink": {
+    "nullable": true,
+    "type": "string"
+   },
+   "innerException": {
+    "$ref": "System.Exception"
+   },
+   "message": {
+    "nullable": true,
+    "type": "string"
+   },
+   "source": {
+    "nullable": true,
+    "type": "string"
+   },
+   "stackTrace": {
+    "nullable": true,
+    "type": "string"
+   },
+   "targetSite": {
+    "$ref": "System.Reflection.MethodBase"
+   }
+  },
+  "type": "object"
+ },
+ "System.IO.FileAttributes": {
+  "enum": [
+   "None",
+   "ReadOnly",
+   "Hidden",
+   "System",
+   "Directory",
+   "Archive",
+   "Device",
+   "Normal",
+   "Temporary",
+   "SparseFile",
+   "ReparsePoint",
+   "Compressed",
+   "Offline",
+   "NotContentIndexed",
+   "Encrypted",
+   "IntegrityStream",
+   "NoScrubData"
+  ],
+  "type": "string"
+ },
+ "System.IntPtr": {
+  "type": "object"
+ },
+ "System.ModuleHandle": {
+  "properties": {
+   "mdStreamVersion": {
+    "format": "int32",
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "System.Net.IPAddress": {
+  "properties": {
+   "address": {
+    "format": "int64",
+    "type": "integer"
+   },
+   "addressFamily": {
+    "$ref": "System.Net.Sockets.AddressFamily"
+   },
+   "isIPv4MappedToIPv6": {
+    "type": "boolean"
+   },
+   "isIPv6LinkLocal": {
+    "type": "boolean"
+   },
+   "isIPv6Multicast": {
+    "type": "boolean"
+   },
+   "isIPv6SiteLocal": {
+    "type": "boolean"
+   },
+   "isIPv6Teredo": {
+    "type": "boolean"
+   },
+   "isIPv6UniqueLocal": {
+    "type": "boolean"
+   },
+   "scopeId": {
+    "format": "int64",
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "System.Net.IPEndPoint": {
+  "properties": {
+   "address": {
+    "$ref": "System.Net.IPAddress"
+   },
+   "addressFamily": {
+    "$ref": "System.Net.Sockets.AddressFamily"
+   },
+   "port": {
+    "format": "int32",
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "System.Net.Sockets.AddressFamily": {
+  "enum": [
+   "Unspecified",
+   "Unix",
+   "InterNetwork",
+   "ImpLink",
+   "Pup",
+   "Chaos",
+   "NS",
+   "Iso",
+   "Ecma",
+   "DataKit",
+   "Ccitt",
+   "Sna",
+   "DecNet",
+   "DataLink",
+   "Lat",
+   "HyperChannel",
+   "AppleTalk",
+   "NetBios",
+   "VoiceView",
+   "FireFox",
+   "Banyan",
+   "Atm",
+   "InterNetworkV6",
+   "Cluster",
+   "Ieee12844",
+   "Irda",
+   "NetworkDesigners",
+   "Max",
+   "Packet",
+   "ControllerAreaNetwork",
+   "Unknown"
+  ],
+  "type": "string"
+ },
+ "System.Reflection.Assembly": {
+  "properties": {
+   "codeBase": {
+    "nullable": true,
+    "type": "string"
+   },
+   "customAttributes": {
+    "items": {
+     "$ref": "System.Reflection.CustomAttributeData"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "definedTypes": {
+    "items": {
+     "$ref": "System.Reflection.TypeInfo"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "entryPoint": {
+    "$ref": "System.Reflection.MethodInfo"
+   },
+   "escapedCodeBase": {
+    "nullable": true,
+    "type": "string"
+   },
+   "exportedTypes": {
+    "items": {
+     "$ref": "System.Type"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "fullName": {
+    "nullable": true,
+    "type": "string"
+   },
+   "globalAssemblyCache": {
+    "type": "boolean"
+   },
+   "hostContext": {
+    "format": "int64",
+    "type": "integer"
+   },
+   "imageRuntimeVersion": {
+    "nullable": true,
+    "type": "string"
+   },
+   "isCollectible": {
+    "type": "boolean"
+   },
+   "isDynamic": {
+    "type": "boolean"
+   },
+   "isFullyTrusted": {
+    "type": "boolean"
+   },
+   "location": {
+    "nullable": true,
+    "type": "string"
+   },
+   "manifestModule": {
+    "$ref": "System.Reflection.Module"
+   },
+   "modules": {
+    "items": {
+     "$ref": "System.Reflection.Module"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "reflectionOnly": {
+    "type": "boolean"
+   },
+   "securityRuleSet": {
+    "$ref": "System.Security.SecurityRuleSet"
+   }
+  },
+  "type": "object"
+ },
+ "System.Reflection.CallingConventions": {
+  "enum": [
+   "Standard",
+   "VarArgs",
+   "Any",
+   "HasThis",
+   "ExplicitThis"
+  ],
+  "type": "string"
+ },
+ "System.Reflection.ConstructorInfo": {
+  "properties": {
+   "attributes": {
+    "$ref": "System.Reflection.MethodAttributes"
+   },
+   "callingConvention": {
+    "$ref": "System.Reflection.CallingConventions"
+   },
+   "containsGenericParameters": {
+    "type": "boolean"
+   },
+   "customAttributes": {
+    "items": {
+     "$ref": "System.Reflection.CustomAttributeData"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "declaringType": {
+    "$ref": "System.Type"
+   },
+   "isAbstract": {
+    "type": "boolean"
+   },
+   "isAssembly": {
+    "type": "boolean"
+   },
+   "isCollectible": {
+    "type": "boolean"
+   },
+   "isConstructedGenericMethod": {
+    "type": "boolean"
+   },
+   "isConstructor": {
+    "type": "boolean"
+   },
+   "isFamily": {
+    "type": "boolean"
+   },
+   "isFamilyAndAssembly": {
+    "type": "boolean"
+   },
+   "isFamilyOrAssembly": {
+    "type": "boolean"
+   },
+   "isFinal": {
+    "type": "boolean"
+   },
+   "isGenericMethod": {
+    "type": "boolean"
+   },
+   "isGenericMethodDefinition": {
+    "type": "boolean"
+   },
+   "isHideBySig": {
+    "type": "boolean"
+   },
+   "isPrivate": {
+    "type": "boolean"
+   },
+   "isPublic": {
+    "type": "boolean"
+   },
+   "isSecurityCritical": {
+    "type": "boolean"
+   },
+   "isSecuritySafeCritical": {
+    "type": "boolean"
+   },
+   "isSecurityTransparent": {
+    "type": "boolean"
+   },
+   "isSpecialName": {
+    "type": "boolean"
+   },
+   "isStatic": {
+    "type": "boolean"
+   },
+   "isVirtual": {
+    "type": "boolean"
+   },
+   "memberType": {
+    "$ref": "System.Reflection.MemberTypes"
+   },
+   "metadataToken": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "methodHandle": {
+    "$ref": "System.RuntimeMethodHandle"
+   },
+   "methodImplementationFlags": {
+    "$ref": "System.Reflection.MethodImplAttributes"
+   },
+   "module": {
+    "$ref": "System.Reflection.Module"
+   },
+   "name": {
+    "nullable": true,
+    "type": "string"
+   },
+   "reflectedType": {
+    "$ref": "System.Type"
+   }
+  },
+  "type": "object"
+ },
+ "System.Reflection.CustomAttributeData": {
+  "properties": {
+   "attributeType": {
+    "$ref": "System.Type"
+   },
+   "constructor": {
+    "$ref": "System.Reflection.ConstructorInfo"
+   },
+   "constructorArguments": {
+    "items": {
+     "$ref": "System.Reflection.CustomAttributeTypedArgument"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "namedArguments": {
+    "items": {
+     "$ref": "System.Reflection.CustomAttributeNamedArgument"
+    },
+    "nullable": true,
+    "type": "array"
+   }
+  },
+  "type": "object"
+ },
+ "System.Reflection.CustomAttributeNamedArgument": {
+  "properties": {
+   "isField": {
+    "type": "boolean"
+   },
+   "memberInfo": {
+    "$ref": "System.Reflection.MemberInfo"
+   },
+   "memberName": {
+    "nullable": true,
+    "type": "string"
+   },
+   "typedValue": {
+    "$ref": "System.Reflection.CustomAttributeTypedArgument"
+   }
+  },
+  "type": "object"
+ },
+ "System.Reflection.CustomAttributeTypedArgument": {
+  "properties": {
+   "argumentType": {
+    "$ref": "System.Type"
+   },
+   "value": {}
+  },
+  "type": "object"
+ },
+ "System.Reflection.EventAttributes": {
+  "enum": [
+   "None",
+   "SpecialName",
+   "RTSpecialName"
+  ],
+  "type": "string"
+ },
+ "System.Reflection.EventInfo": {
+  "properties": {
+   "addMethod": {
+    "$ref": "System.Reflection.MethodInfo"
+   },
+   "attributes": {
+    "$ref": "System.Reflection.EventAttributes"
+   },
+   "customAttributes": {
+    "items": {
+     "$ref": "System.Reflection.CustomAttributeData"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "declaringType": {
+    "$ref": "System.Type"
+   },
+   "eventHandlerType": {
+    "$ref": "System.Type"
+   },
+   "isCollectible": {
+    "type": "boolean"
+   },
+   "isMulticast": {
+    "type": "boolean"
+   },
+   "isSpecialName": {
+    "type": "boolean"
+   },
+   "memberType": {
+    "$ref": "System.Reflection.MemberTypes"
+   },
+   "metadataToken": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "module": {
+    "$ref": "System.Reflection.Module"
+   },
+   "name": {
+    "nullable": true,
+    "type": "string"
+   },
+   "raiseMethod": {
+    "$ref": "System.Reflection.MethodInfo"
+   },
+   "reflectedType": {
+    "$ref": "System.Type"
+   },
+   "removeMethod": {
+    "$ref": "System.Reflection.MethodInfo"
+   }
+  },
+  "type": "object"
+ },
+ "System.Reflection.FieldAttributes": {
+  "enum": [
+   "PrivateScope",
+   "Private",
+   "FamANDAssem",
+   "Assembly",
+   "Family",
+   "FamORAssem",
+   "Public",
+   "FieldAccessMask",
+   "Static",
+   "InitOnly",
+   "Literal",
+   "NotSerialized",
+   "HasFieldRVA",
+   "SpecialName",
+   "RTSpecialName",
+   "HasFieldMarshal",
+   "PinvokeImpl",
+   "HasDefault",
+   "ReservedMask"
+  ],
+  "type": "string"
+ },
+ "System.Reflection.FieldInfo": {
+  "properties": {
+   "attributes": {
+    "$ref": "System.Reflection.FieldAttributes"
+   },
+   "customAttributes": {
+    "items": {
+     "$ref": "System.Reflection.CustomAttributeData"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "declaringType": {
+    "$ref": "System.Type"
+   },
+   "fieldHandle": {
+    "$ref": "System.RuntimeFieldHandle"
+   },
+   "fieldType": {
+    "$ref": "System.Type"
+   },
+   "isAssembly": {
+    "type": "boolean"
+   },
+   "isCollectible": {
+    "type": "boolean"
+   },
+   "isFamily": {
+    "type": "boolean"
+   },
+   "isFamilyAndAssembly": {
+    "type": "boolean"
+   },
+   "isFamilyOrAssembly": {
+    "type": "boolean"
+   },
+   "isInitOnly": {
+    "type": "boolean"
+   },
+   "isLiteral": {
+    "type": "boolean"
+   },
+   "isNotSerialized": {
+    "type": "boolean"
+   },
+   "isPinvokeImpl": {
+    "type": "boolean"
+   },
+   "isPrivate": {
+    "type": "boolean"
+   },
+   "isPublic": {
+    "type": "boolean"
+   },
+   "isSecurityCritical": {
+    "type": "boolean"
+   },
+   "isSecuritySafeCritical": {
+    "type": "boolean"
+   },
+   "isSecurityTransparent": {
+    "type": "boolean"
+   },
+   "isSpecialName": {
+    "type": "boolean"
+   },
+   "isStatic": {
+    "type": "boolean"
+   },
+   "memberType": {
+    "$ref": "System.Reflection.MemberTypes"
+   },
+   "metadataToken": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "module": {
+    "$ref": "System.Reflection.Module"
+   },
+   "name": {
+    "nullable": true,
+    "type": "string"
+   },
+   "reflectedType": {
+    "$ref": "System.Type"
+   }
+  },
+  "type": "object"
+ },
+ "System.Reflection.GenericParameterAttributes": {
+  "enum": [
+   "None",
+   "Covariant",
+   "Contravariant",
+   "VarianceMask",
+   "ReferenceTypeConstraint",
+   "NotNullableValueTypeConstraint",
+   "DefaultConstructorConstraint",
+   "SpecialConstraintMask",
+   "AllowByRefLike"
+  ],
+  "type": "string"
+ },
+ "System.Reflection.ICustomAttributeProvider": {
+  "type": "object"
+ },
+ "System.Reflection.MemberInfo": {
+  "properties": {
+   "customAttributes": {
+    "items": {
+     "$ref": "System.Reflection.CustomAttributeData"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "declaringType": {
+    "$ref": "System.Type"
+   },
+   "isCollectible": {
+    "type": "boolean"
+   },
+   "memberType": {
+    "$ref": "System.Reflection.MemberTypes"
+   },
+   "metadataToken": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "module": {
+    "$ref": "System.Reflection.Module"
+   },
+   "name": {
+    "nullable": true,
+    "type": "string"
+   },
+   "reflectedType": {
+    "$ref": "System.Type"
+   }
+  },
+  "type": "object"
+ },
+ "System.Reflection.MemberTypes": {
+  "enum": [
+   "Constructor",
+   "Event",
+   "Field",
+   "Method",
+   "Property",
+   "TypeInfo",
+   "Custom",
+   "NestedType",
+   "All"
+  ],
+  "type": "string"
+ },
+ "System.Reflection.MethodAttributes": {
+  "enum": [
+   "PrivateScope",
+   "Private",
+   "FamANDAssem",
+   "Assembly",
+   "Family",
+   "FamORAssem",
+   "Public",
+   "MemberAccessMask",
+   "UnmanagedExport",
+   "Static",
+   "Final",
+   "Virtual",
+   "HideBySig",
+   "NewSlot",
+   "CheckAccessOnOverride",
+   "Abstract",
+   "SpecialName",
+   "RTSpecialName",
+   "PinvokeImpl",
+   "HasSecurity",
+   "RequireSecObject",
+   "ReservedMask"
+  ],
+  "type": "string"
+ },
+ "System.Reflection.MethodBase": {
+  "properties": {
+   "attributes": {
+    "$ref": "System.Reflection.MethodAttributes"
+   },
+   "callingConvention": {
+    "$ref": "System.Reflection.CallingConventions"
+   },
+   "containsGenericParameters": {
+    "type": "boolean"
+   },
+   "customAttributes": {
+    "items": {
+     "$ref": "System.Reflection.CustomAttributeData"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "declaringType": {
+    "$ref": "System.Type"
+   },
+   "isAbstract": {
+    "type": "boolean"
+   },
+   "isAssembly": {
+    "type": "boolean"
+   },
+   "isCollectible": {
+    "type": "boolean"
+   },
+   "isConstructedGenericMethod": {
+    "type": "boolean"
+   },
+   "isConstructor": {
+    "type": "boolean"
+   },
+   "isFamily": {
+    "type": "boolean"
+   },
+   "isFamilyAndAssembly": {
+    "type": "boolean"
+   },
+   "isFamilyOrAssembly": {
+    "type": "boolean"
+   },
+   "isFinal": {
+    "type": "boolean"
+   },
+   "isGenericMethod": {
+    "type": "boolean"
+   },
+   "isGenericMethodDefinition": {
+    "type": "boolean"
+   },
+   "isHideBySig": {
+    "type": "boolean"
+   },
+   "isPrivate": {
+    "type": "boolean"
+   },
+   "isPublic": {
+    "type": "boolean"
+   },
+   "isSecurityCritical": {
+    "type": "boolean"
+   },
+   "isSecuritySafeCritical": {
+    "type": "boolean"
+   },
+   "isSecurityTransparent": {
+    "type": "boolean"
+   },
+   "isSpecialName": {
+    "type": "boolean"
+   },
+   "isStatic": {
+    "type": "boolean"
+   },
+   "isVirtual": {
+    "type": "boolean"
+   },
+   "memberType": {
+    "$ref": "System.Reflection.MemberTypes"
+   },
+   "metadataToken": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "methodHandle": {
+    "$ref": "System.RuntimeMethodHandle"
+   },
+   "methodImplementationFlags": {
+    "$ref": "System.Reflection.MethodImplAttributes"
+   },
+   "module": {
+    "$ref": "System.Reflection.Module"
+   },
+   "name": {
+    "nullable": true,
+    "type": "string"
+   },
+   "reflectedType": {
+    "$ref": "System.Type"
+   }
+  },
+  "type": "object"
+ },
+ "System.Reflection.MethodImplAttributes": {
+  "enum": [
+   "IL",
+   "Native",
+   "OPTIL",
+   "CodeTypeMask",
+   "ManagedMask",
+   "NoInlining",
+   "ForwardRef",
+   "Synchronized",
+   "NoOptimization",
+   "PreserveSig",
+   "AggressiveInlining",
+   "AggressiveOptimization",
+   "InternalCall",
+   "Async",
+   "MaxMethodImplVal"
+  ],
+  "type": "string"
+ },
+ "System.Reflection.MethodInfo": {
+  "properties": {
+   "attributes": {
+    "$ref": "System.Reflection.MethodAttributes"
+   },
+   "callingConvention": {
+    "$ref": "System.Reflection.CallingConventions"
+   },
+   "containsGenericParameters": {
+    "type": "boolean"
+   },
+   "customAttributes": {
+    "items": {
+     "$ref": "System.Reflection.CustomAttributeData"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "declaringType": {
+    "$ref": "System.Type"
+   },
+   "isAbstract": {
+    "type": "boolean"
+   },
+   "isAssembly": {
+    "type": "boolean"
+   },
+   "isCollectible": {
+    "type": "boolean"
+   },
+   "isConstructedGenericMethod": {
+    "type": "boolean"
+   },
+   "isConstructor": {
+    "type": "boolean"
+   },
+   "isFamily": {
+    "type": "boolean"
+   },
+   "isFamilyAndAssembly": {
+    "type": "boolean"
+   },
+   "isFamilyOrAssembly": {
+    "type": "boolean"
+   },
+   "isFinal": {
+    "type": "boolean"
+   },
+   "isGenericMethod": {
+    "type": "boolean"
+   },
+   "isGenericMethodDefinition": {
+    "type": "boolean"
+   },
+   "isHideBySig": {
+    "type": "boolean"
+   },
+   "isPrivate": {
+    "type": "boolean"
+   },
+   "isPublic": {
+    "type": "boolean"
+   },
+   "isSecurityCritical": {
+    "type": "boolean"
+   },
+   "isSecuritySafeCritical": {
+    "type": "boolean"
+   },
+   "isSecurityTransparent": {
+    "type": "boolean"
+   },
+   "isSpecialName": {
+    "type": "boolean"
+   },
+   "isStatic": {
+    "type": "boolean"
+   },
+   "isVirtual": {
+    "type": "boolean"
+   },
+   "memberType": {
+    "$ref": "System.Reflection.MemberTypes"
+   },
+   "metadataToken": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "methodHandle": {
+    "$ref": "System.RuntimeMethodHandle"
+   },
+   "methodImplementationFlags": {
+    "$ref": "System.Reflection.MethodImplAttributes"
+   },
+   "module": {
+    "$ref": "System.Reflection.Module"
+   },
+   "name": {
+    "nullable": true,
+    "type": "string"
+   },
+   "reflectedType": {
+    "$ref": "System.Type"
+   },
+   "returnParameter": {
+    "$ref": "System.Reflection.ParameterInfo"
+   },
+   "returnType": {
+    "$ref": "System.Type"
+   },
+   "returnTypeCustomAttributes": {
+    "$ref": "System.Reflection.ICustomAttributeProvider"
+   }
+  },
+  "type": "object"
+ },
+ "System.Reflection.Module": {
+  "properties": {
+   "assembly": {
+    "$ref": "System.Reflection.Assembly"
+   },
+   "customAttributes": {
+    "items": {
+     "$ref": "System.Reflection.CustomAttributeData"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "fullyQualifiedName": {
+    "nullable": true,
+    "type": "string"
+   },
+   "mdStreamVersion": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "metadataToken": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "moduleHandle": {
+    "$ref": "System.ModuleHandle"
+   },
+   "moduleVersionId": {
+    "format": "uuid",
+    "type": "string"
+   },
+   "name": {
+    "nullable": true,
+    "type": "string"
+   },
+   "scopeName": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "System.Reflection.ParameterAttributes": {
+  "enum": [
+   "None",
+   "In",
+   "Out",
+   "Lcid",
+   "Retval",
+   "Optional",
+   "HasDefault",
+   "HasFieldMarshal",
+   "Reserved3",
+   "Reserved4",
+   "ReservedMask"
+  ],
+  "type": "string"
+ },
+ "System.Reflection.ParameterInfo": {
+  "properties": {
+   "attributes": {
+    "$ref": "System.Reflection.ParameterAttributes"
+   },
+   "customAttributes": {
+    "items": {
+     "$ref": "System.Reflection.CustomAttributeData"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "defaultValue": {},
+   "hasDefaultValue": {
+    "type": "boolean"
+   },
+   "isIn": {
+    "type": "boolean"
+   },
+   "isLcid": {
+    "type": "boolean"
+   },
+   "isOptional": {
+    "type": "boolean"
+   },
+   "isOut": {
+    "type": "boolean"
+   },
+   "isRetval": {
+    "type": "boolean"
+   },
+   "member": {
+    "$ref": "System.Reflection.MemberInfo"
+   },
+   "metadataToken": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "name": {
+    "nullable": true,
+    "type": "string"
+   },
+   "parameterType": {
+    "$ref": "System.Type"
+   },
+   "position": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "rawDefaultValue": {}
+  },
+  "type": "object"
+ },
+ "System.Reflection.PropertyAttributes": {
+  "enum": [
+   "None",
+   "SpecialName",
+   "RTSpecialName",
+   "HasDefault",
+   "Reserved2",
+   "Reserved3",
+   "Reserved4",
+   "ReservedMask"
+  ],
+  "type": "string"
+ },
+ "System.Reflection.PropertyInfo": {
+  "properties": {
+   "attributes": {
+    "$ref": "System.Reflection.PropertyAttributes"
+   },
+   "canRead": {
+    "type": "boolean"
+   },
+   "canWrite": {
+    "type": "boolean"
+   },
+   "customAttributes": {
+    "items": {
+     "$ref": "System.Reflection.CustomAttributeData"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "declaringType": {
+    "$ref": "System.Type"
+   },
+   "getMethod": {
+    "$ref": "System.Reflection.MethodInfo"
+   },
+   "isCollectible": {
+    "type": "boolean"
+   },
+   "isSpecialName": {
+    "type": "boolean"
+   },
+   "memberType": {
+    "$ref": "System.Reflection.MemberTypes"
+   },
+   "metadataToken": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "module": {
+    "$ref": "System.Reflection.Module"
+   },
+   "name": {
+    "nullable": true,
+    "type": "string"
+   },
+   "propertyType": {
+    "$ref": "System.Type"
+   },
+   "reflectedType": {
+    "$ref": "System.Type"
+   },
+   "setMethod": {
+    "$ref": "System.Reflection.MethodInfo"
+   }
+  },
+  "type": "object"
+ },
+ "System.Reflection.TypeAttributes": {
+  "enum": [
+   "NotPublic",
+   "Public",
+   "NestedPublic",
+   "NestedPrivate",
+   "NestedFamily",
+   "NestedAssembly",
+   "NestedFamANDAssem",
+   "VisibilityMask",
+   "SequentialLayout",
+   "ExplicitLayout",
+   "LayoutMask",
+   "Interface",
+   "Abstract",
+   "Sealed",
+   "SpecialName",
+   "RTSpecialName",
+   "Import",
+   "Serializable",
+   "WindowsRuntime",
+   "UnicodeClass",
+   "AutoClass",
+   "StringFormatMask",
+   "HasSecurity",
+   "ReservedMask",
+   "BeforeFieldInit",
+   "CustomFormatMask"
+  ],
+  "type": "string"
+ },
+ "System.Reflection.TypeInfo": {
+  "properties": {
+   "assembly": {
+    "$ref": "System.Reflection.Assembly"
+   },
+   "assemblyQualifiedName": {
+    "nullable": true,
+    "type": "string"
+   },
+   "attributes": {
+    "$ref": "System.Reflection.TypeAttributes"
+   },
+   "baseType": {
+    "$ref": "System.Type"
+   },
+   "containsGenericParameters": {
+    "type": "boolean"
+   },
+   "customAttributes": {
+    "items": {
+     "$ref": "System.Reflection.CustomAttributeData"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "declaredConstructors": {
+    "items": {
+     "$ref": "System.Reflection.ConstructorInfo"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "declaredEvents": {
+    "items": {
+     "$ref": "System.Reflection.EventInfo"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "declaredFields": {
+    "items": {
+     "$ref": "System.Reflection.FieldInfo"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "declaredMembers": {
+    "items": {
+     "$ref": "System.Reflection.MemberInfo"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "declaredMethods": {
+    "items": {
+     "$ref": "System.Reflection.MethodInfo"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "declaredNestedTypes": {
+    "items": {
+     "$ref": "System.Reflection.TypeInfo"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "declaredProperties": {
+    "items": {
+     "$ref": "System.Reflection.PropertyInfo"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "declaringMethod": {
+    "$ref": "System.Reflection.MethodBase"
+   },
+   "declaringType": {
+    "$ref": "System.Type"
+   },
+   "fullName": {
+    "nullable": true,
+    "type": "string"
+   },
+   "genericParameterAttributes": {
+    "$ref": "System.Reflection.GenericParameterAttributes"
+   },
+   "genericParameterPosition": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "genericTypeArguments": {
+    "items": {
+     "$ref": "System.Type"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "genericTypeParameters": {
+    "items": {
+     "$ref": "System.Type"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "guid": {
+    "format": "uuid",
+    "type": "string"
+   },
+   "hasElementType": {
+    "type": "boolean"
+   },
+   "implementedInterfaces": {
+    "items": {
+     "$ref": "System.Type"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "isAbstract": {
+    "type": "boolean"
+   },
+   "isAnsiClass": {
+    "type": "boolean"
+   },
+   "isArray": {
+    "type": "boolean"
+   },
+   "isAutoClass": {
+    "type": "boolean"
+   },
+   "isAutoLayout": {
+    "type": "boolean"
+   },
+   "isByRef": {
+    "type": "boolean"
+   },
+   "isByRefLike": {
+    "type": "boolean"
+   },
+   "isCOMObject": {
+    "type": "boolean"
+   },
+   "isClass": {
+    "type": "boolean"
+   },
+   "isCollectible": {
+    "type": "boolean"
+   },
+   "isConstructedGenericType": {
+    "type": "boolean"
+   },
+   "isContextful": {
+    "type": "boolean"
+   },
+   "isEnum": {
+    "type": "boolean"
+   },
+   "isExplicitLayout": {
+    "type": "boolean"
+   },
+   "isFunctionPointer": {
+    "type": "boolean"
+   },
+   "isGenericMethodParameter": {
+    "type": "boolean"
+   },
+   "isGenericParameter": {
+    "type": "boolean"
+   },
+   "isGenericType": {
+    "type": "boolean"
+   },
+   "isGenericTypeDefinition": {
+    "type": "boolean"
+   },
+   "isGenericTypeParameter": {
+    "type": "boolean"
+   },
+   "isImport": {
+    "type": "boolean"
+   },
+   "isInterface": {
+    "type": "boolean"
+   },
+   "isLayoutSequential": {
+    "type": "boolean"
+   },
+   "isMarshalByRef": {
+    "type": "boolean"
+   },
+   "isNested": {
+    "type": "boolean"
+   },
+   "isNestedAssembly": {
+    "type": "boolean"
+   },
+   "isNestedFamANDAssem": {
+    "type": "boolean"
+   },
+   "isNestedFamORAssem": {
+    "type": "boolean"
+   },
+   "isNestedFamily": {
+    "type": "boolean"
+   },
+   "isNestedPrivate": {
+    "type": "boolean"
+   },
+   "isNestedPublic": {
+    "type": "boolean"
+   },
+   "isNotPublic": {
+    "type": "boolean"
+   },
+   "isPointer": {
+    "type": "boolean"
+   },
+   "isPrimitive": {
+    "type": "boolean"
+   },
+   "isPublic": {
+    "type": "boolean"
+   },
+   "isSZArray": {
+    "type": "boolean"
+   },
+   "isSealed": {
+    "type": "boolean"
+   },
+   "isSecurityCritical": {
+    "type": "boolean"
+   },
+   "isSecuritySafeCritical": {
+    "type": "boolean"
+   },
+   "isSecurityTransparent": {
+    "type": "boolean"
+   },
+   "isSerializable": {
+    "type": "boolean"
+   },
+   "isSignatureType": {
+    "type": "boolean"
+   },
+   "isSpecialName": {
+    "type": "boolean"
+   },
+   "isTypeDefinition": {
+    "type": "boolean"
+   },
+   "isUnicodeClass": {
+    "type": "boolean"
+   },
+   "isUnmanagedFunctionPointer": {
+    "type": "boolean"
+   },
+   "isValueType": {
+    "type": "boolean"
+   },
+   "isVariableBoundArray": {
+    "type": "boolean"
+   },
+   "isVisible": {
+    "type": "boolean"
+   },
+   "memberType": {
+    "$ref": "System.Reflection.MemberTypes"
+   },
+   "metadataToken": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "module": {
+    "$ref": "System.Reflection.Module"
+   },
+   "name": {
+    "nullable": true,
+    "type": "string"
+   },
+   "namespace": {
+    "nullable": true,
+    "type": "string"
+   },
+   "reflectedType": {
+    "$ref": "System.Type"
+   },
+   "structLayoutAttribute": {
+    "$ref": "System.Runtime.InteropServices.StructLayoutAttribute"
+   },
+   "typeHandle": {
+    "$ref": "System.RuntimeTypeHandle"
+   },
+   "typeInitializer": {
+    "$ref": "System.Reflection.ConstructorInfo"
+   },
+   "underlyingSystemType": {
+    "$ref": "System.Type"
+   }
+  },
+  "type": "object"
+ },
+ "System.Runtime.InteropServices.LayoutKind": {
+  "enum": [
+   "Sequential",
+   "Explicit",
+   "Auto"
+  ],
+  "type": "string"
+ },
+ "System.Runtime.InteropServices.StructLayoutAttribute": {
+  "properties": {
+   "typeId": {},
+   "value": {
+    "$ref": "System.Runtime.InteropServices.LayoutKind"
+   }
+  },
+  "type": "object"
+ },
+ "System.RuntimeFieldHandle": {
+  "properties": {
+   "value": {
+    "$ref": "System.IntPtr"
+   }
+  },
+  "type": "object"
+ },
+ "System.RuntimeMethodHandle": {
+  "properties": {
+   "value": {
+    "$ref": "System.IntPtr"
+   }
+  },
+  "type": "object"
+ },
+ "System.RuntimeTypeHandle": {
+  "properties": {
+   "value": {
+    "$ref": "System.IntPtr"
+   }
+  },
+  "type": "object"
+ },
+ "System.Security.SecurityRuleSet": {
+  "enum": [
+   "None",
+   "Level1",
+   "Level2"
+  ],
+  "type": "string"
+ },
+ "System.Type": {
+  "properties": {
+   "assembly": {
+    "$ref": "System.Reflection.Assembly"
+   },
+   "assemblyQualifiedName": {
+    "nullable": true,
+    "type": "string"
+   },
+   "attributes": {
+    "$ref": "System.Reflection.TypeAttributes"
+   },
+   "baseType": {
+    "$ref": "System.Type"
+   },
+   "containsGenericParameters": {
+    "type": "boolean"
+   },
+   "customAttributes": {
+    "items": {
+     "$ref": "System.Reflection.CustomAttributeData"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "declaringMethod": {
+    "$ref": "System.Reflection.MethodBase"
+   },
+   "declaringType": {
+    "$ref": "System.Type"
+   },
+   "fullName": {
+    "nullable": true,
+    "type": "string"
+   },
+   "genericParameterAttributes": {
+    "$ref": "System.Reflection.GenericParameterAttributes"
+   },
+   "genericParameterPosition": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "genericTypeArguments": {
+    "items": {
+     "$ref": "System.Type"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "guid": {
+    "format": "uuid",
+    "type": "string"
+   },
+   "hasElementType": {
+    "type": "boolean"
+   },
+   "isAbstract": {
+    "type": "boolean"
+   },
+   "isAnsiClass": {
+    "type": "boolean"
+   },
+   "isArray": {
+    "type": "boolean"
+   },
+   "isAutoClass": {
+    "type": "boolean"
+   },
+   "isAutoLayout": {
+    "type": "boolean"
+   },
+   "isByRef": {
+    "type": "boolean"
+   },
+   "isByRefLike": {
+    "type": "boolean"
+   },
+   "isCOMObject": {
+    "type": "boolean"
+   },
+   "isClass": {
+    "type": "boolean"
+   },
+   "isCollectible": {
+    "type": "boolean"
+   },
+   "isConstructedGenericType": {
+    "type": "boolean"
+   },
+   "isContextful": {
+    "type": "boolean"
+   },
+   "isEnum": {
+    "type": "boolean"
+   },
+   "isExplicitLayout": {
+    "type": "boolean"
+   },
+   "isFunctionPointer": {
+    "type": "boolean"
+   },
+   "isGenericMethodParameter": {
+    "type": "boolean"
+   },
+   "isGenericParameter": {
+    "type": "boolean"
+   },
+   "isGenericType": {
+    "type": "boolean"
+   },
+   "isGenericTypeDefinition": {
+    "type": "boolean"
+   },
+   "isGenericTypeParameter": {
+    "type": "boolean"
+   },
+   "isImport": {
+    "type": "boolean"
+   },
+   "isInterface": {
+    "type": "boolean"
+   },
+   "isLayoutSequential": {
+    "type": "boolean"
+   },
+   "isMarshalByRef": {
+    "type": "boolean"
+   },
+   "isNested": {
+    "type": "boolean"
+   },
+   "isNestedAssembly": {
+    "type": "boolean"
+   },
+   "isNestedFamANDAssem": {
+    "type": "boolean"
+   },
+   "isNestedFamORAssem": {
+    "type": "boolean"
+   },
+   "isNestedFamily": {
+    "type": "boolean"
+   },
+   "isNestedPrivate": {
+    "type": "boolean"
+   },
+   "isNestedPublic": {
+    "type": "boolean"
+   },
+   "isNotPublic": {
+    "type": "boolean"
+   },
+   "isPointer": {
+    "type": "boolean"
+   },
+   "isPrimitive": {
+    "type": "boolean"
+   },
+   "isPublic": {
+    "type": "boolean"
+   },
+   "isSZArray": {
+    "type": "boolean"
+   },
+   "isSealed": {
+    "type": "boolean"
+   },
+   "isSecurityCritical": {
+    "type": "boolean"
+   },
+   "isSecuritySafeCritical": {
+    "type": "boolean"
+   },
+   "isSecurityTransparent": {
+    "type": "boolean"
+   },
+   "isSerializable": {
+    "type": "boolean"
+   },
+   "isSignatureType": {
+    "type": "boolean"
+   },
+   "isSpecialName": {
+    "type": "boolean"
+   },
+   "isTypeDefinition": {
+    "type": "boolean"
+   },
+   "isUnicodeClass": {
+    "type": "boolean"
+   },
+   "isUnmanagedFunctionPointer": {
+    "type": "boolean"
+   },
+   "isValueType": {
+    "type": "boolean"
+   },
+   "isVariableBoundArray": {
+    "type": "boolean"
+   },
+   "isVisible": {
+    "type": "boolean"
+   },
+   "memberType": {
+    "$ref": "System.Reflection.MemberTypes"
+   },
+   "metadataToken": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "module": {
+    "$ref": "System.Reflection.Module"
+   },
+   "name": {
+    "nullable": true,
+    "type": "string"
+   },
+   "namespace": {
+    "nullable": true,
+    "type": "string"
+   },
+   "reflectedType": {
+    "$ref": "System.Type"
+   },
+   "structLayoutAttribute": {
+    "$ref": "System.Runtime.InteropServices.StructLayoutAttribute"
+   },
+   "typeHandle": {
+    "$ref": "System.RuntimeTypeHandle"
+   },
+   "typeInitializer": {
+    "$ref": "System.Reflection.ConstructorInfo"
+   },
+   "underlyingSystemType": {
+    "$ref": "System.Type"
+   }
+  },
+  "type": "object"
+ },
+ "TransferDirectorySummary": {
+  "properties": {
+   "count": {
+    "format": "int64",
+    "type": "integer"
+   },
+   "directory": {
+    "nullable": true,
+    "type": "string"
+   },
+   "distinctUsers": {
+    "format": "int64",
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Core.API.LoginRequest": {
+  "properties": {
+   "password": {
+    "nullable": true,
+    "type": "string"
+   },
+   "username": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Core.API.ServerState": {
+  "properties": {
+   "address": {
+    "nullable": true,
+    "type": "string"
+   },
+   "ipEndPoint": {
+    "$ref": "System.Net.IPEndPoint"
+   },
+   "isConnected": {
+    "type": "boolean"
+   },
+   "isLoggedIn": {
+    "type": "boolean"
+   },
+   "isTransitioning": {
+    "type": "boolean"
+   },
+   "state": {
+    "$ref": "Soulseek.SoulseekClientStates"
+   },
+   "username": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Core.API.TokenResponse": {
+  "properties": {
+   "expires": {
+    "format": "int64",
+    "type": "integer"
+   },
+   "issued": {
+    "format": "int64",
+    "type": "integer"
+   },
+   "name": {
+    "nullable": true,
+    "type": "string"
+   },
+   "notBefore": {
+    "format": "int64",
+    "type": "integer"
+   },
+   "token": {
+    "nullable": true,
+    "type": "string"
+   },
+   "tokenType": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Events.Event": {
+  "properties": {
+   "id": {
+    "format": "uuid",
+    "type": "string"
+   },
+   "timestamp": {
+    "format": "date-time",
+    "type": "string"
+   },
+   "type": {
+    "$ref": "slskd.Events.EventType"
+   },
+   "version": {
+    "format": "int32",
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Events.EventRecord": {
+  "properties": {
+   "data": {
+    "nullable": true,
+    "type": "string"
+   },
+   "id": {
+    "format": "uuid",
+    "type": "string"
+   },
+   "timestamp": {
+    "format": "date-time",
+    "type": "string"
+   },
+   "type": {
+    "$ref": "slskd.Events.EventType"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Events.EventType": {
+  "enum": [
+   "None",
+   "Any",
+   "DownloadFileComplete",
+   "DownloadDirectoryComplete",
+   "UploadFileComplete",
+   "PrivateMessageReceived",
+   "RoomMessageReceived",
+   "SoulseekClientConnected",
+   "SoulseekClientDisconnected",
+   "Noop"
+  ],
+  "type": "string"
+ },
+ "slskd.Files.FilesystemDirectory": {
+  "properties": {
+   "attributes": {
+    "$ref": "System.IO.FileAttributes"
+   },
+   "createdAt": {
+    "format": "date-time",
+    "type": "string"
+   },
+   "directories": {
+    "items": {
+     "$ref": "slskd.Files.FilesystemDirectory"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "files": {
+    "items": {
+     "$ref": "slskd.Files.FilesystemFile"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "fullName": {
+    "nullable": true,
+    "type": "string"
+   },
+   "modifiedAt": {
+    "format": "date-time",
+    "type": "string"
+   },
+   "name": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Files.FilesystemFile": {
+  "properties": {
+   "attributes": {
+    "$ref": "System.IO.FileAttributes"
+   },
+   "createdAt": {
+    "format": "date-time",
+    "type": "string"
+   },
+   "fullName": {
+    "nullable": true,
+    "type": "string"
+   },
+   "length": {
+    "format": "int64",
+    "type": "integer"
+   },
+   "modifiedAt": {
+    "format": "date-time",
+    "type": "string"
+   },
+   "name": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Messaging.Conversation": {
+  "properties": {
+   "hasUnAcknowledgedMessages": {
+    "type": "boolean"
+   },
+   "isActive": {
+    "type": "boolean"
+   },
+   "messages": {
+    "items": {
+     "$ref": "slskd.Messaging.PrivateMessage"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "unAcknowledgedMessageCount": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "username": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Messaging.MessageDirection": {
+  "enum": [
+   "Out",
+   "In"
+  ],
+  "type": "string"
+ },
+ "slskd.Messaging.PrivateMessage": {
+  "properties": {
+   "direction": {
+    "$ref": "slskd.Messaging.MessageDirection"
+   },
+   "id": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "isAcknowledged": {
+    "type": "boolean"
+   },
+   "message": {
+    "nullable": true,
+    "type": "string"
+   },
+   "timestamp": {
+    "format": "date-time",
+    "type": "string"
+   },
+   "username": {
+    "nullable": true,
+    "type": "string"
+   },
+   "wasReplayed": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Messaging.Room": {
+  "properties": {
+   "isPrivate": {
+    "type": "boolean"
+   },
+   "messages": {
+    "items": {
+     "$ref": "slskd.Messaging.RoomMessage"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "name": {
+    "nullable": true,
+    "type": "string"
+   },
+   "operatorCount": {
+    "format": "int32",
+    "nullable": true,
+    "type": "integer"
+   },
+   "operators": {
+    "items": {
+     "type": "string"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "owner": {
+    "nullable": true,
+    "type": "string"
+   },
+   "users": {
+    "items": {
+     "$ref": "Soulseek.UserData"
+    },
+    "nullable": true,
+    "type": "array"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Messaging.RoomMessage": {
+  "properties": {
+   "direction": {
+    "$ref": "slskd.Messaging.MessageDirection"
+   },
+   "message": {
+    "nullable": true,
+    "type": "string"
+   },
+   "roomName": {
+    "nullable": true,
+    "type": "string"
+   },
+   "timestamp": {
+    "format": "date-time",
+    "type": "string"
+   },
+   "username": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options": {
+  "properties": {
+   "blacklist": {
+    "$ref": "slskd.Options.BlacklistOptions"
+   },
+   "debug": {
+    "type": "boolean"
+   },
+   "directories": {
+    "$ref": "slskd.Options.DirectoriesOptions"
+   },
+   "feature": {
+    "$ref": "slskd.Options.FeatureOptions"
+   },
+   "filters": {
+    "$ref": "slskd.Options.FiltersOptions"
+   },
+   "flags": {
+    "$ref": "slskd.Options.FlagsOptions"
+   },
+   "global": {},
+   "groups": {},
+   "headless": {
+    "type": "boolean"
+   },
+   "instanceName": {
+    "nullable": true,
+    "type": "string"
+   },
+   "integration": {},
+   "integrations": {
+    "$ref": "slskd.Options.IntegrationsOptions"
+   },
+   "logger": {
+    "$ref": "slskd.Options.LoggerOptions"
+   },
+   "metrics": {
+    "$ref": "slskd.Options.MetricsOptions"
+   },
+   "permissions": {},
+   "relay": {
+    "$ref": "slskd.Options.RelayOptions"
+   },
+   "remoteConfiguration": {
+    "type": "boolean"
+   },
+   "remoteFileManagement": {
+    "type": "boolean"
+   },
+   "retention": {
+    "$ref": "slskd.Options.RetentionOptions"
+   },
+   "rooms": {
+    "items": {
+     "type": "string"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "shares": {
+    "$ref": "slskd.Options.SharesOptions"
+   },
+   "soulseek": {
+    "$ref": "slskd.Options.SoulseekOptions"
+   },
+   "throttling": {
+    "$ref": "slskd.Options.ThrottlingOptions"
+   },
+   "transfers": {
+    "$ref": "slskd.Options.TransfersOptions"
+   },
+   "web": {
+    "$ref": "slskd.Options.WebOptions"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.BlacklistOptions": {
+  "properties": {
+   "enabled": {
+    "type": "boolean"
+   },
+   "file": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.DirectoriesOptions": {
+  "properties": {
+   "downloads": {
+    "nullable": true,
+    "type": "string"
+   },
+   "incomplete": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.FeatureOptions": {
+  "properties": {
+   "openApi": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.FiltersOptions": {
+  "properties": {
+   "search": {
+    "$ref": "slskd.Options.FiltersOptions.SearchOptions"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.FiltersOptions.SearchOptions": {
+  "properties": {
+   "request": {
+    "items": {
+     "type": "string"
+    },
+    "nullable": true,
+    "type": "array"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.FlagsOptions": {
+  "properties": {
+   "caseSensitiveRegEx": {
+    "type": "boolean"
+   },
+   "experimental": {
+    "type": "boolean"
+   },
+   "forceMigrations": {
+    "type": "boolean"
+   },
+   "forceShareScan": {
+    "type": "boolean"
+   },
+   "legacyWindowsTcpKeepalive": {
+    "type": "boolean"
+   },
+   "logSQL": {
+    "type": "boolean"
+   },
+   "logUnobservedExceptions": {
+    "type": "boolean"
+   },
+   "noConfigWatch": {
+    "type": "boolean"
+   },
+   "noConnect": {
+    "type": "boolean"
+   },
+   "noLogo": {
+    "type": "boolean"
+   },
+   "noShareScan": {
+    "type": "boolean"
+   },
+   "noSqlitePooling": {
+    "type": "boolean"
+   },
+   "noStart": {
+    "type": "boolean"
+   },
+   "noVersionCheck": {
+    "type": "boolean"
+   },
+   "optimisticRelayFileInfo": {
+    "type": "boolean"
+   },
+   "volatile": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.IntegrationsOptions": {
+  "properties": {
+   "ftp": {
+    "$ref": "slskd.Options.IntegrationsOptions.FtpOptions"
+   },
+   "pushbullet": {
+    "$ref": "slskd.Options.IntegrationsOptions.PushbulletOptions"
+   },
+   "scripts": {
+    "additionalProperties": {
+     "$ref": "slskd.Options.IntegrationsOptions.ScriptOptions"
+    },
+    "nullable": true,
+    "type": "object"
+   },
+   "vpn": {
+    "$ref": "slskd.Options.IntegrationsOptions.VpnOptions"
+   },
+   "webhooks": {
+    "additionalProperties": {
+     "$ref": "slskd.Options.IntegrationsOptions.WebhookOptions"
+    },
+    "nullable": true,
+    "type": "object"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.IntegrationsOptions.FtpOptions": {
+  "properties": {
+   "address": {
+    "nullable": true,
+    "type": "string"
+   },
+   "connectionTimeout": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "enabled": {
+    "type": "boolean"
+   },
+   "encryptionMode": {
+    "nullable": true,
+    "type": "string"
+   },
+   "ignoreCertificateErrors": {
+    "type": "boolean"
+   },
+   "overwriteExisting": {
+    "type": "boolean"
+   },
+   "password": {
+    "nullable": true,
+    "type": "string"
+   },
+   "port": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "remotePath": {
+    "nullable": true,
+    "type": "string"
+   },
+   "retryAttempts": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "username": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.IntegrationsOptions.PushbulletOptions": {
+  "properties": {
+   "accessToken": {
+    "nullable": true,
+    "type": "string"
+   },
+   "cooldownTime": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "enabled": {
+    "type": "boolean"
+   },
+   "notificationPrefix": {
+    "nullable": true,
+    "type": "string"
+   },
+   "notifyOnPrivateMessage": {
+    "type": "boolean"
+   },
+   "notifyOnRoomMention": {
+    "type": "boolean"
+   },
+   "retryAttempts": {
+    "format": "int32",
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.IntegrationsOptions.RetryOptions": {
+  "properties": {
+   "attempts": {
+    "format": "int32",
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.IntegrationsOptions.ScriptOptions": {
+  "properties": {
+   "on": {
+    "items": {
+     "type": "string"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "run": {
+    "$ref": "slskd.Options.IntegrationsOptions.ScriptRunOptions"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.IntegrationsOptions.ScriptRunOptions": {
+  "properties": {
+   "arglist": {
+    "items": {
+     "type": "string"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "args": {
+    "nullable": true,
+    "type": "string"
+   },
+   "command": {
+    "nullable": true,
+    "type": "string"
+   },
+   "executable": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.IntegrationsOptions.VpnOptions": {
+  "properties": {
+   "enabled": {
+    "type": "boolean"
+   },
+   "gluetun": {
+    "$ref": "slskd.Options.IntegrationsOptions.VpnOptions.GluetunVpnOptions"
+   },
+   "pollingInterval": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "portForwarding": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.IntegrationsOptions.VpnOptions.GluetunVpnOptions": {
+  "properties": {
+   "apiKey": {
+    "nullable": true,
+    "type": "string"
+   },
+   "password": {
+    "nullable": true,
+    "type": "string"
+   },
+   "timeout": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "url": {
+    "nullable": true,
+    "type": "string"
+   },
+   "username": {
+    "nullable": true,
+    "type": "string"
+   },
+   "version": {
+    "format": "int32",
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.IntegrationsOptions.WebhookHttpHeader": {
+  "properties": {
+   "name": {
+    "nullable": true,
+    "type": "string"
+   },
+   "value": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.IntegrationsOptions.WebhookHttpOptions": {
+  "properties": {
+   "headers": {
+    "items": {
+     "$ref": "slskd.Options.IntegrationsOptions.WebhookHttpHeader"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "ignoreCertificateErrors": {
+    "type": "boolean"
+   },
+   "url": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.IntegrationsOptions.WebhookOptions": {
+  "properties": {
+   "call": {
+    "$ref": "slskd.Options.IntegrationsOptions.WebhookHttpOptions"
+   },
+   "on": {
+    "items": {
+     "type": "string"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "retry": {
+    "$ref": "slskd.Options.IntegrationsOptions.RetryOptions"
+   },
+   "timeout": {
+    "format": "int32",
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.LoggerOptions": {
+  "properties": {
+   "loki": {
+    "nullable": true,
+    "type": "string"
+   },
+   "noColor": {
+    "type": "boolean"
+   },
+   "noDisk": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.MetricsOptions": {
+  "properties": {
+   "authentication": {
+    "$ref": "slskd.Options.MetricsOptions.MetricsAuthenticationOptions"
+   },
+   "enabled": {
+    "type": "boolean"
+   },
+   "url": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.MetricsOptions.MetricsAuthenticationOptions": {
+  "properties": {
+   "disabled": {
+    "type": "boolean"
+   },
+   "password": {
+    "nullable": true,
+    "type": "string"
+   },
+   "username": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.RelayOptions": {
+  "properties": {
+   "agents": {
+    "additionalProperties": {
+     "$ref": "slskd.Options.RelayOptions.RelayAgentConfigurationOptions"
+    },
+    "nullable": true,
+    "type": "object"
+   },
+   "controller": {
+    "$ref": "slskd.Options.RelayOptions.RelayControllerConfigurationOptions"
+   },
+   "enabled": {
+    "type": "boolean"
+   },
+   "mode": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.RelayOptions.RelayAgentConfigurationOptions": {
+  "properties": {
+   "cidr": {
+    "nullable": true,
+    "type": "string"
+   },
+   "instanceName": {
+    "nullable": true,
+    "type": "string"
+   },
+   "secret": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.RelayOptions.RelayControllerConfigurationOptions": {
+  "properties": {
+   "address": {
+    "format": "uri",
+    "nullable": true,
+    "type": "string"
+   },
+   "apiKey": {
+    "nullable": true,
+    "type": "string"
+   },
+   "downloads": {
+    "type": "boolean"
+   },
+   "ignoreCertificateErrors": {
+    "type": "boolean"
+   },
+   "secret": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.RetentionOptions": {
+  "properties": {
+   "files": {
+    "$ref": "slskd.Options.RetentionOptions.FileRetentionOptions"
+   },
+   "logs": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "search": {
+    "format": "int32",
+    "nullable": true,
+    "type": "integer"
+   },
+   "transfers": {
+    "$ref": "slskd.Options.RetentionOptions.TransferRetentionOptions"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.RetentionOptions.FileRetentionOptions": {
+  "properties": {
+   "complete": {
+    "format": "int32",
+    "nullable": true,
+    "type": "integer"
+   },
+   "incomplete": {
+    "format": "int32",
+    "nullable": true,
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.RetentionOptions.TransferRetentionOptions": {
+  "properties": {
+   "download": {
+    "$ref": "slskd.Options.RetentionOptions.TransferRetentionOptions.TransferTypeRetentionOptions"
+   },
+   "upload": {
+    "$ref": "slskd.Options.RetentionOptions.TransferRetentionOptions.TransferTypeRetentionOptions"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.RetentionOptions.TransferRetentionOptions.TransferTypeRetentionOptions": {
+  "properties": {
+   "cancelled": {
+    "format": "int32",
+    "nullable": true,
+    "type": "integer"
+   },
+   "errored": {
+    "format": "int32",
+    "nullable": true,
+    "type": "integer"
+   },
+   "failed": {
+    "format": "int32",
+    "nullable": true,
+    "type": "integer"
+   },
+   "succeeded": {
+    "format": "int32",
+    "nullable": true,
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.SharesOptions": {
+  "properties": {
+   "cache": {
+    "$ref": "slskd.Options.SharesOptions.ShareCacheOptions"
+   },
+   "directories": {
+    "items": {
+     "type": "string"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "filters": {
+    "items": {
+     "type": "string"
+    },
+    "nullable": true,
+    "type": "array"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.SharesOptions.ShareCacheOptions": {
+  "properties": {
+   "retention": {
+    "format": "int32",
+    "nullable": true,
+    "type": "integer"
+   },
+   "storageMode": {
+    "nullable": true,
+    "type": "string"
+   },
+   "workers": {
+    "format": "int32",
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.SoulseekOptions": {
+  "properties": {
+   "address": {
+    "nullable": true,
+    "type": "string"
+   },
+   "connection": {
+    "$ref": "slskd.Options.SoulseekOptions.ConnectionOptions"
+   },
+   "description": {
+    "nullable": true,
+    "type": "string"
+   },
+   "diagnosticLevel": {
+    "nullable": true,
+    "type": "string"
+   },
+   "distributedNetwork": {
+    "$ref": "slskd.Options.SoulseekOptions.DistributedNetworkOptions"
+   },
+   "listenIpAddress": {
+    "nullable": true,
+    "type": "string"
+   },
+   "listenPort": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "password": {
+    "nullable": true,
+    "type": "string"
+   },
+   "picture": {
+    "nullable": true,
+    "type": "string"
+   },
+   "port": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "username": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.SoulseekOptions.ConnectionOptions": {
+  "properties": {
+   "buffer": {
+    "$ref": "slskd.Options.SoulseekOptions.ConnectionOptions.BufferOptions"
+   },
+   "mtu": {
+    "format": "int32",
+    "nullable": true,
+    "type": "integer"
+   },
+   "proxy": {
+    "$ref": "slskd.Options.SoulseekOptions.ConnectionOptions.ProxyOptions"
+   },
+   "timeout": {
+    "$ref": "slskd.Options.SoulseekOptions.ConnectionOptions.TimeoutOptions"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.SoulseekOptions.ConnectionOptions.BufferOptions": {
+  "properties": {
+   "read": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "transfer": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "write": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "writeQueue": {
+    "format": "int32",
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.SoulseekOptions.ConnectionOptions.ProxyOptions": {
+  "properties": {
+   "address": {
+    "nullable": true,
+    "type": "string"
+   },
+   "enabled": {
+    "type": "boolean"
+   },
+   "password": {
+    "nullable": true,
+    "type": "string"
+   },
+   "port": {
+    "format": "int32",
+    "nullable": true,
+    "type": "integer"
+   },
+   "username": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.SoulseekOptions.ConnectionOptions.TimeoutOptions": {
+  "properties": {
+   "connect": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "inactivity": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "transfer": {
+    "format": "int32",
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.SoulseekOptions.DistributedNetworkOptions": {
+  "properties": {
+   "childLimit": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "disableChildren": {
+    "type": "boolean"
+   },
+   "disabled": {
+    "type": "boolean"
+   },
+   "logging": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.ThrottlingOptions": {
+  "properties": {
+   "search": {
+    "$ref": "slskd.Options.ThrottlingOptions.SearchThrottlingOptions"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.ThrottlingOptions.SearchThrottlingOptions": {
+  "properties": {
+   "incoming": {
+    "$ref": "slskd.Options.ThrottlingOptions.SearchThrottlingOptions.IncomingSearchThrottlingOptions"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.ThrottlingOptions.SearchThrottlingOptions.IncomingSearchThrottlingOptions": {
+  "properties": {
+   "circuitBreaker": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "concurrency": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "responseFileLimit": {
+    "format": "int32",
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.TransfersOptions": {
+  "properties": {
+   "download": {
+    "$ref": "slskd.Options.TransfersOptions.GlobalDownloadOptions"
+   },
+   "groups": {
+    "$ref": "slskd.Options.TransfersOptions.GroupsOptions"
+   },
+   "upload": {
+    "$ref": "slskd.Options.TransfersOptions.GlobalUploadOptions"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.TransfersOptions.GlobalDownloadOptions": {
+  "properties": {
+   "destination": {
+    "$ref": "slskd.Options.TransfersOptions.GlobalDownloadOptions.DestinationOptions"
+   },
+   "retry": {
+    "$ref": "slskd.Options.TransfersOptions.GlobalDownloadOptions.RetryOptions"
+   },
+   "slots": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "speedLimit": {
+    "format": "int32",
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.TransfersOptions.GlobalDownloadOptions.DestinationOptions": {
+  "properties": {
+   "exists": {
+    "nullable": true,
+    "type": "string"
+   },
+   "permissions": {
+    "$ref": "slskd.Options.TransfersOptions.GlobalDownloadOptions.DestinationOptions.DestinationPermissionsOptions"
+   },
+   "subdirectory": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.TransfersOptions.GlobalDownloadOptions.DestinationOptions.DestinationPermissionsOptions": {
+  "properties": {
+   "mode": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.TransfersOptions.GlobalDownloadOptions.RetryOptions": {
+  "properties": {
+   "attempts": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "delay": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "maxDelay": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "partial": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.TransfersOptions.GlobalUploadOptions": {
+  "properties": {
+   "limits": {
+    "$ref": "slskd.Options.TransfersOptions.LimitsOptions"
+   },
+   "slots": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "speedLimit": {
+    "format": "int32",
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.TransfersOptions.GroupsOptions": {
+  "properties": {
+   "blacklisted": {
+    "$ref": "slskd.Options.TransfersOptions.GroupsOptions.BlacklistedOptions"
+   },
+   "default": {
+    "$ref": "slskd.Options.TransfersOptions.GroupsOptions.BaseGroupOptions"
+   },
+   "leechers": {
+    "$ref": "slskd.Options.TransfersOptions.GroupsOptions.LeecherOptions"
+   },
+   "userDefined": {
+    "additionalProperties": {
+     "$ref": "slskd.Options.TransfersOptions.GroupsOptions.UserDefinedOptions"
+    },
+    "nullable": true,
+    "type": "object"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.TransfersOptions.GroupsOptions.BaseGroupOptions": {
+  "properties": {
+   "upload": {
+    "$ref": "slskd.Options.TransfersOptions.GroupsOptions.BaseGroupOptions.GroupUploadOptions"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.TransfersOptions.GroupsOptions.BaseGroupOptions.GroupUploadOptions": {
+  "properties": {
+   "limits": {
+    "$ref": "slskd.Options.TransfersOptions.LimitsOptions"
+   },
+   "priority": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "slots": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "speedLimit": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "strategy": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.TransfersOptions.GroupsOptions.BlacklistedOptions": {
+  "properties": {
+   "cidrs": {
+    "items": {
+     "type": "string"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "members": {
+    "items": {
+     "type": "string"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "patterns": {
+    "items": {
+     "type": "string"
+    },
+    "nullable": true,
+    "type": "array"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.TransfersOptions.GroupsOptions.LeecherOptions": {
+  "properties": {
+   "thresholds": {
+    "$ref": "slskd.Options.TransfersOptions.GroupsOptions.LeecherOptions.ThresholdOptions"
+   },
+   "upload": {
+    "$ref": "slskd.Options.TransfersOptions.GroupsOptions.BaseGroupOptions.GroupUploadOptions"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.TransfersOptions.GroupsOptions.LeecherOptions.ThresholdOptions": {
+  "properties": {
+   "directories": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "files": {
+    "format": "int32",
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.TransfersOptions.GroupsOptions.UserDefinedOptions": {
+  "properties": {
+   "members": {
+    "items": {
+     "type": "string"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "upload": {
+    "$ref": "slskd.Options.TransfersOptions.GroupsOptions.BaseGroupOptions.GroupUploadOptions"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.TransfersOptions.LimitsOptions": {
+  "properties": {
+   "daily": {
+    "$ref": "slskd.Options.TransfersOptions.LimitsOptions.Limits"
+   },
+   "queued": {
+    "$ref": "slskd.Options.TransfersOptions.LimitsOptions.Limits"
+   },
+   "weekly": {
+    "$ref": "slskd.Options.TransfersOptions.LimitsOptions.Limits"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.TransfersOptions.LimitsOptions.Limits": {
+  "properties": {
+   "failures": {
+    "format": "int32",
+    "nullable": true,
+    "type": "integer"
+   },
+   "files": {
+    "format": "int32",
+    "nullable": true,
+    "type": "integer"
+   },
+   "megabytes": {
+    "format": "int32",
+    "nullable": true,
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.WebOptions": {
+  "properties": {
+   "authentication": {
+    "$ref": "slskd.Options.WebOptions.WebAuthenticationOptions"
+   },
+   "contentPath": {
+    "nullable": true,
+    "type": "string"
+   },
+   "cors": {
+    "$ref": "slskd.Options.WebOptions.CorsOptions"
+   },
+   "https": {
+    "$ref": "slskd.Options.WebOptions.HttpsOptions"
+   },
+   "ipAddress": {
+    "nullable": true,
+    "type": "string"
+   },
+   "logging": {
+    "type": "boolean"
+   },
+   "port": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "socket": {
+    "nullable": true,
+    "type": "string"
+   },
+   "urlBase": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.WebOptions.CorsOptions": {
+  "properties": {
+   "allowCredentials": {
+    "type": "boolean"
+   },
+   "allowedOrigins": {
+    "items": {
+     "type": "string"
+    },
+    "nullable": true,
+    "type": "array"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.WebOptions.HttpsOptions": {
+  "properties": {
+   "certificate": {
+    "$ref": "slskd.Options.WebOptions.HttpsOptions.CertificateOptions"
+   },
+   "disabled": {
+    "type": "boolean"
+   },
+   "force": {
+    "type": "boolean"
+   },
+   "ipAddress": {
+    "nullable": true,
+    "type": "string"
+   },
+   "port": {
+    "format": "int32",
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.WebOptions.HttpsOptions.CertificateOptions": {
+  "properties": {
+   "password": {
+    "nullable": true,
+    "type": "string"
+   },
+   "pfx": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.WebOptions.WebAuthenticationOptions": {
+  "properties": {
+   "apiKey": {
+    "nullable": true,
+    "type": "string"
+   },
+   "apiKeys": {
+    "additionalProperties": {
+     "$ref": "slskd.Options.WebOptions.WebAuthenticationOptions.ApiKeyOptions"
+    },
+    "nullable": true,
+    "type": "object"
+   },
+   "disabled": {
+    "type": "boolean"
+   },
+   "jwt": {
+    "$ref": "slskd.Options.WebOptions.WebAuthenticationOptions.JwtOptions"
+   },
+   "password": {
+    "nullable": true,
+    "type": "string"
+   },
+   "username": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.WebOptions.WebAuthenticationOptions.ApiKeyOptions": {
+  "properties": {
+   "cidr": {
+    "nullable": true,
+    "type": "string"
+   },
+   "key": {
+    "nullable": true,
+    "type": "string"
+   },
+   "role": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Options.WebOptions.WebAuthenticationOptions.JwtOptions": {
+  "properties": {
+   "key": {
+    "nullable": true,
+    "type": "string"
+   },
+   "ttl": {
+    "format": "int32",
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.OptionsOverlay": {
+  "properties": {
+   "soulseek": {
+    "$ref": "slskd.OptionsOverlay.SoulseekOptionsPatch"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.OptionsOverlay.SoulseekOptionsPatch": {
+  "properties": {
+   "listenIpAddress": {
+    "nullable": true,
+    "type": "string"
+   },
+   "listenPort": {
+    "format": "int32",
+    "nullable": true,
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Search.API.SearchRequest": {
+  "properties": {
+   "fileLimit": {
+    "format": "int32",
+    "nullable": true,
+    "type": "integer"
+   },
+   "filterResponses": {
+    "nullable": true,
+    "type": "boolean"
+   },
+   "id": {
+    "format": "uuid",
+    "nullable": true,
+    "type": "string"
+   },
+   "maximumPeerQueueLength": {
+    "format": "int32",
+    "nullable": true,
+    "type": "integer"
+   },
+   "minimumPeerUploadSpeed": {
+    "format": "int32",
+    "nullable": true,
+    "type": "integer"
+   },
+   "minimumResponseFileCount": {
+    "format": "int32",
+    "nullable": true,
+    "type": "integer"
+   },
+   "responseLimit": {
+    "format": "int32",
+    "nullable": true,
+    "type": "integer"
+   },
+   "searchText": {
+    "nullable": true,
+    "type": "string"
+   },
+   "searchTimeout": {
+    "format": "int32",
+    "nullable": true,
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Shares.Share": {
+  "properties": {
+   "alias": {
+    "nullable": true,
+    "type": "string"
+   },
+   "directories": {
+    "format": "int32",
+    "nullable": true,
+    "type": "integer"
+   },
+   "files": {
+    "format": "int32",
+    "nullable": true,
+    "type": "integer"
+   },
+   "id": {
+    "nullable": true,
+    "type": "string"
+   },
+   "isExcluded": {
+    "type": "boolean"
+   },
+   "localPath": {
+    "nullable": true,
+    "type": "string"
+   },
+   "raw": {
+    "nullable": true,
+    "type": "string"
+   },
+   "remotePath": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Telemetry.PrometheusMetric": {
+  "properties": {
+   "buckets": {
+    "additionalProperties": {
+     "$ref": "slskd.Telemetry.PrometheusMetricSample"
+    },
+    "nullable": true,
+    "type": "object"
+   },
+   "count": {
+    "format": "double",
+    "nullable": true,
+    "type": "number"
+   },
+   "help": {
+    "nullable": true,
+    "type": "string"
+   },
+   "name": {
+    "nullable": true,
+    "type": "string"
+   },
+   "quantiles": {
+    "additionalProperties": {
+     "format": "double",
+     "type": "number"
+    },
+    "nullable": true,
+    "type": "object"
+   },
+   "samples": {
+    "items": {
+     "$ref": "slskd.Telemetry.PrometheusMetricSample"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "sum": {
+    "format": "double",
+    "nullable": true,
+    "type": "number"
+   },
+   "type": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Telemetry.PrometheusMetricSample": {
+  "properties": {
+   "labels": {
+    "additionalProperties": {
+     "nullable": true,
+     "type": "string"
+    },
+    "nullable": true,
+    "type": "object"
+   },
+   "value": {
+    "format": "double",
+    "nullable": true,
+    "type": "number"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Telemetry.TransferExceptionDetail": {
+  "properties": {
+   "averageSpeed": {
+    "format": "double",
+    "type": "number"
+   },
+   "bytesTransferred": {
+    "format": "int64",
+    "type": "integer"
+   },
+   "direction": {
+    "$ref": "Soulseek.TransferDirection"
+   },
+   "endedAt": {
+    "format": "date-time",
+    "nullable": true,
+    "type": "string"
+   },
+   "enqueuedAt": {
+    "format": "date-time",
+    "nullable": true,
+    "type": "string"
+   },
+   "exception": {
+    "nullable": true,
+    "type": "string"
+   },
+   "filename": {
+    "nullable": true,
+    "type": "string"
+   },
+   "id": {
+    "nullable": true,
+    "type": "string"
+   },
+   "requestedAt": {
+    "format": "date-time",
+    "type": "string"
+   },
+   "size": {
+    "format": "int64",
+    "type": "integer"
+   },
+   "startedAt": {
+    "format": "date-time",
+    "nullable": true,
+    "type": "string"
+   },
+   "state": {
+    "$ref": "Soulseek.TransferStates"
+   },
+   "username": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Telemetry.TransferExceptionSummary": {
+  "properties": {
+   "count": {
+    "format": "int64",
+    "type": "integer"
+   },
+   "distinctUsers": {
+    "format": "int64",
+    "type": "integer"
+   },
+   "exception": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Telemetry.TransferSummary": {
+  "properties": {
+   "averageDuration": {
+    "format": "double",
+    "type": "number"
+   },
+   "averageSpeed": {
+    "format": "double",
+    "type": "number"
+   },
+   "averageWait": {
+    "format": "double",
+    "type": "number"
+   },
+   "count": {
+    "format": "int64",
+    "type": "integer"
+   },
+   "distinctUsers": {
+    "format": "int64",
+    "type": "integer"
+   },
+   "totalBytes": {
+    "format": "int64",
+    "type": "integer"
+   },
+   "username": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Telemetry.UserDirectionTransferStatistics": {
+  "properties": {
+   "cancelled": {
+    "format": "int64",
+    "type": "integer"
+   },
+   "errored": {
+    "format": "int64",
+    "type": "integer"
+   },
+   "successful": {
+    "format": "int64",
+    "type": "integer"
+   },
+   "total": {
+    "format": "int64",
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Telemetry.UserDirectionTransferSummary": {
+  "properties": {
+   "exceptions": {
+    "items": {
+     "$ref": "slskd.Telemetry.TransferExceptionSummary"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "statistics": {
+    "$ref": "slskd.Telemetry.UserDirectionTransferStatistics"
+   },
+   "summary": {
+    "nullable": true,
+    "properties": {
+     "Aborted": {
+      "$ref": "slskd.Telemetry.TransferSummary"
+     },
+     "Cancelled": {
+      "$ref": "slskd.Telemetry.TransferSummary"
+     },
+     "Completed": {
+      "$ref": "slskd.Telemetry.TransferSummary"
+     },
+     "Errored": {
+      "$ref": "slskd.Telemetry.TransferSummary"
+     },
+     "InProgress": {
+      "$ref": "slskd.Telemetry.TransferSummary"
+     },
+     "Initializing": {
+      "$ref": "slskd.Telemetry.TransferSummary"
+     },
+     "Locally": {
+      "$ref": "slskd.Telemetry.TransferSummary"
+     },
+     "None": {
+      "$ref": "slskd.Telemetry.TransferSummary"
+     },
+     "Queued": {
+      "$ref": "slskd.Telemetry.TransferSummary"
+     },
+     "Rejected": {
+      "$ref": "slskd.Telemetry.TransferSummary"
+     },
+     "Remotely": {
+      "$ref": "slskd.Telemetry.TransferSummary"
+     },
+     "Requested": {
+      "$ref": "slskd.Telemetry.TransferSummary"
+     },
+     "Succeeded": {
+      "$ref": "slskd.Telemetry.TransferSummary"
+     },
+     "TimedOut": {
+      "$ref": "slskd.Telemetry.TransferSummary"
+     }
+    },
+    "type": "object"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Transfers.API.EnqueueDownloadBatchItem": {
+  "properties": {
+   "filename": {
+    "type": "string"
+   },
+   "size": {
+    "format": "int64",
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Transfers.API.EnqueueDownloadBatchOptions": {
+  "properties": {
+   "destination": {
+    "nullable": true,
+    "type": "string"
+   },
+   "externalId": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Transfers.API.EnqueueDownloadBatchRequest": {
+  "properties": {
+   "files": {
+    "items": {
+     "$ref": "slskd.Transfers.API.EnqueueDownloadBatchItem"
+    },
+    "type": "array"
+   },
+   "id": {
+    "nullable": true,
+    "type": "string"
+   },
+   "options": {
+    "$ref": "slskd.Transfers.API.EnqueueDownloadBatchOptions"
+   },
+   "searchId": {
+    "nullable": true,
+    "type": "string"
+   },
+   "username": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Transfers.API.EnqueueDownloadBatchResponse": {
+  "properties": {
+   "batch": {
+    "$ref": "slskd.Transfers.Batch"
+   },
+   "failures": {
+    "items": {
+     "$ref": "slskd.Transfers.API.EnqueueDownloadBatchResponseFailure"
+    },
+    "nullable": true,
+    "type": "array"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Transfers.API.EnqueueDownloadBatchResponseFailure": {
+  "properties": {
+   "filename": {
+    "nullable": true,
+    "type": "string"
+   },
+   "message": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Transfers.API.QueueDownloadRequest": {
+  "properties": {
+   "filename": {
+    "type": "string"
+   },
+   "size": {
+    "format": "int64",
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Transfers.Batch": {
+  "properties": {
+   "createdAt": {
+    "format": "date-time",
+    "type": "string"
+   },
+   "direction": {
+    "$ref": "Soulseek.TransferDirection"
+   },
+   "id": {
+    "format": "uuid",
+    "type": "string"
+   },
+   "options": {
+    "$ref": "slskd.Transfers.BatchOptions"
+   },
+   "searchId": {
+    "format": "uuid",
+    "nullable": true,
+    "type": "string"
+   },
+   "transfers": {
+    "items": {
+     "$ref": "slskd.Transfers.Transfer"
+    },
+    "nullable": true,
+    "type": "array"
+   },
+   "username": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Transfers.BatchOptions": {
+  "properties": {
+   "destination": {
+    "nullable": true,
+    "type": "string"
+   },
+   "externalId": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Transfers.Transfer": {
+  "properties": {
+   "attempts": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "averageSpeed": {
+    "format": "double",
+    "type": "number"
+   },
+   "batchId": {
+    "format": "uuid",
+    "nullable": true,
+    "type": "string"
+   },
+   "bytesRemaining": {
+    "format": "int64",
+    "type": "integer"
+   },
+   "bytesTransferred": {
+    "format": "int64",
+    "type": "integer"
+   },
+   "direction": {
+    "$ref": "Soulseek.TransferDirection"
+   },
+   "elapsedTime": {
+    "format": "date-span",
+    "nullable": true,
+    "type": "string"
+   },
+   "endedAt": {
+    "format": "date-time",
+    "nullable": true,
+    "type": "string"
+   },
+   "enqueuedAt": {
+    "format": "date-time",
+    "nullable": true,
+    "type": "string"
+   },
+   "exception": {
+    "nullable": true,
+    "type": "string"
+   },
+   "filename": {
+    "nullable": true,
+    "type": "string"
+   },
+   "id": {
+    "format": "uuid",
+    "type": "string"
+   },
+   "nextAttemptAt": {
+    "format": "date-time",
+    "nullable": true,
+    "type": "string"
+   },
+   "percentComplete": {
+    "format": "double",
+    "type": "number"
+   },
+   "placeInQueue": {
+    "format": "int32",
+    "nullable": true,
+    "type": "integer"
+   },
+   "remainingTime": {
+    "format": "date-span",
+    "nullable": true,
+    "type": "string"
+   },
+   "removed": {
+    "type": "boolean"
+   },
+   "requestedAt": {
+    "format": "date-time",
+    "type": "string"
+   },
+   "size": {
+    "format": "int64",
+    "type": "integer"
+   },
+   "startedAt": {
+    "format": "date-time",
+    "nullable": true,
+    "type": "string"
+   },
+   "state": {
+    "$ref": "Soulseek.TransferStates"
+   },
+   "username": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Users.API.DirectoryContentsRequest": {
+  "properties": {
+   "directory": {
+    "nullable": true,
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Users.Info": {
+  "properties": {
+   "description": {
+    "nullable": true,
+    "type": "string"
+   },
+   "hasFreeUploadSlot": {
+    "type": "boolean"
+   },
+   "hasPicture": {
+    "type": "boolean"
+   },
+   "picture": {
+    "format": "byte",
+    "nullable": true,
+    "type": "string"
+   },
+   "queueLength": {
+    "format": "int32",
+    "type": "integer"
+   },
+   "uploadSlots": {
+    "format": "int32",
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "slskd.Users.Status": {
+  "properties": {
+   "isPrivileged": {
+    "type": "boolean"
+   },
+   "presence": {
+    "$ref": "Soulseek.UserPresence"
+   }
+  },
+  "type": "object"
+ }
+}

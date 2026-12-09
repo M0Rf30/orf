@@ -1,0 +1,34 @@
+[package]
+name = "orf"
+description = "A Soulseek client: command line"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "orf"
+path = "src/main.rs"
+
+[features]
+default = ["gui"]
+# The desktop window, opened when no command is given. Without it `orf` is the command line only.
+gui = ["dep:orf-ui"]
+
+[dependencies]
+orf-core.workspace = true
+orf-api.workspace = true
+orf-ui = { workspace = true, optional = true }
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
+
+[dev-dependencies]
+orf-api = { workspace = true, features = ["client"] }
+tempfile = "3"
+
+[lints]
+workspace = true

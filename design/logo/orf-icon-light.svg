@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- orf logo. Lyre mark: original artwork. "orf" is Fraunces SemiBold (SIL OFL 1.1), outlined. -->
+  <rect width="512" height="512" rx="112" fill="#f8f3ea"/>
+  <g transform="translate(96 88) scale(10)"><g fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 19C4.5 15.5 5.5 9 7.5 5.5M22.5 19C27.5 15.5 26.5 9 24.5 5.5M6 5.5h20M9.5 19h13c0 5-3 8-6.5 8s-6.5-3-6.5-8z" stroke="#1d1812" stroke-width="1.9"/><path d="M12.5 6.5V19M19.5 6.5V19" stroke="#1d1812" stroke-opacity=".55" stroke-width="1.3299999999999998"/><path d="M16 6.5V28.5" stroke="#b27a14" stroke-width="2.09"/></g><circle cx="16" cy="30.2" r="1.6" fill="#b27a14"/></g>
+</svg>

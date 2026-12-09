@@ -1,0 +1,406 @@
+// SPDX-FileCopyrightText: 2026 Gianluca Boiano
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The daemon's HTTP surface, driven in-process without a Soulseek server.
+
+#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use http_body_util::BodyExt;
+use orf_core::{Config, Engine};
+use orf_server::daemon::{Daemon, Paths};
+use orf_server::logs::LogBuffer;
+use orf_server::settings::{ApiKey, ServerSettings};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+const KEY: &str = "0123456789abcdefghij";
+const PAGES: &str = "https://m0rf30.github.io";
+
+async fn daemon(dir: &std::path::Path) -> Arc<Daemon> {
+    let config = Config {
+        database: Some(dir.join("orf.db")),
+        download_dir: dir.join("downloads"),
+        ..Config::default()
+    };
+    let mut settings = ServerSettings::default();
+    settings.auth.password = "secret".to_owned();
+    settings.cors_allowed_origins = vec![PAGES.to_owned()];
+    settings.auth.api_keys.push(ApiKey {
+        name: "admin".to_owned(),
+        key: KEY.to_owned(),
+        role: orf_api::v1::Role::Administrator,
+        cidrs: vec![
+            "0.0.0.0/0".parse().expect("a network"),
+            "::/0".parse().expect("a network"),
+        ],
+    });
+    settings.finish();
+    let paths = Paths {
+        app_dir: dir.to_path_buf(),
+        orf_toml: dir.join("orf.toml"),
+        slskd_yml: None,
+        log_dir: dir.join("logs"),
+    };
+    Daemon::start(Engine::new(config), settings, paths, LogBuffer::new())
+        .await
+        .expect("the daemon starts")
+}
+
+async fn call(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, String) {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("x-api-key", KEY);
+    let body = match body {
+        Some(value) => {
+            request = request.header(header::CONTENT_TYPE, "application/json");
+            Body::from(value.to_string())
+        }
+        None => Body::empty(),
+    };
+    let response = app
+        .clone()
+        .oneshot(request.body(body).expect("a request"))
+        .await
+        .expect("a response");
+    let status = response.status();
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("a body")
+        .to_bytes();
+    (status, String::from_utf8_lossy(&bytes).into_owned())
+}
+
+#[tokio::test]
+async fn every_native_route_is_in_the_spec_and_back() {
+    let spec: openapiv3::OpenAPI =
+        yaml_serde::from_str(orf_server::native::OPENAPI).expect("the spec parses");
+    let mut documented = BTreeSet::new();
+    for (path, item) in &spec.paths.paths {
+        let openapiv3::ReferenceOr::Item(item) = item else {
+            panic!("{path} is a reference");
+        };
+        for (method, _) in item.iter() {
+            documented.insert((method.to_owned(), path.clone()));
+        }
+    }
+    let served: BTreeSet<(String, String)> = orf_server::native::route_table()
+        .into_iter()
+        .map(|(method, path)| (method.to_owned(), path.to_owned()))
+        .collect();
+    assert_eq!(served, documented);
+}
+
+#[tokio::test]
+async fn the_routers_build_and_answer() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let daemon = daemon(dir.path()).await;
+    let app = orf_server::server::app(&daemon);
+
+    let (status, body) = call(&app, "GET", "/api/v0/application/version", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, format!("\"{}\"", orf_server::SLSKD_VERSION));
+
+    // Both methods of one path are served: the merged routes must not shadow each other.
+    let (status, _) = call(&app, "GET", "/api/v0/searches", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(
+        &app,
+        "POST",
+        "/api/v0/searches",
+        Some(json!({"searchText": " "})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, body) = call(&app, "GET", "/api/orf/v1/session", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let session: Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(session["connected"], json!(false));
+
+    let (status, body) = call(&app, "GET", "/api/orf/v1/openapi.yaml", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.starts_with("openapi: 3"));
+}
+
+#[tokio::test]
+async fn a_request_without_credentials_is_refused() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let app = orf_server::server::app(&daemon(dir.path()).await);
+    for uri in ["/api/v0/application", "/api/orf/v1/session"] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(uri)
+                    .body(Body::empty())
+                    .expect("a request"),
+            )
+            .await
+            .expect("a response");
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn a_download_enqueued_while_offline_is_refused_not_lost() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let app = orf_server::server::app(&daemon(dir.path()).await);
+    let (status, _) = call(
+        &app,
+        "POST",
+        "/api/v0/transfers/downloads/bob",
+        Some(json!([{"filename": "a\\..\\b.mp3", "size": 1}])),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = call(
+        &app,
+        "POST",
+        "/api/v0/transfers/downloads/bob",
+        Some(json!([])),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+/// What the transfer endpoints refuse and what they leave alone, on rows the store holds.
+#[tokio::test]
+async fn transfers_are_paused_resumed_cleared_and_batched_by_state() {
+    use orf_core::store::{Direction, NewTransfer, TransferStates as S};
+    let dir = tempfile::tempdir().expect("a directory");
+    let daemon = daemon(dir.path()).await;
+    let app = orf_server::server::app(&daemon);
+    let add = |direction, state: S, path: &'static str| {
+        let daemon = daemon.clone();
+        async move {
+            let mut new = NewTransfer::new(direction, "bob", path, 100);
+            new.state = state;
+            daemon
+                .db(move |store| store.insert_transfer(&new))
+                .await
+                .expect("a row")
+        }
+    };
+    let done = add(
+        Direction::Download,
+        S::COMPLETED | S::SUCCEEDED,
+        "m\\done.mp3",
+    )
+    .await;
+    let failed = add(
+        Direction::Download,
+        S::COMPLETED | S::ERRORED,
+        "m\\failed.mp3",
+    )
+    .await;
+    let paused = add(
+        Direction::Download,
+        S::QUEUED | S::LOCALLY | S::PAUSED,
+        "m\\paused.mp3",
+    )
+    .await;
+    let upload = add(Direction::Upload, S::QUEUED | S::LOCALLY, "m\\up.mp3").await;
+    let base = "/api/orf/v1/transfers";
+
+    let (status, body) = call(&app, "GET", &format!("{base}/{paused}"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let info: Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(info["state"], json!("paused"), "{body}");
+
+    // Pausing is for downloads that are not over; resuming for paused ones.
+    let (status, _) = call(&app, "POST", &format!("{base}/{done}/pause"), None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _) = call(&app, "POST", &format!("{base}/{upload}/pause"), None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = call(&app, "POST", &format!("{base}/{failed}/resume"), None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _) = call(&app, "POST", "/api/orf/v1/transfers/9999/pause", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // A batch reports what it did and what it could not.
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("{base}/batch"),
+        Some(json!({"action": "pause", "ids": [paused, done, 9999]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let result: Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(result["done"], json!(1), "{body}");
+    assert_eq!(result["failed"].as_array().map(Vec::len), Some(2), "{body}");
+    let (status, _) = call(
+        &app,
+        "POST",
+        &format!("{base}/batch"),
+        Some(json!({"action": "remove", "ids": []})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Clearing takes the failed or the successful ones, not both.
+    let (status, _) = call(&app, "DELETE", &format!("{base}/downloads/failed"), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, body) = call(&app, "GET", &format!("{base}/downloads"), None).await;
+    let rows: Vec<Value> = serde_json::from_str(&body).expect("json");
+    let ids: Vec<i64> = rows.iter().filter_map(|row| row["id"].as_i64()).collect();
+    assert_eq!(ids.len(), 2);
+    assert!(ids.contains(&done) && ids.contains(&paused) && !ids.contains(&failed));
+    let (status, _) = call(&app, "DELETE", &format!("{base}/downloads/succeeded"), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, body) = call(&app, "GET", &format!("{base}/downloads"), None).await;
+    let rows: Vec<Value> = serde_json::from_str(&body).expect("json");
+    assert_eq!(rows.len(), 1);
+
+    // A paused download that is removed is gone.
+    let (status, _) = call(
+        &app,
+        "DELETE",
+        &format!("{base}/{paused}?remove=true"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = call(&app, "GET", &format!("{base}/{paused}"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // The upload queue is held for all of it, and says so.
+    let (_, body) = call(&app, "GET", &format!("{base}/uploads/queue"), None).await;
+    assert_eq!(body, r#"{"paused":false}"#);
+    let (status, body) = call(&app, "POST", &format!("{base}/uploads/queue/pause"), None).await;
+    assert_eq!(
+        (status, body.as_str()),
+        (StatusCode::OK, r#"{"paused":true}"#)
+    );
+    let (_, body) = call(&app, "GET", &format!("{base}/uploads/queue"), None).await;
+    assert_eq!(body, r#"{"paused":true}"#);
+    let (_, body) = call(&app, "POST", &format!("{base}/uploads/queue/resume"), None).await;
+    assert_eq!(body, r#"{"paused":false}"#);
+    // The routes with a name for a segment still reach the ones with an id.
+    let (status, _) = call(&app, "POST", &format!("{base}/{failed}/retry"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// slskd's clients (slskd-api) send Python booleans, `False`, in the query.
+#[tokio::test]
+async fn query_booleans_are_read_in_any_case() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let daemon = daemon(dir.path()).await;
+    let app = orf_server::server::app(&daemon);
+    let unknown = "51c9b072-f32b-11f1-bc9b-629bb06adcee";
+    for value in ["False", "false", "True", "1"] {
+        let uri = format!("/api/v0/searches/{unknown}?includeResponses={value}");
+        let (status, _) = call(&app, "GET", &uri, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "includeResponses={value}");
+    }
+    let (status, _) = call(
+        &app,
+        "GET",
+        &format!("/api/v0/searches/{unknown}?includeResponses=maybe"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+/// One request with exactly these headers: the UI and CORS take no credentials.
+async fn raw(
+    app: &Router,
+    method: &str,
+    uri: &str,
+    headers: &[(&str, &str)],
+) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+    let mut request = Request::builder().method(method).uri(uri);
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let response = app
+        .clone()
+        .oneshot(request.body(Body::empty()).expect("a request"))
+        .await
+        .expect("a response");
+    let (parts, body) = response.into_parts();
+    let bytes = body.collect().await.expect("a body").to_bytes();
+    (parts.status, parts.headers, bytes.to_vec())
+}
+
+#[tokio::test]
+async fn the_web_ui_is_served_at_the_root_and_its_pages_fall_back_to_it() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let app = orf_server::server::app(&daemon(dir.path()).await);
+
+    let (status, headers, plain) = raw(&app, "GET", "/", &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "text/html; charset=utf-8");
+    assert!(headers.get(header::CONTENT_ENCODING).is_none());
+    let html = String::from_utf8(plain.clone()).expect("the page is text");
+    assert!(html.to_ascii_lowercase().starts_with("<!doctype html"));
+
+    // A page of the UI's own is the same document; a missing file and an unknown API path
+    // are not.
+    let (status, _, page) = raw(&app, "GET", "/downloads", &[]).await;
+    assert_eq!((status, page), (StatusCode::OK, plain));
+    let (status, _, _) = raw(&app, "GET", "/missing.js", &[]).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = raw(&app, "GET", "/api/orf/v1/nope", &[("x-api-key", KEY)]).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = raw(&app, "POST", "/downloads", &[]).await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+}
+
+#[tokio::test]
+async fn the_web_ui_goes_out_as_brotli_to_those_who_take_it() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let app = orf_server::server::app(&daemon(dir.path()).await);
+
+    let (_, _, plain) = raw(&app, "GET", "/", &[]).await;
+    let (status, headers, packed) = raw(&app, "GET", "/", &[("accept-encoding", "gzip, br")]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_ENCODING], "br");
+    assert_eq!(headers[header::VARY], "Accept-Encoding");
+    let mut unpacked = Vec::new();
+    brotli_decompressor::BrotliDecompress(&mut packed.as_slice(), &mut unpacked)
+        .expect("valid brotli");
+    assert_eq!(unpacked, plain);
+
+    // The tag of the document answers a second ask with nothing to send.
+    let etag = headers[header::ETAG].to_str().expect("a tag").to_owned();
+    let (status, _, body) = raw(&app, "GET", "/", &[("if-none-match", etag.as_str())]).await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
+    assert!(body.is_empty());
+    let (status, _, body) = raw(&app, "HEAD", "/", &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.is_empty());
+}
+
+#[tokio::test]
+async fn a_page_on_another_origin_may_reach_a_private_daemon_when_listed() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let app = orf_server::server::app(&daemon(dir.path()).await);
+    let preflight = [
+        ("origin", PAGES),
+        ("access-control-request-method", "GET"),
+        ("access-control-request-headers", "x-api-key"),
+        ("access-control-request-private-network", "true"),
+    ];
+
+    let (status, headers, _) = raw(&app, "OPTIONS", "/api/orf/v1/session", &preflight).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(headers["access-control-allow-origin"], PAGES);
+    assert_eq!(headers["access-control-allow-credentials"], "true");
+    assert_eq!(headers["access-control-allow-private-network"], "true");
+
+    // An origin that is not listed gets nothing.
+    let strange = [("origin", "https://example.org")];
+    let (_, headers, _) = raw(&app, "OPTIONS", "/api/orf/v1/session", &strange).await;
+    assert!(headers.get("access-control-allow-origin").is_none());
+}

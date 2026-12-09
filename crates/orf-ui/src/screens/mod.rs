@@ -1,0 +1,21 @@
+// SPDX-FileCopyrightText: 2026 Gianluca Boiano
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The screens. Each file holds the state of one screen and the `OrfApp` methods that draw it.
+
+pub mod browse;
+pub mod buddies;
+pub mod chat;
+pub mod common;
+pub mod connect;
+pub mod interests;
+pub mod later;
+pub mod logview;
+pub mod prefs;
+pub mod search;
+pub mod selection;
+pub mod shortcuts;
+pub mod stats;
+pub mod transfers;
+pub mod user;
+pub mod wishlist;

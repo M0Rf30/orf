@@ -1,0 +1,168 @@
+# Test fixture. Copied from config/slskd.example.yml of https://github.com/slskd/slskd (AGPL-3.0); slskd.yml has the
+# sections the importer reads uncommented and the placeholders replaced with made-up values.
+directories:
+  incomplete: /data/incomplete
+  downloads: /data/downloads
+shares:
+  directories:
+    - /data/music
+    - "[Mixes]/data/mixes"
+    - "!/data/music/private"
+  filters:
+    - \.ini$
+    - Thumbs.db$
+    - \.DS_Store$
+  cache:
+    storage_mode: memory
+    workers: 16
+    retention: ~ # retain indefinitely (do not automatically re-scan)
+transfers:
+  upload:
+    slots: 20
+    speed_limit: 1000 # in kibibytes
+    limits:
+      queued:
+        files: 500
+        megabytes: 5000
+      daily:
+        files: 1000
+        megabytes: 10000
+        failures: 200
+      weekly:
+        files: 5000
+        megabytes: 50000
+        failures: 1000
+  download:
+    slots: 500
+    speed_limit: 1000
+    retry:
+      partial: resume # 'overwrite' or 'resume'
+      attempts: 3
+      delay: 5000 # initial time between retries, in milliseconds
+      max_delay: 60000 # maximum time between retries, in milliseconds
+    destination:
+      subdirectory: ${SOURCE_DIRECTORY} # options: SOURCE_USERNAME, SOURCE_PATH, SOURCE_DIRECTORY, BATCH_ID, BATCH_EXTERNAL_ID, SEARCH_ID, SEARCH_TEXT
+      exists: rename # 'overwrite' or 'rename'
+      permissions:
+        mode: ~ # chmod syntax, e.g. 644, 777. does nothing on Windows. 
+  groups:
+    default:
+      upload:
+        priority: 500
+        strategy: roundrobin
+        slots: 10
+        limits:
+          queued:
+            files: 150
+            megabytes: 1500
+          daily: ~ # no daily limits (weekly still apply)
+          weekly:
+            files: 1500
+            megabytes: 15000
+            failures: 150
+    leechers:
+      thresholds:
+        files: 1
+        directories: 1
+      upload:
+        priority: 999
+        strategy: roundrobin
+        slots: 1
+        speed_limit: 100
+        limits:
+          queued:
+            files: 15
+            megabytes: 150
+          daily:
+            files: 30
+            megabytes: 300
+            failures: 10
+          weekly:
+            files: 150
+            megabytes: 1500
+            failures: 30
+    blacklisted:
+      members:
+        - mallory
+      patterns:
+        - ^bot_.*
+      cidrs:
+        - 203.0.113.0/24
+    user_defined:
+      my_buddies:
+        upload:
+          priority: 250
+          strategy: firstinfirstout
+          slots: 10
+          limits:
+            queued:
+              files: 1000 # override global default
+        members:
+          - alice
+          - bob
+blacklist:
+  enabled: true
+  file: /data/blacklist.cidr
+filters:
+  search:
+    request:
+      - ^.{1,2}$
+rooms:
+  - indie
+  - jazz
+retention:
+  search: 10080 # 7 days, in minutes
+  transfers:
+    upload:
+      succeeded: 1440 # 1 day, in minutes
+      errored: 30
+      cancelled: 5
+      failed: 180 # any unsuccessful transfer, including errored and cancelled
+    download:
+      succeeded: 1440 # 1 day, in minutes
+      errored: 20160 # 2 weeks, in minutes
+      cancelled: 5
+      failed: 180 # any unsuccessful transfer, including errored and cancelled
+  files:
+    complete: 20160 # 2 weeks, in minutes
+    incomplete: 43200 # 30 days, in minutes
+  logs: 180 # days
+throttling:
+  search:
+    incoming:
+      concurrency: 10 # number of search requests to process at the same time
+      circuit_breaker: 500 # maximum number of pending search requests
+      response_file_limit: 500 # maximum number of files to return in a single search response
+soulseek:
+  address: vps.slsknet.org
+  port: 2271
+  username: alice_example
+  password: not-a-real-password
+  description: |
+    An example user.
+  picture: path/to/slsk-profile-picture.jpg
+  listen_ip_address: 0.0.0.0
+  listen_port: 50300
+  diagnostic_level: Info
+  distributed_network:
+    disabled: false
+    disable_children: false
+    child_limit: 25
+    logging: false
+  connection:
+    timeout:
+      connect: 10000
+      inactivity: 15000
+      transfer: 30000
+    buffer:
+      read: 16384
+      write: 16384
+      transfer: 262144
+      write_queue: 250
+    mtu: 1500
+    proxy:
+      enabled: false
+      address: ~
+      port: ~
+      username: ~
+      password: ~

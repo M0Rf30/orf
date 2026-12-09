@@ -1,0 +1,172 @@
+// SPDX-FileCopyrightText: 2026 Gianluca Boiano
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! What the window remembers: the theme, the language and where the user was. Kept next to
+//! `orf.toml` as `ui.json`; the engine's settings stay in `orf.toml`.
+
+use serde::{Deserialize, Serialize};
+
+/// The daemon the window talks to instead of an engine of its own.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RemotePrefs {
+    /// Whether the desktop attaches to the daemon (the browser always does).
+    pub enabled: bool,
+    /// The daemon's address, like `https://nas.lan:5030`; `orf --remote` sets it.
+    pub url: String,
+    /// The login token the last sign-in gave, sent as `Authorization: Bearer`.
+    pub token: String,
+    /// An API key of the daemon, sent as `X-API-Key`; used when there is no token.
+    pub api_key: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiPrefs {
+    /// `night` or `paper`.
+    pub theme: String,
+    /// `auto` or a code of [`crate::i18n::LANGUAGES`].
+    pub language: String,
+    /// The scale of the whole window in percent, or none to follow the system. A copy of
+    /// `[ui] scale` of the settings, kept here so the first frame is already the right size.
+    pub scale: Option<u16>,
+    /// The screen last shown (`Screen::id`).
+    pub screen: String,
+    /// The lowest level the Log shows: `info` or `debug`.
+    pub log_level: String,
+    /// Searches typed lately, newest first.
+    pub recent_searches: Vec<String>,
+    /// The daemon to attach to.
+    pub remote: RemotePrefs,
+}
+
+impl Default for UiPrefs {
+    fn default() -> Self {
+        Self {
+            theme: "night".into(),
+            language: "auto".into(),
+            scale: None,
+            screen: "search".into(),
+            log_level: "info".into(),
+            recent_searches: Vec::new(),
+            remote: RemotePrefs::default(),
+        }
+    }
+}
+
+impl UiPrefs {
+    /// Reads the saved preferences; anything unreadable gives the defaults.
+    #[must_use]
+    pub fn load() -> Self {
+        store::read()
+            .and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok())
+            .unwrap_or_default()
+            .with_env_overrides()
+    }
+
+    /// `ORF_UI_SCREEN` (a screen id) and `ORF_UI_THEME` (`night` or `paper`) replace the saved
+    /// values for this run, so a screen can be opened without input (screenshots, bug reports).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn with_env_overrides(mut self) -> Self {
+        if let Ok(screen) = std::env::var("ORF_UI_SCREEN") {
+            self.screen = screen;
+        }
+        if let Ok(theme) = std::env::var("ORF_UI_THEME") {
+            self.theme = theme;
+        }
+        if let Some(scale) = scale_override() {
+            self.scale = Some(scale);
+        }
+        self
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn with_env_overrides(self) -> Self {
+        self
+    }
+
+    /// Writes the preferences; a failure is logged, not shown.
+    pub fn save(&self) {
+        match serde_json::to_vec_pretty(self) {
+            Ok(json) => {
+                if let Err(error) = store::write(&json) {
+                    tracing::warn!("cannot save the preferences: {error}");
+                }
+            }
+            Err(error) => tracing::warn!("cannot save the preferences: {error}"),
+        }
+    }
+}
+
+/// `ORF_UI_SCALE` (a percent) fixes the scale for this run.
+#[cfg(not(target_arch = "wasm32"))]
+fn scale_override() -> Option<u16> {
+    std::env::var("ORF_UI_SCALE").ok()?.trim().parse().ok()
+}
+
+/// Whether the scale of this run was fixed by `ORF_UI_SCALE`: the saved one does not replace it.
+#[must_use]
+pub fn scale_pinned() -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        scale_override().is_some()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        false
+    }
+}
+
+/// Next to `orf.toml` as `ui.json` on the desktop.
+#[cfg(not(target_arch = "wasm32"))]
+mod store {
+    use std::path::PathBuf;
+
+    fn path() -> Option<PathBuf> {
+        let config = orf_core::Config::path()?;
+        Some(config.parent()?.join("ui.json"))
+    }
+
+    pub fn read() -> Option<Vec<u8>> {
+        std::fs::read(path()?).ok()
+    }
+
+    /// The file may hold a login token: only its owner reads it.
+    pub fn write(bytes: &[u8]) -> Result<(), String> {
+        let path = path().ok_or("there is no configuration folder")?;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        let mut file = std::fs::OpenOptions::new();
+        file.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            file.mode(0o600);
+        }
+        std::io::Write::write_all(&mut file.open(&path).map_err(|e| e.to_string())?, bytes)
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// The page's `localStorage`.
+#[cfg(target_arch = "wasm32")]
+mod store {
+    const KEY: &str = "orf.ui";
+
+    fn storage() -> Option<web_sys::Storage> {
+        web_sys::window()?.local_storage().ok()?
+    }
+
+    pub fn read() -> Option<Vec<u8>> {
+        storage()?.get_item(KEY).ok()??.into_bytes().into()
+    }
+
+    pub fn write(bytes: &[u8]) -> Result<(), String> {
+        let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+        storage()
+            .ok_or("the browser keeps no storage for this page")?
+            .set_item(KEY, text)
+            .map_err(|_| "the browser refused to store the preferences".to_owned())
+    }
+}

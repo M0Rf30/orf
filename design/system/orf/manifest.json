@@ -1,0 +1,31 @@
+{
+  "schemaVersion": "od-design-system-project/v1",
+  "id": "orf",
+  "name": "orf",
+  "category": "Media & Consumer",
+  "description": "Soulseek client, daemon and streamer on gpui-ce (desktop and wasm). A blend of spotify (music-first density, near-black) and warm-editorial (paper light theme, serif titles). Warm underworld-black and parchment themes; one brass accent, the lyre string, carries everything in motion on the wire.",
+  "source": {
+    "type": "local",
+    "path": "design/system/orf"
+  },
+  "files": {
+    "design": "DESIGN.md",
+    "tokens": "tokens.css"
+  },
+  "craft": {
+    "applies": ["color", "typography", "anti-ai-slop", "state-coverage", "accessibility-baseline", "animation-discipline", "laws-of-ux"],
+    "suggested": [],
+    "exemptions": ["accent-cap"]
+  },
+  "fonts": [
+    { "family": "Geist", "file": "fonts/Geist-Regular.ttf", "weight": 400 },
+    { "family": "Geist", "file": "fonts/Geist-Medium.ttf", "weight": 500 },
+    { "family": "Geist", "file": "fonts/Geist-SemiBold.ttf", "weight": 600 },
+    { "family": "Geist", "file": "fonts/Geist-Bold.ttf", "weight": 700 },
+    { "family": "Geist Mono", "file": "fonts/GeistMono-Medium.ttf", "weight": 500 },
+    { "family": "Geist Mono", "file": "fonts/GeistMono-SemiBold.ttf", "weight": 600 },
+    { "family": "Fraunces", "file": "fonts/Fraunces-450.ttf", "weight": 450, "style": "normal" },
+    { "family": "Fraunces", "file": "fonts/Fraunces-600.ttf", "weight": 600, "style": "normal" },
+    { "family": "Fraunces", "file": "fonts/Fraunces-Italic-450.ttf", "weight": 450, "style": "italic" }
+  ]
+}

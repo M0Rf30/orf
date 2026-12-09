@@ -1,0 +1,177 @@
+{
+ "_comment": "Responses slskd's openapi.yml leaves untyped, written from the C# types at slskd f373cd3 (Search/Types/Search.cs, Search/Types/Response.cs, Search/Types/File.cs, Transfers/API/DTO/UserResponse.cs, DirectoryResponse.cs). Soulseek.SearchStates is the Soulseek.NET flags enum.",
+ "Soulseek.SearchStates": {
+  "type": "string",
+  "enum": [
+   "None",
+   "Requested",
+   "InProgress",
+   "Completed",
+   "Cancelled",
+   "TimedOut",
+   "ResponseLimitReached",
+   "FileLimitReached",
+   "Errored"
+  ]
+ },
+ "slskd.Search.Search": {
+  "type": "object",
+  "properties": {
+   "endedAt": {
+    "type": "string",
+    "format": "date-time",
+    "nullable": true
+   },
+   "fileCount": {
+    "type": "integer"
+   },
+   "id": {
+    "type": "string",
+    "format": "uuid"
+   },
+   "isComplete": {
+    "type": "boolean"
+   },
+   "lockedFileCount": {
+    "type": "integer"
+   },
+   "responseCount": {
+    "type": "integer"
+   },
+   "responses": {
+    "type": "array",
+    "items": {
+     "$ref": "slskd.Search.Response"
+    }
+   },
+   "searchText": {
+    "type": "string",
+    "nullable": true
+   },
+   "startedAt": {
+    "type": "string",
+    "format": "date-time"
+   },
+   "state": {
+    "$ref": "Soulseek.SearchStates"
+   },
+   "token": {
+    "type": "integer"
+   }
+  }
+ },
+ "slskd.Search.Response": {
+  "type": "object",
+  "properties": {
+   "fileCount": {
+    "type": "integer"
+   },
+   "files": {
+    "type": "array",
+    "items": {
+     "$ref": "slskd.Search.File"
+    }
+   },
+   "hasFreeUploadSlot": {
+    "type": "boolean"
+   },
+   "lockedFileCount": {
+    "type": "integer"
+   },
+   "lockedFiles": {
+    "type": "array",
+    "items": {
+     "$ref": "slskd.Search.File"
+    }
+   },
+   "queueLength": {
+    "type": "integer"
+   },
+   "token": {
+    "type": "integer"
+   },
+   "uploadSpeed": {
+    "type": "integer"
+   },
+   "username": {
+    "type": "string",
+    "nullable": true
+   }
+  }
+ },
+ "slskd.Transfers.API.UserResponse": {
+  "type": "object",
+  "properties": {
+   "username": {
+    "type": "string",
+    "nullable": true
+   },
+   "directories": {
+    "type": "array",
+    "items": {
+     "$ref": "slskd.Transfers.API.DirectoryResponse"
+    }
+   }
+  }
+ },
+ "slskd.Transfers.API.DirectoryResponse": {
+  "type": "object",
+  "properties": {
+   "directory": {
+    "type": "string",
+    "nullable": true
+   },
+   "fileCount": {
+    "type": "integer"
+   },
+   "files": {
+    "type": "array",
+    "items": {
+     "$ref": "slskd.Transfers.Transfer"
+    }
+   }
+  }
+ },
+ "slskd.Search.File": {
+  "type": "object",
+  "properties": {
+   "bitDepth": {
+    "type": "integer",
+    "nullable": true
+   },
+   "bitRate": {
+    "type": "integer",
+    "nullable": true
+   },
+   "code": {
+    "type": "integer"
+   },
+   "extension": {
+    "type": "string",
+    "nullable": true
+   },
+   "filename": {
+    "type": "string",
+    "nullable": true
+   },
+   "isVariableBitRate": {
+    "type": "boolean",
+    "nullable": true
+   },
+   "length": {
+    "type": "integer",
+    "nullable": true
+   },
+   "sampleRate": {
+    "type": "integer",
+    "nullable": true
+   },
+   "size": {
+    "type": "integer"
+   },
+   "isLocked": {
+    "type": "boolean"
+   }
+  }
+ }
+}

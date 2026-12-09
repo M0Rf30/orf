@@ -1,0 +1,1118 @@
+{
+ "delete /api/v0/application": {
+  "request": null,
+  "responses": {
+   "200": null
+  }
+ },
+ "delete /api/v0/conversations/{username}": {
+  "request": null,
+  "responses": {
+   "204": null,
+   "404": null
+  }
+ },
+ "delete /api/v0/files/downloads/directories/{base64SubdirectoryName}": {
+  "request": null,
+  "responses": {
+   "204": null,
+   "401": null,
+   "403": null,
+   "404": null
+  }
+ },
+ "delete /api/v0/files/downloads/files/{base64FileName}": {
+  "request": null,
+  "responses": {
+   "204": null,
+   "401": null,
+   "403": null,
+   "404": null
+  }
+ },
+ "delete /api/v0/files/incomplete/directories/{base64SubdirectoryName}": {
+  "request": null,
+  "responses": {
+   "204": null,
+   "401": null,
+   "403": null,
+   "404": null
+  }
+ },
+ "delete /api/v0/files/incomplete/files/{base64FileName}": {
+  "request": null,
+  "responses": {
+   "204": null,
+   "401": null,
+   "403": null,
+   "404": null
+  }
+ },
+ "delete /api/v0/relay/agent": {
+  "request": null,
+  "responses": {
+   "200": null
+  }
+ },
+ "delete /api/v0/rooms/joined/{roomName}": {
+  "request": null,
+  "responses": {
+   "204": null,
+   "404": null
+  }
+ },
+ "delete /api/v0/searches/{id}": {
+  "request": null,
+  "responses": {
+   "204": null,
+   "404": null
+  }
+ },
+ "delete /api/v0/server": {
+  "request": {
+   "type": "string"
+  },
+  "responses": {
+   "204": null,
+   "403": null
+  }
+ },
+ "delete /api/v0/shares": {
+  "request": null,
+  "responses": {
+   "204": null,
+   "404": null,
+   "409": null
+  }
+ },
+ "delete /api/v0/transfers/downloads/all/completed": {
+  "request": null,
+  "responses": {
+   "204": null
+  }
+ },
+ "delete /api/v0/transfers/downloads/{username}/{id}": {
+  "request": null,
+  "responses": {
+   "204": null,
+   "404": null
+  }
+ },
+ "delete /api/v0/transfers/uploads/all/completed": {
+  "request": null,
+  "responses": {
+   "204": null
+  }
+ },
+ "delete /api/v0/transfers/uploads/{username}/{id}": {
+  "request": null,
+  "responses": {
+   "204": null,
+   "404": null
+  }
+ },
+ "get /api/v0/application": {
+  "request": null,
+  "responses": {
+   "200": null
+  }
+ },
+ "get /api/v0/application/version": {
+  "request": null,
+  "responses": {
+   "200": null
+  }
+ },
+ "get /api/v0/application/version/latest": {
+  "request": null,
+  "responses": {
+   "200": null
+  }
+ },
+ "get /api/v0/conversations": {
+  "request": null,
+  "responses": {
+   "200": {
+    "items": {
+     "$ref": "slskd.Messaging.Conversation"
+    },
+    "type": "array"
+   }
+  }
+ },
+ "get /api/v0/conversations/{username}": {
+  "request": null,
+  "responses": {
+   "200": {
+    "$ref": "slskd.Messaging.Conversation"
+   },
+   "404": null
+  }
+ },
+ "get /api/v0/conversations/{username}/messages": {
+  "request": null,
+  "responses": {
+   "200": {
+    "items": {
+     "$ref": "slskd.Messaging.PrivateMessage"
+    },
+    "type": "array"
+   },
+   "404": null
+  }
+ },
+ "get /api/v0/events": {
+  "request": null,
+  "responses": {
+   "200": {
+    "items": {
+     "$ref": "slskd.Events.EventRecord"
+    },
+    "type": "array"
+   },
+   "400": {
+    "type": "string"
+   },
+   "401": null,
+   "403": null,
+   "500": {
+    "type": "string"
+   }
+  }
+ },
+ "get /api/v0/files/downloads/directories": {
+  "request": null,
+  "responses": {
+   "200": {
+    "$ref": "slskd.Files.FilesystemDirectory"
+   },
+   "401": null
+  }
+ },
+ "get /api/v0/files/downloads/directories/{base64SubdirectoryName}": {
+  "request": null,
+  "responses": {
+   "200": {
+    "$ref": "slskd.Files.FilesystemDirectory"
+   },
+   "401": null,
+   "403": null,
+   "404": null
+  }
+ },
+ "get /api/v0/files/incomplete/directories": {
+  "request": null,
+  "responses": {
+   "200": {
+    "$ref": "slskd.Files.FilesystemDirectory"
+   },
+   "401": null
+  }
+ },
+ "get /api/v0/files/incomplete/directories/{base64SubdirectoryName}": {
+  "request": null,
+  "responses": {
+   "200": {
+    "$ref": "slskd.Files.FilesystemDirectory"
+   },
+   "401": null,
+   "403": null,
+   "404": null
+  }
+ },
+ "get /api/v0/logs/files": {
+  "request": null,
+  "responses": {
+   "200": null
+  }
+ },
+ "get /api/v0/logs/files/{filename}": {
+  "request": null,
+  "responses": {
+   "200": {
+    "type": "string"
+   }
+  }
+ },
+ "get /api/v0/logs/live": {
+  "request": null,
+  "responses": {
+   "200": null
+  }
+ },
+ "get /api/v0/options": {
+  "request": null,
+  "responses": {
+   "200": {
+    "$ref": "slskd.Options"
+   }
+  }
+ },
+ "get /api/v0/options/debug": {
+  "request": null,
+  "responses": {
+   "200": {
+    "type": "string"
+   }
+  }
+ },
+ "get /api/v0/options/startup": {
+  "request": null,
+  "responses": {
+   "200": {
+    "$ref": "slskd.Options"
+   }
+  }
+ },
+ "get /api/v0/options/yaml": {
+  "request": null,
+  "responses": {
+   "200": null
+  }
+ },
+ "get /api/v0/options/yaml/location": {
+  "request": null,
+  "responses": {
+   "200": null
+  }
+ },
+ "get /api/v0/relay/controller/downloads/{token}": {
+  "request": null,
+  "responses": {
+   "200": null
+  }
+ },
+ "get /api/v0/rooms/available": {
+  "request": null,
+  "responses": {
+   "200": {
+    "items": {
+     "$ref": "Soulseek.RoomInfo"
+    },
+    "type": "array"
+   }
+  }
+ },
+ "get /api/v0/rooms/joined": {
+  "request": null,
+  "responses": {
+   "200": {
+    "additionalProperties": {
+     "additionalProperties": {
+      "$ref": "slskd.Messaging.Room"
+     },
+     "type": "object"
+    },
+    "type": "object"
+   }
+  }
+ },
+ "get /api/v0/rooms/joined/{roomName}": {
+  "request": null,
+  "responses": {
+   "200": {
+    "$ref": "slskd.Messaging.Room"
+   },
+   "404": null
+  }
+ },
+ "get /api/v0/rooms/joined/{roomName}/messages": {
+  "request": null,
+  "responses": {
+   "200": {
+    "items": {
+     "$ref": "slskd.Messaging.RoomMessage"
+    },
+    "type": "array"
+   },
+   "404": null
+  }
+ },
+ "get /api/v0/rooms/joined/{roomName}/users": {
+  "request": null,
+  "responses": {
+   "200": {
+    "items": {
+     "$ref": "Soulseek.UserData"
+    },
+    "type": "array"
+   },
+   "404": null
+  }
+ },
+ "get /api/v0/searches": {
+  "request": null,
+  "responses": {
+   "200": null
+  }
+ },
+ "get /api/v0/searches/{id}": {
+  "request": null,
+  "responses": {
+   "200": null,
+   "404": null
+  }
+ },
+ "get /api/v0/searches/{id}/responses": {
+  "request": null,
+  "responses": {
+   "200": null,
+   "404": null
+  }
+ },
+ "get /api/v0/server": {
+  "request": null,
+  "responses": {
+   "200": {
+    "$ref": "slskd.Core.API.ServerState"
+   },
+   "403": null
+  }
+ },
+ "get /api/v0/session": {
+  "request": null,
+  "responses": {
+   "200": null,
+   "401": null,
+   "403": null
+  }
+ },
+ "get /api/v0/session/enabled": {
+  "request": null,
+  "responses": {
+   "200": {
+    "type": "boolean"
+   }
+  }
+ },
+ "get /api/v0/shares": {
+  "request": null,
+  "responses": {
+   "200": {
+    "additionalProperties": {
+     "items": {
+      "$ref": "slskd.Shares.Share"
+     },
+     "type": "array"
+    },
+    "type": "object"
+   }
+  }
+ },
+ "get /api/v0/shares/contents": {
+  "request": null,
+  "responses": {
+   "200": {
+    "items": {
+     "$ref": "Soulseek.Directory"
+    },
+    "type": "array"
+   }
+  }
+ },
+ "get /api/v0/shares/{id}": {
+  "request": null,
+  "responses": {
+   "200": {
+    "$ref": "slskd.Shares.Share"
+   },
+   "404": null
+  }
+ },
+ "get /api/v0/shares/{id}/contents": {
+  "request": null,
+  "responses": {
+   "200": {
+    "items": {
+     "$ref": "Soulseek.Directory"
+    },
+    "type": "array"
+   },
+   "404": null
+  }
+ },
+ "get /api/v0/telemetry/metrics": {
+  "request": null,
+  "responses": {
+   "200": {
+    "additionalProperties": {
+     "$ref": "slskd.Telemetry.PrometheusMetric"
+    },
+    "type": "object"
+   },
+   "500": {
+    "type": "string"
+   }
+  }
+ },
+ "get /api/v0/telemetry/metrics/kpis": {
+  "request": null,
+  "responses": {
+   "200": {
+    "additionalProperties": {
+     "$ref": "slskd.Telemetry.PrometheusMetric"
+    },
+    "type": "object"
+   },
+   "500": {
+    "type": "string"
+   }
+  }
+ },
+ "get /api/v0/telemetry/reports/transfers/directories": {
+  "request": null,
+  "responses": {
+   "200": {
+    "items": {
+     "$ref": "TransferDirectorySummary"
+    },
+    "type": "array"
+   },
+   "400": {
+    "type": "string"
+   },
+   "500": {
+    "type": "string"
+   }
+  }
+ },
+ "get /api/v0/telemetry/reports/transfers/exceptions": {
+  "request": null,
+  "responses": {
+   "200": {
+    "items": {
+     "$ref": "slskd.Telemetry.TransferExceptionDetail"
+    },
+    "type": "array"
+   },
+   "400": {
+    "type": "string"
+   },
+   "500": {
+    "type": "string"
+   }
+  }
+ },
+ "get /api/v0/telemetry/reports/transfers/exceptions/pareto": {
+  "request": null,
+  "responses": {
+   "200": {
+    "items": {
+     "$ref": "slskd.Telemetry.TransferExceptionSummary"
+    },
+    "type": "array"
+   },
+   "400": {
+    "type": "string"
+   },
+   "500": {
+    "type": "string"
+   }
+  }
+ },
+ "get /api/v0/telemetry/reports/transfers/histogram": {
+  "request": null,
+  "responses": {
+   "200": {
+    "additionalProperties": {
+     "properties": {
+      "Download": {
+       "properties": {
+        "Aborted": {
+         "$ref": "slskd.Telemetry.TransferSummary"
+        },
+        "Cancelled": {
+         "$ref": "slskd.Telemetry.TransferSummary"
+        },
+        "Completed": {
+         "$ref": "slskd.Telemetry.TransferSummary"
+        },
+        "Errored": {
+         "$ref": "slskd.Telemetry.TransferSummary"
+        },
+        "InProgress": {
+         "$ref": "slskd.Telemetry.TransferSummary"
+        },
+        "Initializing": {
+         "$ref": "slskd.Telemetry.TransferSummary"
+        },
+        "Locally": {
+         "$ref": "slskd.Telemetry.TransferSummary"
+        },
+        "None": {
+         "$ref": "slskd.Telemetry.TransferSummary"
+        },
+        "Queued": {
+         "$ref": "slskd.Telemetry.TransferSummary"
+        },
+        "Rejected": {
+         "$ref": "slskd.Telemetry.TransferSummary"
+        },
+        "Remotely": {
+         "$ref": "slskd.Telemetry.TransferSummary"
+        },
+        "Requested": {
+         "$ref": "slskd.Telemetry.TransferSummary"
+        },
+        "Succeeded": {
+         "$ref": "slskd.Telemetry.TransferSummary"
+        },
+        "TimedOut": {
+         "$ref": "slskd.Telemetry.TransferSummary"
+        }
+       },
+       "type": "object"
+      },
+      "Upload": {
+       "properties": {
+        "Aborted": {
+         "$ref": "slskd.Telemetry.TransferSummary"
+        },
+        "Cancelled": {
+         "$ref": "slskd.Telemetry.TransferSummary"
+        },
+        "Completed": {
+         "$ref": "slskd.Telemetry.TransferSummary"
+        },
+        "Errored": {
+         "$ref": "slskd.Telemetry.TransferSummary"
+        },
+        "InProgress": {
+         "$ref": "slskd.Telemetry.TransferSummary"
+        },
+        "Initializing": {
+         "$ref": "slskd.Telemetry.TransferSummary"
+        },
+        "Locally": {
+         "$ref": "slskd.Telemetry.TransferSummary"
+        },
+        "None": {
+         "$ref": "slskd.Telemetry.TransferSummary"
+        },
+        "Queued": {
+         "$ref": "slskd.Telemetry.TransferSummary"
+        },
+        "Rejected": {
+         "$ref": "slskd.Telemetry.TransferSummary"
+        },
+        "Remotely": {
+         "$ref": "slskd.Telemetry.TransferSummary"
+        },
+        "Requested": {
+         "$ref": "slskd.Telemetry.TransferSummary"
+        },
+        "Succeeded": {
+         "$ref": "slskd.Telemetry.TransferSummary"
+        },
+        "TimedOut": {
+         "$ref": "slskd.Telemetry.TransferSummary"
+        }
+       },
+       "type": "object"
+      }
+     },
+     "type": "object"
+    },
+    "type": "object"
+   },
+   "400": {
+    "type": "string"
+   },
+   "500": {
+    "type": "string"
+   }
+  }
+ },
+ "get /api/v0/telemetry/reports/transfers/leaderboard": {
+  "request": null,
+  "responses": {
+   "200": {
+    "items": {
+     "$ref": "slskd.Telemetry.TransferSummary"
+    },
+    "type": "array"
+   },
+   "400": {
+    "type": "string"
+   },
+   "500": {
+    "type": "string"
+   }
+  }
+ },
+ "get /api/v0/telemetry/reports/transfers/summary": {
+  "request": null,
+  "responses": {
+   "200": {
+    "properties": {
+     "Download": {
+      "properties": {
+       "Aborted": {
+        "$ref": "slskd.Telemetry.TransferSummary"
+       },
+       "Cancelled": {
+        "$ref": "slskd.Telemetry.TransferSummary"
+       },
+       "Completed": {
+        "$ref": "slskd.Telemetry.TransferSummary"
+       },
+       "Errored": {
+        "$ref": "slskd.Telemetry.TransferSummary"
+       },
+       "InProgress": {
+        "$ref": "slskd.Telemetry.TransferSummary"
+       },
+       "Initializing": {
+        "$ref": "slskd.Telemetry.TransferSummary"
+       },
+       "Locally": {
+        "$ref": "slskd.Telemetry.TransferSummary"
+       },
+       "None": {
+        "$ref": "slskd.Telemetry.TransferSummary"
+       },
+       "Queued": {
+        "$ref": "slskd.Telemetry.TransferSummary"
+       },
+       "Rejected": {
+        "$ref": "slskd.Telemetry.TransferSummary"
+       },
+       "Remotely": {
+        "$ref": "slskd.Telemetry.TransferSummary"
+       },
+       "Requested": {
+        "$ref": "slskd.Telemetry.TransferSummary"
+       },
+       "Succeeded": {
+        "$ref": "slskd.Telemetry.TransferSummary"
+       },
+       "TimedOut": {
+        "$ref": "slskd.Telemetry.TransferSummary"
+       }
+      },
+      "type": "object"
+     },
+     "Upload": {
+      "properties": {
+       "Aborted": {
+        "$ref": "slskd.Telemetry.TransferSummary"
+       },
+       "Cancelled": {
+        "$ref": "slskd.Telemetry.TransferSummary"
+       },
+       "Completed": {
+        "$ref": "slskd.Telemetry.TransferSummary"
+       },
+       "Errored": {
+        "$ref": "slskd.Telemetry.TransferSummary"
+       },
+       "InProgress": {
+        "$ref": "slskd.Telemetry.TransferSummary"
+       },
+       "Initializing": {
+        "$ref": "slskd.Telemetry.TransferSummary"
+       },
+       "Locally": {
+        "$ref": "slskd.Telemetry.TransferSummary"
+       },
+       "None": {
+        "$ref": "slskd.Telemetry.TransferSummary"
+       },
+       "Queued": {
+        "$ref": "slskd.Telemetry.TransferSummary"
+       },
+       "Rejected": {
+        "$ref": "slskd.Telemetry.TransferSummary"
+       },
+       "Remotely": {
+        "$ref": "slskd.Telemetry.TransferSummary"
+       },
+       "Requested": {
+        "$ref": "slskd.Telemetry.TransferSummary"
+       },
+       "Succeeded": {
+        "$ref": "slskd.Telemetry.TransferSummary"
+       },
+       "TimedOut": {
+        "$ref": "slskd.Telemetry.TransferSummary"
+       }
+      },
+      "type": "object"
+     }
+    },
+    "type": "object"
+   },
+   "400": {
+    "type": "string"
+   },
+   "500": {
+    "type": "string"
+   }
+  }
+ },
+ "get /api/v0/telemetry/reports/transfers/users/{username}": {
+  "request": null,
+  "responses": {
+   "200": {
+    "properties": {
+     "Download": {
+      "$ref": "slskd.Telemetry.UserDirectionTransferSummary"
+     },
+     "Upload": {
+      "$ref": "slskd.Telemetry.UserDirectionTransferSummary"
+     }
+    },
+    "type": "object"
+   },
+   "400": {
+    "type": "string"
+   },
+   "500": {
+    "type": "string"
+   }
+  }
+ },
+ "get /api/v0/transfers/downloads": {
+  "request": null,
+  "responses": {
+   "200": null
+  }
+ },
+ "get /api/v0/transfers/downloads/batches/{id}": {
+  "request": null,
+  "responses": {
+   "200": null,
+   "400": null,
+   "404": null
+  }
+ },
+ "get /api/v0/transfers/downloads/{username}": {
+  "request": null,
+  "responses": {
+   "200": null
+  }
+ },
+ "get /api/v0/transfers/downloads/{username}/{id}": {
+  "request": null,
+  "responses": {
+   "200": {
+    "$ref": "Soulseek.Transfer"
+   },
+   "404": null
+  }
+ },
+ "get /api/v0/transfers/downloads/{username}/{id}/position": {
+  "request": null,
+  "responses": {
+   "200": {
+    "$ref": "Soulseek.Transfer"
+   },
+   "404": null
+  }
+ },
+ "get /api/v0/transfers/uploads": {
+  "request": null,
+  "responses": {
+   "200": null
+  }
+ },
+ "get /api/v0/transfers/uploads/{username}": {
+  "request": null,
+  "responses": {
+   "200": null
+  }
+ },
+ "get /api/v0/transfers/uploads/{username}/{id}": {
+  "request": null,
+  "responses": {
+   "200": null
+  }
+ },
+ "get /api/v0/users/{username}/browse": {
+  "request": null,
+  "responses": {
+   "200": {
+    "items": {
+     "$ref": "Soulseek.Directory"
+    },
+    "type": "array"
+   },
+   "404": null
+  }
+ },
+ "get /api/v0/users/{username}/browse/status": {
+  "request": null,
+  "responses": {
+   "200": {
+    "format": "double",
+    "type": "number"
+   },
+   "404": null
+  }
+ },
+ "get /api/v0/users/{username}/endpoint": {
+  "request": null,
+  "responses": {
+   "200": {
+    "$ref": "System.Net.IPEndPoint"
+   },
+   "404": null
+  }
+ },
+ "get /api/v0/users/{username}/info": {
+  "request": null,
+  "responses": {
+   "200": {
+    "$ref": "slskd.Users.Info"
+   },
+   "404": null
+  }
+ },
+ "get /api/v0/users/{username}/status": {
+  "request": null,
+  "responses": {
+   "200": {
+    "$ref": "slskd.Users.Status"
+   },
+   "404": null
+  }
+ },
+ "patch /api/v0/options": {
+  "request": {
+   "$ref": "slskd.OptionsOverlay"
+  },
+  "responses": {
+   "200": {
+    "$ref": "slskd.OptionsOverlay"
+   }
+  }
+ },
+ "post /api/v0/conversations/{username}": {
+  "request": {
+   "type": "string"
+  },
+  "responses": {
+   "201": null,
+   "400": null
+  }
+ },
+ "post /api/v0/events/{type}": {
+  "request": {
+   "type": "string"
+  },
+  "responses": {
+   "201": {
+    "$ref": "slskd.Events.Event"
+   },
+   "400": {
+    "type": "string"
+   },
+   "401": null,
+   "403": null,
+   "500": {
+    "type": "string"
+   }
+  }
+ },
+ "post /api/v0/options/yaml/validate": {
+  "request": {
+   "type": "string"
+  },
+  "responses": {
+   "200": null
+  }
+ },
+ "post /api/v0/relay/controller/files/{token}": {
+  "request": null,
+  "responses": {
+   "200": null
+  }
+ },
+ "post /api/v0/relay/controller/shares/{token}": {
+  "request": null,
+  "responses": {
+   "200": null
+  }
+ },
+ "post /api/v0/rooms/joined": {
+  "request": {
+   "type": "string"
+  },
+  "responses": {
+   "201": {
+    "$ref": "slskd.Messaging.Room"
+   },
+   "304": null
+  }
+ },
+ "post /api/v0/rooms/joined/{roomName}/members": {
+  "request": {
+   "type": "string"
+  },
+  "responses": {
+   "201": null,
+   "404": null
+  }
+ },
+ "post /api/v0/rooms/joined/{roomName}/messages": {
+  "request": {
+   "type": "string"
+  },
+  "responses": {
+   "201": null,
+   "404": null
+  }
+ },
+ "post /api/v0/rooms/joined/{roomName}/ticker": {
+  "request": {
+   "type": "string"
+  },
+  "responses": {
+   "201": null,
+   "404": null
+  }
+ },
+ "post /api/v0/searches": {
+  "request": {
+   "$ref": "slskd.Search.API.SearchRequest"
+  },
+  "responses": {
+   "200": null,
+   "400": null,
+   "500": null
+  }
+ },
+ "post /api/v0/session": {
+  "request": {
+   "$ref": "slskd.Core.API.LoginRequest"
+  },
+  "responses": {
+   "200": {
+    "$ref": "slskd.Core.API.TokenResponse"
+   },
+   "400": null,
+   "401": null,
+   "500": {
+    "type": "string"
+   }
+  }
+ },
+ "post /api/v0/transfers/downloads/batches": {
+  "request": {
+   "$ref": "slskd.Transfers.API.EnqueueDownloadBatchRequest"
+  },
+  "responses": {
+   "200": {
+    "$ref": "slskd.Transfers.API.EnqueueDownloadBatchResponse"
+   },
+   "201": {
+    "$ref": "slskd.Transfers.API.EnqueueDownloadBatchResponse"
+   },
+   "207": {
+    "$ref": "slskd.Transfers.API.EnqueueDownloadBatchResponse"
+   },
+   "400": {
+    "type": "string"
+   },
+   "403": {
+    "type": "string"
+   },
+   "409": {
+    "type": "string"
+   },
+   "429": {
+    "type": "string"
+   },
+   "500": {
+    "type": "string"
+   }
+  }
+ },
+ "post /api/v0/transfers/downloads/{username}": {
+  "request": {
+   "items": {
+    "$ref": "slskd.Transfers.API.QueueDownloadRequest"
+   },
+   "type": "array"
+  },
+  "responses": {
+   "201": null,
+   "403": {
+    "type": "string"
+   },
+   "500": {
+    "type": "string"
+   }
+  }
+ },
+ "post /api/v0/users/{username}/directory": {
+  "request": {
+   "$ref": "slskd.Users.API.DirectoryContentsRequest"
+  },
+  "responses": {
+   "200": {
+    "items": {
+     "$ref": "Soulseek.Directory"
+    },
+    "type": "array"
+   },
+   "404": null
+  }
+ },
+ "put /api/v0/application": {
+  "request": null,
+  "responses": {
+   "200": null
+  }
+ },
+ "put /api/v0/conversations/{username}": {
+  "request": null,
+  "responses": {
+   "200": null,
+   "404": null
+  }
+ },
+ "put /api/v0/conversations/{username}/{id}": {
+  "request": null,
+  "responses": {
+   "200": null,
+   "404": null
+  }
+ },
+ "put /api/v0/options/yaml": {
+  "request": {
+   "type": "string"
+  },
+  "responses": {
+   "200": null
+  }
+ },
+ "put /api/v0/relay/agent": {
+  "request": null,
+  "responses": {
+   "200": null
+  }
+ },
+ "put /api/v0/searches/{id}": {
+  "request": null,
+  "responses": {
+   "200": null,
+   "304": null
+  }
+ },
+ "put /api/v0/server": {
+  "request": null,
+  "responses": {
+   "200": null,
+   "205": null,
+   "403": null
+  }
+ },
+ "put /api/v0/shares": {
+  "request": null,
+  "responses": {
+   "204": null,
+   "409": null
+  }
+ }
+}

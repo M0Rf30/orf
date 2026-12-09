@@ -1,0 +1,21 @@
+[package]
+name = "orfd"
+description = "The orf daemon: a headless Soulseek client with a slskd-compatible API"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "orfd"
+path = "src/main.rs"
+
+[dependencies]
+orf-core.workspace = true
+orf-server.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "registry", "std", "ansi"] }
+
+[lints]
+workspace = true

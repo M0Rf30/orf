@@ -1,0 +1,15 @@
+[package]
+name = "orf-web"
+description = "The browser build of orf: the page trunk bundles and orfd serves"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+orf-ui.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,149 @@
+// SPDX-FileCopyrightText: 2026 Gianluca Boiano
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The daemon: the engine, the store, and everything the HTTP APIs share on top of them.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64};
+
+use orf_api::v1::{ServerEvent, SessionInfo};
+use orf_core::{Config, Engine, Store, StoreError, StreamManager};
+use tokio::sync::{Notify, broadcast};
+
+use crate::auth::Lockouts;
+use crate::chat::Chat;
+use crate::error::ApiError;
+use crate::events::Bus;
+use crate::logs::LogBuffer;
+use crate::searches::Searches;
+use crate::settings::ServerSettings;
+use crate::time;
+use crate::transfers::Transfers;
+
+/// Where the daemon keeps its files.
+#[derive(Debug, Clone)]
+pub struct Paths {
+    /// slskd's application directory.
+    pub app_dir: PathBuf,
+    /// The `orf.toml` settings are written to.
+    pub orf_toml: PathBuf,
+    /// A `slskd.yml` that was read, if any.
+    pub slskd_yml: Option<PathBuf>,
+    /// Where log files are kept (`GET /api/v0/logs/files`).
+    pub log_dir: PathBuf,
+}
+
+pub struct Daemon {
+    pub engine: Engine,
+    pub store: Arc<Store>,
+    pub settings: ServerSettings,
+    pub paths: Paths,
+    pub started_at_ms: i64,
+    pub bus: Bus,
+    /// What the WebSocket pushes.
+    pub live: broadcast::Sender<ServerEvent>,
+    pub searches: Searches,
+    pub transfers: Transfers,
+    pub streams: StreamManager,
+    pub subsonic: crate::subsonic::Cache,
+    pub chat: Chat,
+    pub lockouts: Lockouts,
+    pub logs: LogBuffer,
+    /// Requests served, for `/metrics`.
+    pub http_requests: AtomicU64,
+    /// Set while a share scan runs.
+    pub scanning: AtomicBool,
+    /// Signals the process to stop.
+    pub stop: Notify,
+    /// Whether the stop is a restart request (the supervisor starts the process again).
+    pub restart: AtomicBool,
+    /// Whether a setting changed that only a restart applies.
+    pub pending_restart: AtomicBool,
+}
+
+impl Daemon {
+    /// Opens the store and starts everything that watches the engine.
+    pub async fn start(
+        engine: Engine,
+        settings: ServerSettings,
+        paths: Paths,
+        logs: LogBuffer,
+    ) -> Result<Arc<Self>, orf_core::Error> {
+        let store = engine.store().await?;
+        let daemon = Arc::new(Self {
+            bus: Bus::new(store.clone()),
+            streams: StreamManager::new(engine.clone()),
+            subsonic: crate::subsonic::Cache::default(),
+            engine,
+            store,
+            settings,
+            paths,
+            started_at_ms: time::now_ms(),
+            live: broadcast::channel(512).0,
+            searches: Searches::default(),
+            transfers: Transfers::default(),
+            chat: Chat::default(),
+            lockouts: Lockouts::default(),
+            logs,
+            http_requests: AtomicU64::new(0),
+            scanning: AtomicBool::new(false),
+            stop: Notify::new(),
+            restart: AtomicBool::new(false),
+            pending_restart: AtomicBool::new(false),
+        });
+        daemon.load_searches().await;
+        crate::chat::spawn_tracker(&daemon);
+        crate::hooks::spawn(&daemon);
+        daemon.resume_downloads().await;
+        Ok(daemon)
+    }
+
+    #[must_use]
+    pub fn config(&self) -> &Config {
+        self.engine.config()
+    }
+
+    /// Runs a store query off the async threads.
+    pub async fn db<T, F>(&self, query: F) -> Result<T, ApiError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Store) -> Result<T, StoreError> + Send + 'static,
+    {
+        let store = self.store.clone();
+        tokio::task::spawn_blocking(move || query(&store))
+            .await?
+            .map_err(ApiError::from)
+    }
+
+    /// Tells the WebSocket subscribers; nobody listening is fine.
+    pub fn publish(&self, event: ServerEvent) {
+        let _ = self.live.send(event);
+    }
+
+    /// The state of the session, for `GET /session` and the WebSocket's first frame.
+    pub async fn session_info(&self) -> SessionInfo {
+        let (files, folders) = match self.engine.shares().await {
+            Ok(shares) => (shares.file_count(), shares.folder_count()),
+            Err(_) => (0, 0),
+        };
+        let config = self.config();
+        SessionInfo {
+            version: crate::VERSION.to_owned(),
+            connected: self.engine.is_connected(),
+            username: config.username.clone(),
+            server: config.server.clone(),
+            listen_port: config.listen_port,
+            started_at: self.started_at_ms / 1000,
+            shared_files: u32::try_from(files).unwrap_or(u32::MAX),
+            shared_directories: u32::try_from(folders).unwrap_or(u32::MAX),
+        }
+    }
+
+    /// Asks the process to stop.
+    pub fn request_stop(&self, restart: bool) {
+        self.restart
+            .store(restart, std::sync::atomic::Ordering::Relaxed);
+        self.stop.notify_one();
+    }
+}

@@ -1,0 +1,5 @@
+# The engine denies these in library code (see orf-core's [lints]); tests may use them.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true

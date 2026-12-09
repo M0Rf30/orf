@@ -1,0 +1,650 @@
+// SPDX-FileCopyrightText: 2026 Gianluca Boiano
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! What the UI knows about the engine: plain data, the same whether the engine runs in this
+//! process (`LocalBackend`) or elsewhere (a remote backend).
+
+use orf_api::v1::StreamInfo;
+use orf_api::{SearchResponse, SharedListing};
+
+/// The state of the Soulseek session.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub enum Conn {
+    /// Not connected and not trying.
+    #[default]
+    Offline,
+    Connecting,
+    Online {
+        user: String,
+    },
+    /// Lost; trying again in `secs` seconds.
+    Reconnecting {
+        attempt: u32,
+        secs: u64,
+    },
+    /// The last attempt failed.
+    Failed {
+        reason: String,
+    },
+}
+
+impl Conn {
+    #[must_use]
+    pub fn is_online(&self) -> bool {
+        matches!(self, Self::Online { .. })
+    }
+
+    #[must_use]
+    pub fn user(&self) -> Option<&str> {
+        match self {
+            Self::Online { user } => Some(user),
+            _ => None,
+        }
+    }
+}
+
+/// Which way a transfer goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Dir {
+    Down,
+    Up,
+}
+
+/// Which transfers that are over [`Command::ClearFinished`] takes off the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Clear {
+    /// The ones that arrived.
+    Finished,
+    /// The ones that failed, timed out or were cancelled.
+    Failed,
+}
+
+/// How a transfer stands.
+#[derive(Clone, Debug, PartialEq)]
+pub enum XferState {
+    /// Asked for; the peer has not answered.
+    Requested,
+    /// In the peer's queue (`place` 1 is next) or, for an upload, in ours.
+    Queued {
+        place: Option<u32>,
+    },
+    Running,
+    /// Stopped by the user, with what arrived kept; it continues from there.
+    Paused,
+    Done,
+    Failed {
+        reason: String,
+    },
+    Cancelled,
+    TimedOut,
+}
+
+/// The groups of the filter chips of the transfers screens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum XferFilter {
+    All,
+    /// Moving bytes now.
+    Active,
+    /// Waiting: asked for, in a queue, or paused.
+    Queued,
+    Finished,
+    /// Failed, timed out or cancelled.
+    Failed,
+}
+
+impl XferFilter {
+    pub const ALL: [Self; 5] = [
+        Self::All,
+        Self::Active,
+        Self::Queued,
+        Self::Finished,
+        Self::Failed,
+    ];
+
+    #[must_use]
+    pub fn admits(self, state: &XferState) -> bool {
+        match self {
+            Self::All => true,
+            Self::Active => matches!(state, XferState::Running),
+            Self::Queued => matches!(
+                state,
+                XferState::Requested | XferState::Queued { .. } | XferState::Paused
+            ),
+            Self::Finished => matches!(state, XferState::Done),
+            Self::Failed => state.is_failed() || matches!(state, XferState::Cancelled),
+        }
+    }
+}
+
+impl XferState {
+    #[must_use]
+    pub fn is_finished(&self) -> bool {
+        matches!(self, Self::Done)
+    }
+
+    /// Failed or timed out, which is what the failure banners count.
+    #[must_use]
+    pub fn is_failed(&self) -> bool {
+        matches!(self, Self::Failed { .. } | Self::TimedOut)
+    }
+
+    #[must_use]
+    pub fn is_paused(&self) -> bool {
+        matches!(self, Self::Paused)
+    }
+
+    /// Running or waiting for the peer: something a cancel stops.
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        matches!(self, Self::Requested | Self::Queued { .. } | Self::Running)
+    }
+
+    /// Over, in whatever way.
+    #[must_use]
+    pub fn is_over(&self) -> bool {
+        matches!(
+            self,
+            Self::Done | Self::Failed { .. } | Self::Cancelled | Self::TimedOut
+        )
+    }
+
+    /// Over without the file: what a retry starts again.
+    #[must_use]
+    pub fn is_retryable(&self) -> bool {
+        self.is_over() && !self.is_finished()
+    }
+}
+
+/// One download or upload.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Transfer {
+    /// Stable for as long as the transfer is listed.
+    pub key: String,
+    pub dir: Dir,
+    pub user: String,
+    /// The peer-side path (backslash separators).
+    pub path: String,
+    pub size: u64,
+    pub bytes: u64,
+    /// Bytes per second.
+    pub speed: u64,
+    pub state: XferState,
+    /// Where a finished download is.
+    pub file: Option<String>,
+}
+
+impl Transfer {
+    #[must_use]
+    pub fn fraction(&self) -> f32 {
+        if self.state == XferState::Done {
+            1.0
+        } else if self.size == 0 {
+            0.0
+        } else {
+            (self.bytes as f64 / self.size as f64).clamp(0.0, 1.0) as f32
+        }
+    }
+}
+
+/// A buddy of ours.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Buddy {
+    pub name: String,
+    pub note: String,
+    pub trusted: bool,
+    pub notify: bool,
+    pub prioritized: bool,
+    pub country: Option<String>,
+    pub last_seen: Option<i64>,
+}
+
+/// Whether a user is around.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Presence {
+    #[default]
+    Offline,
+    Away,
+    Online,
+}
+
+/// The banned and ignored users.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Lists {
+    pub banned: Vec<String>,
+    pub ignored: Vec<String>,
+}
+
+/// A line of the wishlist.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wish {
+    pub query: String,
+    pub enabled: bool,
+    pub added_at: i64,
+    pub last_searched: Option<i64>,
+}
+
+/// What a user shows in their profile.
+#[derive(Clone, Debug, Default)]
+pub struct Profile {
+    pub user: String,
+    pub description: String,
+    pub picture: Option<Vec<u8>>,
+    pub uploads_total: u32,
+    pub queue_size: u32,
+    pub free_slots: bool,
+    pub upload_allowed: bool,
+    pub average_speed: u32,
+    pub files: u32,
+    pub folders: u32,
+    pub likes: Vec<String>,
+    pub dislikes: Vec<String>,
+    pub presence: Presence,
+    pub privileged: bool,
+}
+
+/// Our likes and dislikes.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Interests {
+    pub likes: Vec<String>,
+    pub dislikes: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Scored {
+    pub item: String,
+    pub score: i32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Recommendations {
+    pub recommended: Vec<Scored>,
+    pub global: Vec<Scored>,
+    /// (user, weight)
+    pub similar_users: Vec<(String, u32)>,
+}
+
+/// A public room in the room list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoomEntry {
+    pub name: String,
+    pub users: u32,
+}
+
+/// What changed in the rooms.
+#[derive(Clone, Debug)]
+pub enum RoomChange {
+    List(Vec<RoomEntry>),
+    Joined {
+        room: String,
+        users: Vec<String>,
+    },
+    Left {
+        room: String,
+    },
+    Message {
+        room: String,
+        user: String,
+        text: String,
+    },
+    UserJoined {
+        room: String,
+        user: String,
+    },
+    UserLeft {
+        room: String,
+        user: String,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct PrivateMessage {
+    pub user: String,
+    pub text: String,
+    /// Unix seconds.
+    pub at: i64,
+    /// Sent by us.
+    pub mine: bool,
+}
+
+/// A shared folder as set in the preferences.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShareRoot {
+    pub path: String,
+    pub name: String,
+    /// `public`, `buddy` or `trusted`.
+    pub level: String,
+}
+
+/// The preferences the desktop edits. Speeds are KiB/s; zero is no limit.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Settings {
+    pub server: String,
+    pub username: String,
+    pub password: String,
+    pub listen_port: u16,
+    pub upnp: bool,
+    pub nat_pmp: bool,
+    pub download_dir: String,
+    pub incomplete_dir: String,
+    pub download_limit: u64,
+    pub download_limit_alt: u64,
+    pub download_filters: Vec<String>,
+    pub upload_slots: u32,
+    pub upload_limit: u64,
+    pub upload_limit_alt: u64,
+    pub buddies_no_limits: bool,
+    pub prioritize_buddies: bool,
+    pub shares: Vec<ShareRoot>,
+    pub response_limit: u32,
+    pub file_limit: u32,
+    pub description: String,
+    pub auto_join: Vec<String>,
+    /// The size of the whole interface in percent; none follows the system.
+    pub ui_scale: Option<u16>,
+}
+
+impl Settings {
+    /// Whether an account is set up: first-run when not.
+    #[must_use]
+    pub fn has_account(&self) -> bool {
+        !self.username.is_empty()
+    }
+}
+
+/// The outcome of a reachability check.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PortReport {
+    pub ok: bool,
+    pub via: String,
+    pub external: Option<String>,
+    pub advice: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Level {
+    Debug,
+    Info,
+    Warn,
+    Error,
+}
+
+/// A line of the log.
+#[derive(Clone, Debug)]
+pub struct LogLine {
+    /// Unix milliseconds.
+    pub at: i64,
+    pub level: Level,
+    pub target: String,
+    pub message: String,
+}
+
+/// Counters of this session and of what is shared.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Statistics {
+    pub downloaded_bytes: u64,
+    pub uploaded_bytes: u64,
+    pub files_downloaded: u64,
+    pub files_uploaded: u64,
+    pub searches: u64,
+    pub responses: u64,
+    pub shared_files: u64,
+    pub shared_folders: u64,
+    pub uptime_secs: u64,
+    pub messages_in: u64,
+}
+
+/// What a notice is about; the desktop shows it as a toast and, when the window is not in
+/// front, as a notification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeKind {
+    Info,
+    Success,
+    Error,
+    Message,
+    Download,
+}
+
+#[derive(Clone, Debug)]
+pub struct Notice {
+    pub kind: NoticeKind,
+    pub title: String,
+    pub body: String,
+}
+
+/// A file being streamed, and where a player can fetch it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StreamRow {
+    pub info: StreamInfo,
+    /// The full address of the stream.
+    pub url: String,
+}
+
+/// Where a stream is handed to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Player {
+    /// Whatever the desktop opens an audio address with.
+    Default,
+    Aulos,
+    Rmpd,
+}
+
+/// What the backend tells the UI.
+#[derive(Clone, Debug)]
+pub enum Event {
+    /// Every stream, whenever one changes.
+    Streams(Vec<StreamRow>),
+    Conn(Conn),
+    SearchStarted {
+        id: u32,
+        query: String,
+    },
+    SearchResponse {
+        id: u32,
+        response: SearchResponse,
+    },
+    SearchFinished {
+        id: u32,
+        responses: usize,
+    },
+    /// New or changed transfers (matched by `key`).
+    Transfers(Vec<Transfer>),
+    /// Whether the upload queue is held.
+    UploadsPaused(bool),
+    TransfersRemoved(Vec<String>),
+    Speeds {
+        down: u64,
+        up: u64,
+    },
+    Browse {
+        user: String,
+        result: Result<SharedListing, String>,
+    },
+    Profile {
+        user: String,
+        result: Result<Profile, String>,
+    },
+    PrivateMessage(PrivateMessage),
+    Room(RoomChange),
+    Presence {
+        user: String,
+        presence: Presence,
+        privileged: bool,
+    },
+    UserStats {
+        user: String,
+        speed: u32,
+        files: u32,
+        folders: u32,
+    },
+    Buddies(Vec<Buddy>),
+    Lists(Lists),
+    Wishlist(Vec<Wish>),
+    Interests(Interests),
+    Recommendations(Result<Recommendations, String>),
+    Settings(Box<Settings>),
+    SettingsSaved(Result<(), String>),
+    Port(PortReport),
+    Log(LogLine),
+    Statistics(Statistics),
+    Notice(Notice),
+    /// The daemon no longer accepts the credentials (a remote backend only).
+    SignedOut,
+}
+
+/// The clients whose settings can be imported.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImportSource {
+    Nicotine,
+    Slskd,
+}
+
+/// What the UI asks of the backend. Answers arrive as [`Event`]s.
+#[derive(Clone, Debug)]
+pub enum Command {
+    Connect,
+    Disconnect,
+    Search {
+        query: String,
+    },
+    /// Stops listening for results of a search.
+    StopSearch {
+        id: u32,
+    },
+    /// A file to download; `size` is known from the search.
+    Download {
+        user: String,
+        path: String,
+        size: u64,
+    },
+    /// Streams the files of a folder in order (the first plays, the second is fetched ahead) and
+    /// opens the first in the default player; each is (user, path, size).
+    Play {
+        files: Vec<(String, String, u64)>,
+    },
+    /// Hands a stream to a player.
+    StreamOpen {
+        id: String,
+        player: Player,
+    },
+    /// Stops a stream and forgets its cache.
+    StreamCancel {
+        id: String,
+    },
+    /// Copies a finished stream into the downloads.
+    StreamKeep {
+        id: String,
+    },
+    /// Starts failed or cancelled downloads over, from what their partial files kept.
+    Retry {
+        keys: Vec<String>,
+    },
+    /// Stops downloads and keeps what arrived.
+    Pause {
+        keys: Vec<String>,
+    },
+    /// Continues paused downloads from what arrived.
+    Resume {
+        keys: Vec<String>,
+    },
+    /// Stops transfers that are running, waiting or paused; a download's partial file goes.
+    Cancel {
+        keys: Vec<String>,
+    },
+    /// Stops transfers and takes them off the list.
+    Remove {
+        keys: Vec<String>,
+    },
+    /// Takes the transfers of `dir` that are over, and `which` names, off the list.
+    ClearFinished {
+        dir: Dir,
+        which: Clear,
+    },
+    /// Holds the upload queue (waiting uploads keep their place and none starts) or releases it.
+    PauseUploads {
+        paused: bool,
+    },
+    Browse {
+        user: String,
+    },
+    UserProfile {
+        user: String,
+    },
+    SendPrivate {
+        user: String,
+        text: String,
+    },
+    JoinRoom {
+        room: String,
+    },
+    LeaveRoom {
+        room: String,
+    },
+    Say {
+        room: String,
+        text: String,
+    },
+    RefreshRooms,
+    AddBuddy {
+        user: String,
+    },
+    RemoveBuddy {
+        user: String,
+    },
+    SetBuddyFlags {
+        user: String,
+        trusted: bool,
+        notify: bool,
+        prioritized: bool,
+    },
+    Ban {
+        user: String,
+    },
+    Unban {
+        user: String,
+    },
+    Ignore {
+        user: String,
+    },
+    Unignore {
+        user: String,
+    },
+    WatchUser {
+        user: String,
+    },
+    AddInterest {
+        item: String,
+        like: bool,
+    },
+    RemoveInterest {
+        item: String,
+        like: bool,
+    },
+    RefreshRecommendations,
+    AddWish {
+        query: String,
+    },
+    RemoveWish {
+        query: String,
+    },
+    SetWishEnabled {
+        query: String,
+        enabled: bool,
+    },
+    /// Saves the preferences; `connect` signs in afterwards even if the session was not up.
+    SaveSettings {
+        settings: Box<Settings>,
+        connect: bool,
+    },
+    /// Saves the interface scale (percent; none follows the system) without touching the
+    /// engine: no reconnecting, nothing to restart.
+    SetScale {
+        percent: Option<u16>,
+    },
+    CheckPort,
+    /// Brings in the settings, buddies, lists and wishlist of another client.
+    Import(ImportSource),
+    Rescan,
+    RefreshStatistics,
+    /// Sends the current snapshot of everything again.
+    Resync,
+}

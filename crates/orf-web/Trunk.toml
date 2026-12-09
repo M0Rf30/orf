@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 Gianluca Boiano
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The web build (`trunk build --release` in this directory). Every URL in the page is relative,
+# so the same dist works at the root of orfd, under a URL base of orfd and on GitHub Pages
+# (https://m0rf30.github.io/orf/).
+
+[build]
+target = "index.html"
+dist = "dist"
+public_url = "./"
+# No COOP/COEP on GitHub Pages or in orfd: gpui-ce's `multithreaded` (Web Workers, shared-memory
+# wasm) is left off, so the page runs on one thread.

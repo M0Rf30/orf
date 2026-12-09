@@ -1,0 +1,1644 @@
+openapi: 3.0.3
+info:
+  title: orf daemon API
+  version: 1.0.0
+  description: |
+    The native API of orfd. Fields are snake_case. Authenticate with `X-API-Key`, a Bearer token from `/session/login`, or the `orf_session` cookie (with `X-CSRF-Token` on writes). Errors are `{"error": "..."}`. Writes need the readwrite role, reads any.
+  license: {name: GPL-3.0-or-later}
+servers:
+  - url: /api/orf/v1
+security:
+  - apiKey: []
+  - bearer: []
+paths:
+  /session/login:
+    post:
+      operationId: post_session_login
+      summary: "Log in with the daemon's credentials"
+      tags: [session]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: "Log in with the daemon's credentials"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /session:
+    get:
+      operationId: get_session
+      summary: "The session: who is connected and as what"
+      tags: [session]
+      responses:
+        '200':
+          description: "The session: who is connected and as what"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /session/connect:
+    post:
+      operationId: post_session_connect
+      summary: "Open the Soulseek session"
+      tags: [session]
+      responses:
+        '200':
+          description: "Open the Soulseek session"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /session/disconnect:
+    post:
+      operationId: post_session_disconnect
+      summary: "Close the Soulseek session"
+      tags: [session]
+      responses:
+        '200':
+          description: "Close the Soulseek session"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /session/logout:
+    post:
+      operationId: post_session_logout
+      summary: "End the login and clear its cookies"
+      tags: [session]
+      responses:
+        '204':
+          description: "End the login and clear its cookies"
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /searches:
+    get:
+      operationId: get_searches
+      summary: "List searches"
+      tags: [searches]
+      responses:
+        '200':
+          description: "List searches"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/SearchInfo'}
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+    post:
+      operationId: post_searches
+      summary: "Start a search"
+      tags: [searches]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SearchRequest'
+      responses:
+        '201':
+          description: "Start a search"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /searches/{id}:
+    get:
+      operationId: get_searches_id
+      summary: "One search"
+      tags: [searches]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: "One search"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+    delete:
+      operationId: delete_searches_id
+      summary: "Delete a search"
+      tags: [searches]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '204':
+          description: "Delete a search"
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /searches/{id}/responses:
+    get:
+      operationId: get_searches_id_responses
+      summary: "The responses a search got so far"
+      tags: [searches]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: "The responses a search got so far"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/SearchResponse'}
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /searches/{id}/cancel:
+    post:
+      operationId: post_searches_id_cancel
+      summary: "Stop a search"
+      tags: [searches]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: "Stop a search"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /transfers/downloads:
+    get:
+      operationId: get_transfers_downloads
+      summary: "List downloads"
+      tags: [transfers]
+      responses:
+        '200':
+          description: "List downloads"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/TransferInfo'}
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+    post:
+      operationId: post_transfers_downloads
+      summary: "Queue downloads"
+      tags: [transfers]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EnqueueRequest'
+      responses:
+        '200':
+          description: "Queue downloads"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnqueueResult'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /transfers/uploads:
+    get:
+      operationId: get_transfers_uploads
+      summary: "List uploads"
+      tags: [transfers]
+      responses:
+        '200':
+          description: "List uploads"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/TransferInfo'}
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /transfers/{id}:
+    get:
+      operationId: get_transfers_id
+      summary: "One transfer"
+      tags: [transfers]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: "One transfer"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+    delete:
+      operationId: delete_transfers_id
+      summary: "Cancel a transfer, or remove a finished one"
+      tags: [transfers]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '204':
+          description: "Cancel a transfer, or remove a finished one"
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /transfers/{id}/retry:
+    post:
+      operationId: post_transfers_id_retry
+      summary: "Try a failed transfer again"
+      tags: [transfers]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: "Try a failed transfer again"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /transfers/{direction}/finished:
+    delete:
+      operationId: delete_transfers_direction_finished
+      summary: "Remove finished transfers of one direction"
+      tags: [transfers]
+      parameters:
+        - {name: direction, in: path, required: true, schema: {type: string}}
+      responses:
+        '204':
+          description: "Remove finished transfers of one direction"
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /transfers/{id}/pause:
+    post:
+      operationId: post_transfers_id_pause
+      summary: "Pause a download and keep what arrived"
+      tags: [transfers]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: "Pause a download and keep what arrived"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /transfers/{id}/resume:
+    post:
+      operationId: post_transfers_id_resume
+      summary: "Continue a paused download from what arrived"
+      tags: [transfers]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: "Continue a paused download from what arrived"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /transfers/batch:
+    post:
+      operationId: post_transfers_batch
+      summary: "Do one thing to several transfers"
+      tags: [transfers]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferBatch'
+      responses:
+        '200':
+          description: "Do one thing to several transfers"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchResult'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /transfers/uploads/queue:
+    get:
+      operationId: get_transfers_uploads_queue
+      summary: "Whether the upload queue is held"
+      tags: [transfers]
+      responses:
+        '200':
+          description: "Whether the upload queue is held"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadQueue'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /transfers/uploads/queue/pause:
+    post:
+      operationId: post_transfers_uploads_queue_pause
+      summary: "Hold the upload queue: waiting uploads keep their place and none starts"
+      tags: [transfers]
+      responses:
+        '200':
+          description: "Hold the upload queue: waiting uploads keep their place and none starts"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadQueue'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /transfers/uploads/queue/resume:
+    post:
+      operationId: post_transfers_uploads_queue_resume
+      summary: "Let the held upload queue run again"
+      tags: [transfers]
+      responses:
+        '200':
+          description: "Let the held upload queue run again"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadQueue'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /transfers/{direction}/succeeded:
+    delete:
+      operationId: delete_transfers_direction_succeeded
+      summary: "Remove the transfers of one direction that arrived whole"
+      tags: [transfers]
+      parameters:
+        - {name: direction, in: path, required: true, schema: {type: string}}
+      responses:
+        '204':
+          description: "Remove the transfers of one direction that arrived whole"
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /transfers/{direction}/failed:
+    delete:
+      operationId: delete_transfers_direction_failed
+      summary: "Remove the transfers of one direction that failed or were cancelled"
+      tags: [transfers]
+      parameters:
+        - {name: direction, in: path, required: true, schema: {type: string}}
+      responses:
+        '204':
+          description: "Remove the transfers of one direction that failed or were cancelled"
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /streams:
+    get:
+      operationId: get_streams
+      summary: "The streams in the cache"
+      tags: [streams]
+      responses:
+        '200':
+          description: "The streams in the cache"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/StreamInfo'}
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+    post:
+      operationId: post_streams
+      summary: "Start streaming a file"
+      tags: [streams]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StreamRequest'
+      responses:
+        '201':
+          description: "Start streaming a file"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StreamInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /streams/{id}:
+    get:
+      operationId: get_streams_id
+      summary: "One stream"
+      tags: [streams]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: "One stream"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StreamInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+    delete:
+      operationId: delete_streams_id
+      summary: "Cancel a stream"
+      tags: [streams]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '204':
+          description: "Cancel a stream"
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /streams/{id}/keep:
+    post:
+      operationId: post_streams_id_keep
+      summary: "Keep a finished stream as a download"
+      tags: [streams]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: "Keep a finished stream as a download"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /shares:
+    get:
+      operationId: get_shares
+      summary: "Shares and the state of the scan"
+      tags: [shares]
+      responses:
+        '200':
+          description: "Shares and the state of the scan"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShareStatus'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /shares/rescan:
+    post:
+      operationId: post_shares_rescan
+      summary: "Scan the shares"
+      tags: [shares]
+      responses:
+        '200':
+          description: "Scan the shares"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShareStatus'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /shares/roots:
+    post:
+      operationId: post_shares_roots
+      summary: "Share a folder"
+      tags: [shares]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddShareRoot'
+      responses:
+        '201':
+          description: "Share a folder"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShareRootInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /shares/roots/{name}:
+    delete:
+      operationId: delete_shares_roots_name
+      summary: "Stop sharing a folder"
+      tags: [shares]
+      parameters:
+        - {name: name, in: path, required: true, schema: {type: string}}
+      responses:
+        '204':
+          description: "Stop sharing a folder"
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /users/{user}/status:
+    get:
+      operationId: get_users_user_status
+      summary: "A user's presence"
+      tags: [users]
+      parameters:
+        - {name: user, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: "A user's presence"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserStatus'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /users/{user}/endpoint:
+    get:
+      operationId: get_users_user_endpoint
+      summary: "A user's address (not available)"
+      tags: [users]
+      parameters:
+        - {name: user, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: "A user's address (not available)"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserEndpoint'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /users/{user}/info:
+    get:
+      operationId: get_users_user_info
+      summary: "A user's profile"
+      tags: [users]
+      parameters:
+        - {name: user, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: "A user's profile"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /users/{user}/browse:
+    get:
+      operationId: get_users_user_browse
+      summary: "What a user shares"
+      tags: [users]
+      parameters:
+        - {name: user, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: "What a user shares"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SharedListing'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /users/{user}/directory:
+    post:
+      operationId: post_users_user_directory
+      summary: "The files of one of a user's folders"
+      tags: [users]
+      parameters:
+        - {name: user, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DirectoryRequest'
+      responses:
+        '200':
+          description: "The files of one of a user's folders"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/RemoteDirectory'}
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /messages:
+    get:
+      operationId: get_messages
+      summary: "Conversations"
+      tags: [messages]
+      responses:
+        '200':
+          description: "Conversations"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Conversation'}
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /messages/{user}:
+    get:
+      operationId: get_messages_user
+      summary: "Messages with one user"
+      tags: [messages]
+      parameters:
+        - {name: user, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: "Messages with one user"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/PrivateMessage'}
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+    post:
+      operationId: post_messages_user
+      summary: "Send a message"
+      tags: [messages]
+      parameters:
+        - {name: user, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TextBody'
+      responses:
+        '201':
+          description: "Send a message"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrivateMessage'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+    delete:
+      operationId: delete_messages_user
+      summary: "Delete a conversation"
+      tags: [messages]
+      parameters:
+        - {name: user, in: path, required: true, schema: {type: string}}
+      responses:
+        '204':
+          description: "Delete a conversation"
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /messages/{user}/read:
+    put:
+      operationId: put_messages_user_read
+      summary: "Mark a conversation read"
+      tags: [messages]
+      parameters:
+        - {name: user, in: path, required: true, schema: {type: string}}
+      responses:
+        '204':
+          description: "Mark a conversation read"
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /rooms:
+    get:
+      operationId: get_rooms
+      summary: "Rooms the server lists"
+      tags: [rooms]
+      responses:
+        '200':
+          description: "Rooms the server lists"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/RoomSummary'}
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /rooms/joined:
+    get:
+      operationId: get_rooms_joined
+      summary: "Rooms we are in"
+      tags: [rooms]
+      responses:
+        '200':
+          description: "Rooms we are in"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/JoinedRoom'}
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /rooms/joined/{room}:
+    post:
+      operationId: post_rooms_joined_room
+      summary: "Join a room"
+      tags: [rooms]
+      parameters:
+        - {name: room, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: "Join a room"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JoinedRoom'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+    delete:
+      operationId: delete_rooms_joined_room
+      summary: "Leave a room"
+      tags: [rooms]
+      parameters:
+        - {name: room, in: path, required: true, schema: {type: string}}
+      responses:
+        '204':
+          description: "Leave a room"
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /rooms/joined/{room}/messages:
+    get:
+      operationId: get_rooms_joined_room_messages
+      summary: "A room's messages"
+      tags: [rooms]
+      parameters:
+        - {name: room, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: "A room's messages"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/RoomMessage'}
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+    post:
+      operationId: post_rooms_joined_room_messages
+      summary: "Say something in a room"
+      tags: [rooms]
+      parameters:
+        - {name: room, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TextBody'
+      responses:
+        '204':
+          description: "Say something in a room"
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /buddies:
+    get:
+      operationId: get_buddies
+      summary: "Buddies"
+      tags: [buddies]
+      responses:
+        '200':
+          description: "Buddies"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/ListEntryInfo'}
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+    post:
+      operationId: post_buddies
+      summary: "Add a buddy"
+      tags: [buddies]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddListEntry'
+      responses:
+        '201':
+          description: "Add a buddy"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListEntryInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /buddies/{value}:
+    delete:
+      operationId: delete_buddies_value
+      summary: "Remove a buddy"
+      tags: [buddies]
+      parameters:
+        - {name: value, in: path, required: true, schema: {type: string}}
+      responses:
+        '204':
+          description: "Remove a buddy"
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+    patch:
+      operationId: patch_buddies_value
+      summary: "Change what is kept about a buddy"
+      tags: [buddies]
+      parameters:
+        - {name: value, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BuddyPatch'
+      responses:
+        '200':
+          description: "Change what is kept about a buddy"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListEntryInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /bans:
+    get:
+      operationId: get_bans
+      summary: "Banned users"
+      tags: [bans]
+      responses:
+        '200':
+          description: "Banned users"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/ListEntryInfo'}
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+    post:
+      operationId: post_bans
+      summary: "Ban a user"
+      tags: [bans]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddListEntry'
+      responses:
+        '201':
+          description: "Ban a user"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListEntryInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /bans/{value}:
+    delete:
+      operationId: delete_bans_value
+      summary: "Remove a ban"
+      tags: [bans]
+      parameters:
+        - {name: value, in: path, required: true, schema: {type: string}}
+      responses:
+        '204':
+          description: "Remove a ban"
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /ignores:
+    get:
+      operationId: get_ignores
+      summary: "Ignored users"
+      tags: [ignores]
+      responses:
+        '200':
+          description: "Ignored users"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/ListEntryInfo'}
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+    post:
+      operationId: post_ignores
+      summary: "Ignore a user"
+      tags: [ignores]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddListEntry'
+      responses:
+        '201':
+          description: "Ignore a user"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListEntryInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /ignores/{value}:
+    delete:
+      operationId: delete_ignores_value
+      summary: "Stop ignoring a user"
+      tags: [ignores]
+      parameters:
+        - {name: value, in: path, required: true, schema: {type: string}}
+      responses:
+        '204':
+          description: "Stop ignoring a user"
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /wishlist:
+    get:
+      operationId: get_wishlist
+      summary: "The wishlist"
+      tags: [wishlist]
+      responses:
+        '200':
+          description: "The wishlist"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/WishInfo'}
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+    post:
+      operationId: post_wishlist
+      summary: "Add a wish"
+      tags: [wishlist]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddWish'
+      responses:
+        '201':
+          description: "Add a wish"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WishInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /wishlist/{query}:
+    patch:
+      operationId: patch_wishlist_query
+      summary: "Switch a wish on or off"
+      tags: [wishlist]
+      parameters:
+        - {name: query, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WishPatch'
+      responses:
+        '200':
+          description: "Switch a wish on or off"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WishInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+    delete:
+      operationId: delete_wishlist_query
+      summary: "Remove a wish"
+      tags: [wishlist]
+      parameters:
+        - {name: query, in: path, required: true, schema: {type: string}}
+      responses:
+        '204':
+          description: "Remove a wish"
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /interests:
+    get:
+      operationId: get_interests
+      summary: "What the account likes and dislikes"
+      tags: [interests]
+      responses:
+        '200':
+          description: "What the account likes and dislikes"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InterestsInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+    post:
+      operationId: post_interests
+      summary: "Add a like or a dislike"
+      tags: [interests]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddInterest'
+      responses:
+        '201':
+          description: "Add a like or a dislike"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InterestsInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /interests/{kind}/{item}:
+    delete:
+      operationId: delete_interests_kind_item
+      summary: "Remove a like or a dislike"
+      tags: [interests]
+      parameters:
+        - {name: kind, in: path, required: true, schema: {type: string}}
+        - {name: item, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: "Remove a like or a dislike"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InterestsInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /recommendations:
+    get:
+      operationId: get_recommendations
+      summary: "What the server recommends"
+      tags: [interests]
+      responses:
+        '200':
+          description: "What the server recommends"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecommendationsInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /session/port-check:
+    post:
+      operationId: post_session_port_check
+      summary: "Check that peers can reach the listening port"
+      tags: [session]
+      responses:
+        '200':
+          description: "Check that peers can reach the listening port"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PortCheck'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /settings:
+    get:
+      operationId: get_settings
+      summary: "The settings, without secrets"
+      tags: [settings]
+      responses:
+        '200':
+          description: "The settings, without secrets"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+    patch:
+      operationId: patch_settings
+      summary: "Change settings (a JSON merge patch); they apply at the next start"
+      tags: [settings]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: "Change settings (a JSON merge patch); they apply at the next start"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RestartRequired'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /events:
+    get:
+      operationId: get_events
+      summary: "Recorded events, newest first"
+      tags: [events]
+      responses:
+        '200':
+          description: "Recorded events, newest first"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/EventInfo'}
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /ws:
+    get:
+      operationId: get_ws
+      summary: "A WebSocket pushing ServerEvent messages as JSON"
+      tags: [ws]
+      responses:
+        '101':
+          description: "A WebSocket pushing ServerEvent messages as JSON"
+  /openapi.yaml:
+    get:
+      operationId: get_openapi_yaml
+      summary: "This document"
+      tags: [meta]
+      security: []
+      responses:
+        '200':
+          description: "This document"
+          content:
+            application/yaml:
+              schema: {type: string}
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+components:
+  securitySchemes:
+    apiKey: {type: apiKey, in: header, name: X-API-Key}
+    bearer: {type: http, scheme: bearer}
+  schemas:
+    ApiErrorBody:
+      type: object
+      required: [error]
+      properties:
+        error: {type: string}
+    RestartRequired:
+      type: object
+      required: [restart_required]
+      properties:
+        restart_required: {type: boolean}
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: {type: string}
+        password: {type: string}
+    TokenResponse:
+      type: object
+      required: [token, token_type, issued_at, expires_at, name, role]
+      properties:
+        token: {type: string}
+        token_type: {type: string}
+        issued_at: {type: integer}
+        expires_at: {type: integer}
+        name: {type: string}
+        role: {type: string, enum: [readonly, readwrite, administrator]}
+    SessionInfo:
+      type: object
+      required: [version, connected, server, listen_port]
+      properties:
+        version: {type: string}
+        connected: {type: boolean}
+        username: {type: string, nullable: true}
+        server: {type: string}
+        listen_port: {type: integer}
+        started_at: {type: integer}
+        shared_files: {type: integer}
+        shared_directories: {type: integer}
+    SearchRequest:
+      type: object
+      required: [query]
+      properties:
+        query: {type: string}
+        timeout_secs: {type: integer}
+        response_limit: {type: integer}
+        file_limit: {type: integer}
+        min_file_count: {type: integer}
+        max_queue_length: {type: integer}
+        min_upload_speed: {type: integer}
+    SearchInfo:
+      type: object
+      properties:
+        id: {type: string}
+        query: {type: string}
+        status: {type: string}
+        responses: {type: integer}
+        files: {type: integer}
+    SearchResponse: {type: object, additionalProperties: true}
+    TransferInfo:
+      type: object
+      properties:
+        id: {type: integer}
+        user: {type: string}
+        path: {type: string}
+        size: {type: integer}
+        direction: {type: string, enum: [download, upload]}
+        state: {type: object, additionalProperties: true, description: "Flattened into the transfer: state is queued, running, paused, completed, failed, cancelled or timed_out, with bytes and total for running and paused"}
+        bytes_transferred: {type: integer}
+    TransferBatch:
+      type: object
+      required: [action, ids]
+      properties:
+        action: {type: string, enum: [pause, resume, cancel, remove, retry]}
+        ids: {type: array, items: {type: integer}}
+    BatchResult:
+      type: object
+      required: [done, failed]
+      properties:
+        done: {type: integer}
+        failed:
+          type: array
+          items:
+            type: object
+            required: [id, message]
+            properties:
+              id: {type: integer}
+              message: {type: string}
+    UploadQueue:
+      type: object
+      required: [paused]
+      properties:
+        paused: {type: boolean}
+    StreamRequest:
+      type: object
+      required: [user, path]
+      properties:
+        user: {type: string}
+        path: {type: string}
+        size: {type: integer}
+        free_slot: {type: boolean}
+        next: {type: array, items: {type: object, additionalProperties: true}}
+    StreamInfo:
+      type: object
+      properties:
+        id: {type: string}
+        user: {type: string}
+        path: {type: string}
+        size: {type: integer}
+        state: {type: string, enum: [queued, running, complete, failed, cancelled]}
+        error: {type: string}
+        downloaded: {type: integer}
+        buffered: {type: integer}
+        speed: {type: integer}
+        ranges: {type: array, items: {type: array, items: {type: integer}, minItems: 2, maxItems: 2}}
+        progressive: {type: boolean}
+        url: {type: string}
+        kept: {type: string}
+    EnqueueRequest: {type: object, additionalProperties: true}
+    EnqueueResult: {type: object, additionalProperties: true}
+    ShareStatus:
+      type: object
+      properties:
+        scanning: {type: boolean}
+        directories: {type: integer}
+        files: {type: integer}
+        roots: {type: array, items: {$ref: '#/components/schemas/ShareRootInfo'}}
+    ShareRootInfo:
+      type: object
+      properties:
+        name: {type: string}
+        path: {type: string}
+        level: {type: string}
+        directories: {type: integer}
+        files: {type: integer}
+    AddShareRoot:
+      type: object
+      properties:
+        path: {type: string}
+        name: {type: string}
+        level: {type: string}
+    UserStatus:
+      type: object
+      properties:
+        presence: {type: string}
+        privileged: {type: boolean}
+    UserEndpoint: {type: object, additionalProperties: true}
+    UserProfile: {type: object, additionalProperties: true}
+    SharedListing: {type: object, additionalProperties: true}
+    DirectoryRequest:
+      type: object
+      properties:
+        directory: {type: string}
+    RemoteDirectory: {type: object, additionalProperties: true}
+    Conversation: {type: object, additionalProperties: true}
+    PrivateMessage: {type: object, additionalProperties: true}
+    TextBody:
+      type: object
+      properties:
+        text: {type: string}
+    RoomSummary: {type: object, additionalProperties: true}
+    JoinedRoom: {type: object, additionalProperties: true}
+    RoomMessage: {type: object, additionalProperties: true}
+    ListEntryInfo:
+      type: object
+      properties:
+        value: {type: string}
+        reason: {type: string}
+        added_at: {type: integer}
+        buddy: {$ref: '#/components/schemas/BuddyDetails'}
+    AddListEntry:
+      type: object
+      properties:
+        value: {type: string}
+        reason: {type: string}
+    BuddyDetails:
+      type: object
+      required: [trusted, notify, prioritized]
+      properties:
+        trusted: {type: boolean}
+        notify: {type: boolean}
+        prioritized: {type: boolean}
+        country: {type: string}
+        last_seen: {type: integer}
+    BuddyPatch:
+      type: object
+      properties:
+        note: {type: string}
+        trusted: {type: boolean}
+        notify: {type: boolean}
+        prioritized: {type: boolean}
+    WishInfo:
+      type: object
+      required: [query, enabled, added_at]
+      properties:
+        query: {type: string}
+        enabled: {type: boolean}
+        added_at: {type: integer}
+        last_searched: {type: integer, nullable: true}
+    AddWish:
+      type: object
+      required: [query]
+      properties:
+        query: {type: string}
+    WishPatch:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: {type: boolean}
+    InterestsInfo:
+      type: object
+      required: [likes, dislikes]
+      properties:
+        likes: {type: array, items: {type: string}}
+        dislikes: {type: array, items: {type: string}}
+    AddInterest:
+      type: object
+      required: [item, like]
+      properties:
+        item: {type: string}
+        like: {type: boolean}
+    ScoredItem:
+      type: object
+      required: [item, score]
+      properties:
+        item: {type: string}
+        score: {type: integer}
+    SimilarUser:
+      type: object
+      required: [user, weight]
+      properties:
+        user: {type: string}
+        weight: {type: integer}
+    RecommendationsInfo:
+      type: object
+      required: [recommended, global, similar_users]
+      properties:
+        recommended: {type: array, items: {$ref: '#/components/schemas/ScoredItem'}}
+        global: {type: array, items: {$ref: '#/components/schemas/ScoredItem'}}
+        similar_users: {type: array, items: {$ref: '#/components/schemas/SimilarUser'}}
+    PortCheck:
+      type: object
+      required: [ok, via, advice]
+      properties:
+        ok: {type: boolean}
+        via: {type: string}
+        external: {type: string, nullable: true}
+        advice: {type: string}
+    EventInfo: {type: object, additionalProperties: true}
