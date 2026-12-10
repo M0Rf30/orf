@@ -806,23 +806,37 @@ impl DownloadSink for Sink {
     }
 }
 
+/// Takes a stream out of the map and deletes its cache files. The caller holds the map's lock
+/// throughout, so a new stream of the same file cannot open the files in between.
+fn remove_from(streams: &mut HashMap<String, Arc<Stream>>, id: &str) -> bool {
+    let Some(stream) = streams.remove(id) else {
+        return false;
+    };
+    stream.cancel();
+    true
+}
+
+/// Whether `name` is a cache data file this module wrote: sixteen hex digits and `.part`.
+fn is_cache_file(name: &str) -> bool {
+    name.strip_suffix(".part")
+        .is_some_and(|key| key.len() == 16 && key.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 impl Shared {
     fn remove(&self, id: &str) -> bool {
-        let Some(stream) = lock(&self.streams).remove(id) else {
-            return false;
-        };
-        stream.cancel();
-        true
+        remove_from(&mut lock(&self.streams), id)
     }
 
     /// Removes the least recently used cache files until the cache is under its cap: streams
     /// nobody reads and no transfer feeds, and files left by an earlier run. `keep` is spared.
     pub(crate) fn trim(&self, keep: &str) {
-        let streams: Vec<Arc<Stream>> = lock(&self.streams).values().cloned().collect();
         let cap = self.cap;
         if cap == 0 {
             return;
         }
+        // Held to the end: a stream opened meanwhile must not find its files taken as orphans.
+        let mut map = lock(&self.streams);
+        let streams: Vec<Arc<Stream>> = map.values().cloned().collect();
         let mut total: u64 = streams.iter().map(|s| s.cached()).sum();
         // What an earlier run left: (last write, bytes, the two files).
         let known: std::collections::HashSet<String> =
@@ -831,7 +845,7 @@ impl Shared {
         if let Ok(entries) = std::fs::read_dir(&self.dir) {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().into_owned();
-                if !name.ends_with(".part") || known.contains(&name) {
+                if !is_cache_file(&name) || known.contains(&name) {
                     continue;
                 }
                 let Ok(meta) = entry.metadata() else { continue };
@@ -839,7 +853,7 @@ impl Shared {
                 let held = std::fs::read(&record)
                     .ok()
                     .and_then(|bytes| serde_json::from_slice::<Record>(&bytes).ok())
-                    .map_or(0, |r| r.ranges.total());
+                    .map_or(meta.len(), |r| r.ranges.total());
                 total += held;
                 orphans.push((
                     meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
@@ -882,7 +896,7 @@ impl Shared {
                     let _ = std::fs::remove_file(record);
                 }
                 Victim::Stream(id) => {
-                    self.remove(&id);
+                    remove_from(&mut map, &id);
                 }
             }
             total = total.saturating_sub(bytes);
@@ -962,9 +976,16 @@ impl StreamManager {
             }
         };
         let key = cache_key(&request.user, &request.path, size);
-        {
-            let streams = lock(&self.shared.streams);
+        let (stream, created) = {
+            // Lookup, construction and insertion under one lock: two requests for the same
+            // file cannot each build a stream on the same cache file.
+            let mut streams = lock(&self.shared.streams);
             if let Some(stream) = streams.values().find(|s| s.key == key) {
+                if stream.user != request.user || stream.path != request.path {
+                    return Err(Error::Transfer(
+                        "the stream cache key of another file is the same".to_owned(),
+                    ));
+                }
                 let mut state = lock(&stream.state);
                 state.free_slot |= request.free_slot;
                 state.last_used = SystemTime::now();
@@ -972,13 +993,19 @@ impl StreamManager {
                     state.prefetched = false;
                 }
                 drop(state);
-                return Ok(stream.clone());
+                (stream.clone(), false)
+            } else {
+                // The engine must be logged in: a stream of a file that cannot be asked for is
+                // no stream.
+                self.shared.engine.client()?;
+                let stream = Stream::new(self.shared.clone(), &request, size, prefetched)?;
+                streams.insert(stream.id.clone(), stream.clone());
+                (stream, true)
             }
+        };
+        if !created {
+            return Ok(stream);
         }
-        // The engine must be logged in: a stream of a file that cannot be asked for is no stream.
-        self.shared.engine.client()?;
-        let stream = Stream::new(self.shared.clone(), &request, size, prefetched)?;
-        lock(&self.shared.streams).insert(stream.id.clone(), stream.clone());
         let from = {
             let state = lock(&stream.state);
             state.ranges.first_gap(size)

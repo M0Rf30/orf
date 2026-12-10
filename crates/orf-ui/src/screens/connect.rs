@@ -708,7 +708,12 @@ impl OrfApp {
 /// `~/Music` as a path under the home folder; other paths stay as typed.
 #[cfg(not(target_arch = "wasm32"))]
 fn expand_home(path: &str) -> String {
-    match (path.strip_prefix("~/"), dirs::home_dir()) {
+    let rest = if path == "~" {
+        Some("")
+    } else {
+        path.strip_prefix("~/")
+    };
+    match (rest, dirs::home_dir()) {
         (Some(rest), Some(home)) => home.join(rest).display().to_string(),
         _ => path.to_owned(),
     }

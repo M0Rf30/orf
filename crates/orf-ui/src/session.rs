@@ -305,6 +305,10 @@ impl Root {
     }
 
     fn signed_out(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        // The app kept the preferences while it ran; what Root holds is from before.
+        if let Phase::App(app) = &self.phase {
+            self.prefs = app.read(cx).prefs.clone();
+        }
         self.prefs.remote.token.clear();
         self.prefs.remote.api_key.clear();
         self.prefs.save();

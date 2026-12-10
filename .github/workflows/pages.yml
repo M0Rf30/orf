@@ -43,7 +43,7 @@ jobs:
       - name: Install trunk
         uses: taiki-e/install-action@v2
         with:
-          tool: trunk
+          tool: trunk@0.22.2
 
       # Trunk.toml (dist = "dist", public_url = "./") lives next to index.html; the relative URLs
       # make the dist work under /orf/.
@@ -53,7 +53,7 @@ jobs:
         # strips the bundle afterwards.
         env:
           CARGO_PROFILE_RELEASE_STRIP: "false"
-        run: trunk build --release
+        run: trunk build --release --locked
 
       - name: Setup Pages
         uses: actions/configure-pages@v6

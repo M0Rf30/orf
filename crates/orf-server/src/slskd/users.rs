@@ -136,7 +136,7 @@ pub async fn status(
     Ok(json(&json!({
         "isPrivileged": status.privileged,
         "presence": match status.presence {
-            Presence::Offline => "Offline",
+            Presence::Offline | Presence::Unknown => "Offline",
             Presence::Away => "Away",
             Presence::Online => "Online",
         },

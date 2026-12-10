@@ -34,6 +34,9 @@ pub(super) enum NatPmpError {
     /// A non-zero RFC 6886 result code (1..=5).
     #[error("gateway result code {0}")]
     ResultCode(u16),
+    /// The reply names another internal port than the request did.
+    #[error("the reply is for another port")]
+    MismatchedPort,
     /// Every retransmission timed out.
     #[error("no response from gateway")]
     NoResponse,
@@ -78,6 +81,10 @@ pub(super) fn map_tcp(
     else {
         return Err(NatPmpError::ShortResponse);
     };
+    // A late reply to an earlier request for another port is not the answer to this one.
+    if u16::from_be_bytes([i0, i1]) != internal_port {
+        return Err(NatPmpError::MismatchedPort);
+    }
     Ok(MapResponse {
         internal_port: u16::from_be_bytes([i0, i1]),
         external_port: u16::from_be_bytes([e0, e1]),

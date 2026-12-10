@@ -14,7 +14,7 @@ use gpui::{
 };
 use orf_api::{SharedFile, SharedListing};
 
-use super::common::{tab, tab_close};
+use super::common::{active_after_remove, tab, tab_close};
 use crate::app::{Act, MenuEntry, OrfApp};
 use crate::backend::Backend;
 use crate::fmt;
@@ -304,12 +304,8 @@ impl BrowseScreen {
     fn close(&mut self, at: usize) {
         if at < self.tabs.len() {
             self.tabs.remove(at);
+            self.active = active_after_remove(self.active, at, self.tabs.len());
         }
-        self.active = if self.tabs.is_empty() {
-            None
-        } else {
-            Some(self.active.unwrap_or(0).min(self.tabs.len() - 1))
-        };
     }
 
     fn current(&self) -> Option<&BrowseTab> {

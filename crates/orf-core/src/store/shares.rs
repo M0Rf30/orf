@@ -92,6 +92,48 @@ impl Store {
         )?)
     }
 
+    /// Makes the roots exactly `wanted` (name, path, level) in one transaction: roots whose path is
+    /// not listed go with their files, known paths are renamed and re-levelled, new ones added.
+    /// Names may be swapped or reused between old and new roots.
+    pub fn replace_share_roots(
+        &self,
+        wanted: &[(String, String, PermissionLevel)],
+    ) -> StoreResult<()> {
+        let mut conn = self.lock();
+        let transaction = conn.transaction()?;
+        {
+            let mut existing = transaction.prepare("SELECT id, path FROM share_roots")?;
+            let rows = existing
+                .query_map([], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            for (id, path) in rows {
+                if wanted
+                    .iter()
+                    .any(|(_, wanted_path, _)| *wanted_path == path)
+                {
+                    // Park the name so no wanted name can collide with a stale one.
+                    transaction.execute(
+                        "UPDATE share_roots SET name = ?1 WHERE id = ?2",
+                        params![format!("\u{1}{id}"), id],
+                    )?;
+                } else {
+                    transaction.execute("DELETE FROM share_roots WHERE id = ?1", [id])?;
+                }
+            }
+        }
+        for (name, path, level) in wanted {
+            transaction.execute(
+                "INSERT INTO share_roots (name, path, level) VALUES (?1, ?2, ?3) \
+                 ON CONFLICT (path) DO UPDATE SET name = ?1, level = ?3",
+                params![name, path, level.code()],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
     pub fn share_roots(&self) -> StoreResult<Vec<ShareRootRow>> {
         let conn = self.lock();
         let mut statement =

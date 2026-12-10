@@ -5123,6 +5123,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "tokio",
  "tokio-tungstenite 0.30.0",
  "web-sys",
 ]

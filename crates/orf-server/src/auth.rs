@@ -9,12 +9,13 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::extract::{ConnectInfo, Request, State};
-use axum::http::{HeaderMap, Method, header};
+use axum::http::{Extensions, HeaderMap, Method, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hmac::{Hmac, Mac};
+use ipnet::IpNet;
 use orf_api::v1::Role;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -41,11 +42,22 @@ pub enum Source {
     Cookie,
 }
 
+/// A login token a request carried: what ends its life early or on time.
+#[derive(Debug, Clone)]
+pub struct Session {
+    /// The token's signature, which no other token shares.
+    pub id: String,
+    /// When the token expires, in seconds since the epoch.
+    pub expires_at: i64,
+}
+
 #[derive(Debug, Clone)]
 pub struct Identity {
     pub name: String,
     pub role: Role,
     pub source: Source,
+    /// The login token behind the request, if it came with one.
+    pub session: Option<Session>,
 }
 
 impl Identity {
@@ -122,6 +134,31 @@ impl Lockouts {
 
     pub fn clear(&self, ip: IpAddr) {
         self.map().remove(&ip);
+    }
+}
+
+/// Tokens that were logged out before they expired.
+#[derive(Default)]
+pub struct Revocations {
+    map: Mutex<HashMap<String, i64>>,
+}
+
+impl Revocations {
+    fn map(&self) -> std::sync::MutexGuard<'_, HashMap<String, i64>> {
+        self.map.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Refuses the token from now on; it is forgotten once it would have expired anyway.
+    pub fn revoke(&self, session: &Session) {
+        let now = time::now_secs();
+        let mut map = self.map();
+        map.retain(|_, expires_at| *expires_at > now);
+        map.insert(session.id.clone(), session.expires_at);
+    }
+
+    #[must_use]
+    pub fn is_revoked(&self, session: &Session) -> bool {
+        self.map().contains_key(&session.id)
     }
 }
 
@@ -202,10 +239,18 @@ fn verify_token(daemon: &Daemon, token: &str) -> Option<Identity> {
         "administrator" => Role::Administrator,
         _ => return None,
     };
+    let session = Session {
+        id: signature.to_owned(),
+        expires_at: claims.get("exp")?.as_i64()?,
+    };
+    if daemon.revoked.is_revoked(&session) {
+        return None;
+    }
     Some(Identity {
         name: claims.get("name")?.as_str()?.to_owned(),
         role,
         source: Source::Token,
+        session: Some(session),
     })
 }
 
@@ -298,6 +343,7 @@ pub fn authenticate(daemon: &Daemon, ip: IpAddr, request: &Request) -> Result<Id
             name: "anonymous".to_owned(),
             role: Role::Administrator,
             source: Source::Anonymous,
+            session: None,
         });
     }
     if let Some(left) = daemon.lockouts.locked(ip) {
@@ -337,6 +383,7 @@ pub fn authenticate(daemon: &Daemon, ip: IpAddr, request: &Request) -> Result<Id
             name: entry.name.clone(),
             role: entry.role,
             source: Source::ApiKey,
+            session: None,
         });
     }
 
@@ -351,13 +398,17 @@ pub fn authenticate(daemon: &Daemon, ip: IpAddr, request: &Request) -> Result<Id
         .map(str::trim)
         .map(str::to_owned)
         .or_else(|| live.then(|| query_param(query, "token")).flatten());
+    // A token that is stale or unknown is no guess at a secret: sessions end when the token
+    // expires, when the daemon restarts without a configured key, and at logout. Only
+    // wrong credentials count towards a lockout.
     if let Some(token) = bearer {
-        return verify_token(daemon, &token).ok_or_else(|| fail("the token is invalid or expired"));
+        return verify_token(daemon, &token)
+            .ok_or_else(|| ApiError::unauthorized("the token is invalid or expired"));
     }
 
     if let Some(token) = cookie(headers, SESSION_COOKIE) {
-        let mut identity =
-            verify_token(daemon, token).ok_or_else(|| fail("the session is invalid or expired"))?;
+        let mut identity = verify_token(daemon, token)
+            .ok_or_else(|| ApiError::unauthorized("the session is invalid or expired"))?;
         identity.source = Source::Cookie;
         // A cookie rides along with any request a page makes, so a request that changes
         // something must also carry the CSRF token the login handed to the page's own script.
@@ -394,6 +445,7 @@ pub fn authenticate_subsonic(
             name: "anonymous".to_owned(),
             role: Role::Administrator,
             source: Source::Anonymous,
+            session: None,
         });
     }
     if let Some(left) = daemon.lockouts.locked(ip) {
@@ -428,6 +480,7 @@ pub fn authenticate_subsonic(
             name: entry.name.clone(),
             role: entry.role,
             source: Source::ApiKey,
+            session: None,
         });
     }
     let user_ok = param("u").is_some_and(|user| same(user, &auth.username));
@@ -458,6 +511,7 @@ pub fn authenticate_subsonic(
             name: auth.username.clone(),
             role: Role::Administrator,
             source: Source::Token,
+            session: None,
         });
     }
     Err(fail("wrong username or password"))
@@ -472,12 +526,112 @@ fn check_method(identity: &Identity, method: &Method) -> Result<(), ApiError> {
     }
 }
 
+/// Where a request really came from, as far as the daemon can tell.
+#[derive(Debug, Clone, Copy)]
+pub struct Peer {
+    pub ip: IpAddr,
+    /// Whether the client reached the daemon over TLS: only a trusted proxy can say so.
+    pub secure: bool,
+}
+
+const LOOPBACK: IpAddr = IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
+
+fn forwarded_hops(headers: &HeaderMap) -> Vec<&str> {
+    headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|line| line.split(','))
+        .map(str::trim)
+        .filter(|hop| !hop.is_empty())
+        .collect()
+}
+
+/// Works out the client of a request. The TCP peer is the client, unless it is one of the
+/// `trusted` proxies: then the client is the rightmost hop of `X-Forwarded-For` that is not
+/// a trusted proxy itself (the hops further left were written by the client), and
+/// `X-Forwarded-Proto` tells whether it used TLS.
+#[must_use]
+pub fn resolve_peer(trusted: &[IpNet], extensions: &Extensions, headers: &HeaderMap) -> Peer {
+    let direct = extensions
+        .get::<ConnectInfo<SocketAddr>>()
+        .map_or(LOOPBACK, |info| info.0.ip().to_canonical());
+    let is_trusted = |ip: &IpAddr| trusted.iter().any(|net| net.contains(ip));
+    if !is_trusted(&direct) {
+        return Peer {
+            ip: direct,
+            secure: false,
+        };
+    }
+    let mut ip = direct;
+    for hop in forwarded_hops(headers).into_iter().rev() {
+        let Some(address) = hop
+            .parse::<IpAddr>()
+            .or_else(|_| hop.parse::<SocketAddr>().map(|socket| socket.ip()))
+            .ok()
+        else {
+            break;
+        };
+        ip = address.to_canonical();
+        if !is_trusted(&ip) {
+            break;
+        }
+    }
+    let secure = headers
+        .get_all("x-forwarded-proto")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|line| line.split(','))
+        .next_back()
+        .is_some_and(|proto| proto.trim().eq_ignore_ascii_case("https"));
+    Peer { ip, secure }
+}
+
 /// The address a request came from; loopback when the server was not told (in tests).
 #[must_use]
-pub fn client_ip(extensions: &axum::http::Extensions) -> IpAddr {
-    extensions
-        .get::<ConnectInfo<SocketAddr>>()
-        .map_or(IpAddr::from([127, 0, 0, 1]), |info| info.0.ip())
+pub fn client_ip(extensions: &Extensions) -> IpAddr {
+    extensions.get::<Peer>().map_or_else(
+        || {
+            extensions
+                .get::<ConnectInfo<SocketAddr>>()
+                .map_or(LOOPBACK, |info| info.0.ip().to_canonical())
+        },
+        |peer| peer.ip,
+    )
+}
+
+/// Whether the client reached the daemon over TLS (through a trusted proxy).
+#[must_use]
+pub fn is_secure(extensions: &Extensions) -> bool {
+    extensions.get::<Peer>().is_some_and(|peer| peer.secure)
+}
+
+/// Whether a page may use the session cookie to open a WebSocket: its `Origin` must be the
+/// host that served it, or one of the configured origins. A request with no `Origin` is not a
+/// browser's.
+#[must_use]
+pub fn origin_allowed(daemon: &Daemon, headers: &HeaderMap) -> bool {
+    let Some(origin) = headers
+        .get(header::ORIGIN)
+        .map(|value| value.to_str().unwrap_or_default())
+    else {
+        return true;
+    };
+    if daemon
+        .settings
+        .cors_allowed_origins
+        .iter()
+        .any(|allowed| allowed == origin)
+    {
+        return true;
+    }
+    let host = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok());
+    origin
+        .split_once("://")
+        .zip(host)
+        .is_some_and(|((_, authority), host)| authority.eq_ignore_ascii_case(host))
 }
 
 async fn gate(daemon: &Daemon, mut request: Request) -> Result<Request, ApiError> {
@@ -574,6 +728,58 @@ mod tests {
             query_param(Some("x=1&api_key=a%2Bb+c"), "api_key").as_deref(),
             Some("a+b c")
         );
+    }
+
+    fn peer(direct: &str, forwarded: &[&str], proto: Option<&str>, trusted: &[&str]) -> Peer {
+        let mut extensions = Extensions::new();
+        let address: IpAddr = direct.parse().unwrap();
+        extensions.insert(ConnectInfo(SocketAddr::new(address, 40000)));
+        let mut headers = HeaderMap::new();
+        for line in forwarded {
+            headers.append("x-forwarded-for", line.parse().unwrap());
+        }
+        if let Some(proto) = proto {
+            headers.insert("x-forwarded-proto", proto.parse().unwrap());
+        }
+        let trusted: Vec<IpNet> = trusted.iter().map(|net| net.parse().unwrap()).collect();
+        resolve_peer(&trusted, &extensions, &headers)
+    }
+
+    #[test]
+    fn forwarded_headers_are_believed_only_from_a_trusted_proxy() {
+        let spoofed = peer("203.0.113.9", &["10.9.9.9"], Some("https"), &[]);
+        assert_eq!(spoofed.ip, "203.0.113.9".parse::<IpAddr>().unwrap());
+        assert!(!spoofed.secure);
+        let untrusted = peer("203.0.113.9", &["10.9.9.9"], Some("https"), &["10.0.0.0/8"]);
+        assert_eq!(untrusted.ip, "203.0.113.9".parse::<IpAddr>().unwrap());
+        assert!(!untrusted.secure);
+    }
+
+    #[test]
+    fn the_client_is_the_rightmost_hop_that_is_not_a_trusted_proxy() {
+        // The client wrote the first hop; only what the proxies appended can be believed.
+        let behind = peer(
+            "10.0.0.1",
+            &["6.6.6.6, 198.51.100.7", "10.0.0.2"],
+            Some("https"),
+            &["10.0.0.0/8"],
+        );
+        assert_eq!(behind.ip, "198.51.100.7".parse::<IpAddr>().unwrap());
+        assert!(behind.secure);
+        let none = peer("10.0.0.1", &[], None, &["10.0.0.0/8"]);
+        assert_eq!(none.ip, "10.0.0.1".parse::<IpAddr>().unwrap());
+    }
+
+    #[test]
+    fn a_revoked_session_is_refused_until_it_would_have_expired_anyway() {
+        let revoked = Revocations::default();
+        let session = Session {
+            id: "signature".to_owned(),
+            expires_at: time::now_secs() + 60,
+        };
+        assert!(!revoked.is_revoked(&session));
+        revoked.revoke(&session);
+        assert!(revoked.is_revoked(&session));
     }
 
     #[test]

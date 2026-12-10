@@ -34,6 +34,10 @@ fn main() -> ExitCode {
         );
         return ExitCode::SUCCESS;
     }
+    if let Some(argument) = std::env::args().nth(1) {
+        eprintln!("orfd: unknown argument {argument:?}; see --help");
+        return ExitCode::from(2);
+    }
     let logs = LogBuffer::new();
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));

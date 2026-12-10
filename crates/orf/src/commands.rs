@@ -115,7 +115,8 @@ async fn get(engine: &Engine, request: DownloadRequest, json: bool) -> Result<()
             }
             TransferState::Queued
             | TransferState::Running { .. }
-            | TransferState::Paused { .. } => {}
+            | TransferState::Paused { .. }
+            | TransferState::Unknown => {}
         }
     }
     Err(Failure::from(orf_core::Error::Transfer(
@@ -142,11 +143,12 @@ async fn browse(engine: &Engine, user: &str, timeout: Duration, json: bool) -> R
 /// away for good, because another login used the name, ends it.
 async fn serve(engine: &Engine, json: bool) -> Result<(), Failure> {
     let mut events = engine.subscribe();
-    engine.connect().await?;
+    // Installed before the login: a SIGHUP during it must not take the default action.
     let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())
         .map_err(|error| {
             Failure::new(Exit::Failure, format!("cannot listen for SIGHUP: {error}"))
         })?;
+    engine.connect().await?;
     let username = engine.config().username.as_deref().unwrap_or_default();
     eprintln!("serving as {username}");
     // After a drop the engine says it is reconnecting right away, or it is not going to.
@@ -266,7 +268,7 @@ fn print_json<T: serde::Serialize>(value: &T) {
 
 /// Writes a line to stdout. A closed pipe (`orf search | head`) ends the output quietly instead
 /// of panicking, as `println!` would.
-fn emit(line: &str) {
+pub fn emit(line: &str) {
     let _ = writeln!(std::io::stdout().lock(), "{line}");
 }
 
@@ -321,6 +323,7 @@ impl Progress {
             )),
             TransferState::Cancelled => Some("cancelled".to_owned()),
             TransferState::TimedOut => Some("timed out".to_owned()),
+            TransferState::Unknown => None,
         }
     }
 }
@@ -338,7 +341,7 @@ async fn lists(engine: &Engine, command: Command) -> Result<(), Failure> {
         _ => return Ok(()),
     };
     for line in lines {
-        println!("{line}");
+        emit(&line);
     }
     Ok(())
 }

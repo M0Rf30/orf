@@ -4,7 +4,10 @@
 //! Editing `orf.toml` on behalf of the API, keeping what the daemon does not own (comments
 //! are not kept; the `[daemon]` table is).
 
+use std::io::Write as _;
 use std::path::Path;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use orf_core::Config;
 use orf_core::shares::ShareRootConfig;
@@ -12,6 +15,7 @@ use serde_json::Value as Json;
 use toml::{Table, Value};
 
 use crate::error::ApiError;
+use crate::settings::ServerSettings;
 
 /// The table of the file; empty when there is no file yet.
 pub fn load(path: &Path) -> Result<Table, ApiError> {
@@ -34,19 +38,67 @@ pub fn store(path: &Path, table: &Table) -> Result<(), ApiError> {
     write_text(path, &text)
 }
 
-/// Writes a settings file, replacing it in one step.
+/// Writes a settings file, replacing it in one step. The file holds credentials, so only its
+/// owner may read it.
 pub fn write_text(path: &Path, text: &str) -> Result<(), ApiError> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
     let io = |error: std::io::Error| {
         ApiError::internal(format!("cannot write {}: {error}", path.display()))
     };
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(io)?;
     }
+    // A name of its own, so two writers never share a temporary file.
     let mut temporary = path.as_os_str().to_owned();
-    temporary.push(".tmp");
+    temporary.push(format!(
+        ".{}.{}.tmp",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
     let temporary = std::path::PathBuf::from(temporary);
-    std::fs::write(&temporary, text).map_err(io)?;
-    std::fs::rename(&temporary, path).map_err(io)
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let written = options
+        .open(&temporary)
+        .and_then(|mut file| {
+            file.write_all(text.as_bytes())?;
+            file.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&temporary, path));
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(io(error));
+    }
+    Ok(())
+}
+
+/// Held while a settings file is read, changed and written back, so two changes do not undo each
+/// other.
+static EDITING: Mutex<()> = Mutex::new(());
+
+/// Takes the lock every read-modify-write of a settings file holds.
+pub fn editing() -> std::sync::MutexGuard<'static, ()> {
+    EDITING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Reads the file, lets `change` edit its table, and writes the result back; nothing is written
+/// when `change` fails.
+pub fn edit<T>(
+    path: &Path,
+    change: impl FnOnce(&mut Table) -> Result<T, ApiError>,
+) -> Result<T, ApiError> {
+    let _editing = editing();
+    let mut table = load(path)?;
+    let done = change(&mut table)?;
+    store(path, &table)?;
+    Ok(done)
 }
 
 fn to_toml(value: &Json) -> Result<Option<Value>, String> {
@@ -96,29 +148,36 @@ pub fn merge(table: &mut Table, patch: &Json) -> Result<(), String> {
     Ok(())
 }
 
-/// Checks that the engine's part of the settings would load: the `[daemon]` table is the
-/// daemon's, the rest must be a [`Config`].
+/// Checks that both parts of the settings would load, since a file that does not stops the
+/// daemon from starting: the `[daemon]` table must be the daemon's settings, the rest must be a
+/// [`Config`].
 pub fn validate(table: &Table) -> Result<Config, String> {
     let mut engine = table.clone();
-    engine.remove("daemon");
+    if let Some(daemon) = engine.remove("daemon") {
+        let tree = serde_json::to_value(daemon).map_err(|error| error.to_string())?;
+        ServerSettings::default()
+            .apply(tree)
+            .map_err(|error| error.to_string())?;
+    }
     let text = toml::to_string(&engine).map_err(|error| error.to_string())?;
     Config::from_sources(Some(&text), &|_| None).map_err(|error| error.to_string())
 }
 
 /// The `[shares] roots` of the file become `roots`.
 pub fn set_share_roots(path: &Path, roots: &[ShareRootConfig]) -> Result<(), ApiError> {
-    let mut table = load(path)?;
     let values = roots
         .iter()
         .map(|root| Value::try_from(root).map_err(|error| ApiError::internal(error.to_string())))
         .collect::<Result<Vec<_>, _>>()?;
-    let shares = table
-        .entry("shares")
-        .or_insert_with(|| Value::Table(Table::new()));
-    if let Value::Table(shares) = shares {
-        shares.insert("roots".to_owned(), Value::Array(values));
-    }
-    store(path, &table)
+    edit(path, |table| {
+        let shares = table
+            .entry("shares")
+            .or_insert_with(|| Value::Table(Table::new()));
+        if let Value::Table(shares) = shares {
+            shares.insert("roots".to_owned(), Value::Array(values));
+        }
+        Ok(())
+    })
 }
 
 #[cfg(test)]
@@ -147,5 +206,27 @@ mod tests {
         assert!(validate(&table).is_ok());
         merge(&mut table, &json!({"listen_port": "x"})).unwrap();
         assert!(validate(&table).is_err());
+    }
+
+    #[test]
+    fn a_daemon_table_the_daemon_would_refuse_to_start_with_is_refused() {
+        let mut table = Table::new();
+        merge(&mut table, &json!({"daemon": {"web": {"port": "x"}}})).unwrap();
+        assert!(validate(&table).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_written_file_is_private_and_leaves_no_temporary_behind() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = std::env::temp_dir().join(format!("orf-settings-{}", std::process::id()));
+        let path = dir.join("orf.toml");
+        write_text(&path, "a = 1\n").unwrap();
+        write_text(&path, "a = 2\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "a = 2\n");
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

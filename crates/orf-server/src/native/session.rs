@@ -6,10 +6,10 @@ use std::sync::Arc;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::{Json, http::Extensions};
+use axum::{Extension, Json, http::Extensions};
 use orf_api::v1::{LoginRequest, SessionInfo, TokenResponse};
 
-use crate::auth::{self, CSRF_COOKIE, SESSION_COOKIE};
+use crate::auth::{self, CSRF_COOKIE, Identity, SESSION_COOKIE};
 use crate::daemon::Daemon;
 use crate::error::{ApiError, NativeResult};
 
@@ -17,10 +17,18 @@ pub async fn info(State(daemon): State<Arc<Daemon>>) -> Json<SessionInfo> {
     Json(daemon.session_info().await)
 }
 
-fn cookie_header(name: &str, value: &str, max_age: i64, http_only: bool) -> Option<HeaderValue> {
-    let flags = if http_only { "; HttpOnly" } else { "" };
+/// A `Set-Cookie` value; `Secure` when the client reached the daemon over TLS.
+fn cookie_header(
+    name: &str,
+    value: &str,
+    max_age: i64,
+    http_only: bool,
+    secure: bool,
+) -> Option<HeaderValue> {
+    let http_only = if http_only { "; HttpOnly" } else { "" };
+    let secure = if secure { "; Secure" } else { "" };
     HeaderValue::from_str(&format!(
-        "{name}={value}; Path=/; SameSite=Strict; Max-Age={max_age}{flags}"
+        "{name}={value}; Path=/; SameSite=Strict; Max-Age={max_age}{http_only}{secure}"
     ))
     .ok()
 }
@@ -36,6 +44,7 @@ pub async fn login(
     let (token, role) = auth::login(&daemon, ip, &request.username, &request.password)?;
     let ttl = i64::try_from(daemon.settings.auth.jwt_ttl_ms / 1000).unwrap_or(i64::MAX);
     let csrf = auth::csrf_for(&daemon, &token.token);
+    let secure = auth::is_secure(&extensions);
     let body = TokenResponse {
         token: token.token.clone(),
         token_type: "Bearer".to_owned(),
@@ -47,8 +56,8 @@ pub async fn login(
     let mut response = Json(body).into_response();
     let headers = response.headers_mut();
     for value in [
-        cookie_header(SESSION_COOKIE, &token.token, ttl, true),
-        cookie_header(CSRF_COOKIE, &csrf, ttl, false),
+        cookie_header(SESSION_COOKIE, &token.token, ttl, true, secure),
+        cookie_header(CSRF_COOKIE, &csrf, ttl, false, secure),
     ]
     .into_iter()
     .flatten()
@@ -58,12 +67,21 @@ pub async fn login(
     Ok(response)
 }
 
-pub async fn logout() -> Response {
+/// Ends the login: the cookies go, and the token stops working, wherever it was copied to.
+pub async fn logout(
+    State(daemon): State<Arc<Daemon>>,
+    Extension(identity): Extension<Identity>,
+    extensions: Extensions,
+) -> Response {
+    if let Some(session) = &identity.session {
+        daemon.revoked.revoke(session);
+    }
+    let secure = auth::is_secure(&extensions);
     let mut response = StatusCode::NO_CONTENT.into_response();
     let headers: &mut HeaderMap = response.headers_mut();
     for value in [
-        cookie_header(SESSION_COOKIE, "", 0, true),
-        cookie_header(CSRF_COOKIE, "", 0, false),
+        cookie_header(SESSION_COOKIE, "", 0, true, secure),
+        cookie_header(CSRF_COOKIE, "", 0, false, secure),
     ]
     .into_iter()
     .flatten()

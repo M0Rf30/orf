@@ -11,7 +11,7 @@ categories = ["api-bindings", "network-programming", "wasm"]
 
 [features]
 # The HTTP + WebSocket client. Native (tokio) and wasm32 (browser fetch + WebSocket).
-client = ["dep:reqwest", "dep:futures-util", "dep:tokio-tungstenite", "dep:gloo-net", "dep:web-sys"]
+client = ["dep:reqwest", "dep:futures-util", "dep:tokio", "dep:tokio-tungstenite", "dep:gloo-net", "dep:web-sys"]
 
 [dependencies]
 serde.workspace = true
@@ -20,6 +20,7 @@ futures-util = { version = "0.3", default-features = false, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls"], optional = true }
+tokio = { workspace = true, features = ["time"], optional = true }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

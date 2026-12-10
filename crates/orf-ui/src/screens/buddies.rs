@@ -14,7 +14,7 @@ use crate::app::{OrfApp, Screen};
 use crate::model::{Buddy, Command, Presence};
 use crate::t;
 use crate::theme::{ThemeExt as _, metric, size};
-use crate::widgets::{Avatar, Icon, IconButton, InputField, TextExt, TextField, caps, dot, icon};
+use crate::widgets::{Avatar, Icon, IconButton, InputField, TextExt, TextField, caps, icon};
 
 pub struct BuddyPane {
     add: InputField,
@@ -123,7 +123,7 @@ impl OrfApp {
 
     pub(crate) fn render_buddy_pane(
         &mut self,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = cx.theme().clone();
@@ -142,7 +142,6 @@ impl OrfApp {
                 app.send(Command::AddBuddy { user });
             }
         });
-        let _ = window;
         let mut pane = div()
             .flex()
             .flex_col()
@@ -239,7 +238,6 @@ impl OrfApp {
                 ))
                 .on_click(cx.listener(|app, _, _, cx| app.go(Screen::Prefs, cx))),
         );
-        let _ = dot;
         pane.into_any_element()
     }
 }

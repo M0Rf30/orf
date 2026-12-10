@@ -20,7 +20,7 @@ The `orf` binary is a pure gpui (gpui-ce) app. It covers everything Nicotine+ ha
 - **Desktop integration**:
   - a tray icon (`ksni`) and notifications (XDG portal);
   - a single instance with D-Bus activation;
-  - the `slsk://user/path` URL handler (same format as Nicotine+);
+  - the `slsk://user/path` URL handler (same format as Nicotine+; not implemented yet, so the desktop file does not claim the scheme);
   - fluent translations, themes and keyboard shortcuts.
 
 ### Scaling

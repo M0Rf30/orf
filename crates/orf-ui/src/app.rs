@@ -4,7 +4,7 @@
 //! The window: its state, the shell around the screens (title bar, rail, buddies, status bar),
 //! the overlays and how backend events reach the screens.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -579,18 +579,14 @@ impl OrfApp {
             }
             Event::SearchFinished { id, responses } => self.search.on_finished(id, responses),
             Event::Transfers(changed) => {
-                for transfer in changed {
-                    match self.transfers.iter_mut().find(|t| t.key == transfer.key) {
-                        Some(existing) => *existing = transfer,
-                        None => self.transfers.push(transfer),
-                    }
-                }
+                merge_transfers(&mut self.transfers, changed);
                 self.transfers_view.dirty = true;
             }
             Event::UploadsPaused(paused) => self.uploads_paused = paused,
             Event::Streams(rows) => self.streams = rows,
             Event::TransfersRemoved(keys) => {
-                self.transfers.retain(|t| !keys.contains(&t.key));
+                let gone: HashSet<&str> = keys.iter().map(String::as_str).collect();
+                self.transfers.retain(|t| !gone.contains(t.key.as_str()));
                 self.transfers_view.dirty = true;
             }
             Event::Speeds { down, up } => self.speeds = (down, up),
@@ -1583,13 +1579,13 @@ impl Render for OrfApp {
             }))
             .on_action(cx.listener(|app, _: &CloseTab, _, cx| {
                 if app.screen == Screen::Search {
-                    app.search.close_active(&app.backend);
+                    app.search.close_tab(app.search.active, &app.backend, cx);
                     cx.notify();
                 }
             }))
             .on_action(cx.listener(|app, _: &NextTab, _, cx| {
                 if app.screen == Screen::Search {
-                    app.search.next_tab();
+                    app.search.next_tab(cx);
                     cx.notify();
                 }
             }))
@@ -1646,6 +1642,36 @@ impl Render for OrfApp {
         };
         root.children(self.render_overlay(cx))
             .child(self.render_toasts(cx, false))
+    }
+}
+
+/// Takes the changed transfers into the list: the known ones are replaced where they are, the
+/// new ones appended. A whole list arrives after a batch action or a resync, so the lookup is
+/// one map, not a scan per transfer.
+fn merge_transfers(list: &mut Vec<Transfer>, changed: Vec<Transfer>) {
+    // One progress update: a scan beats building a map.
+    if let [_] = changed.as_slice() {
+        for transfer in changed {
+            match list.iter_mut().find(|t| t.key == transfer.key) {
+                Some(existing) => *existing = transfer,
+                None => list.push(transfer),
+            }
+        }
+        return;
+    }
+    let mut at: HashMap<String, usize> = list
+        .iter()
+        .enumerate()
+        .map(|(index, t)| (t.key.clone(), index))
+        .collect();
+    for transfer in changed {
+        match at.get(&transfer.key) {
+            Some(&index) => list[index] = transfer,
+            None => {
+                at.insert(transfer.key.clone(), list.len());
+                list.push(transfer);
+            }
+        }
     }
 }
 

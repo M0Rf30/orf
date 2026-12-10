@@ -8,7 +8,7 @@ name: Release
 #
 # Linux x86_64 and aarch64 tarballs (`orf` and `orfd` plus `resources/`: desktop file, AppStream
 # metadata, icons, systemd units; a .sha256 each) and a Flatpak bundle each (built from source) are
-# built natively on glibc, with the web UI (trunk) embedded in `orfd`. The image `ghcr.io/m0rf30/orf` holds `orfd` as a static musl binary on scratch.
+# built natively on glibc, with the web UI (trunk) embedded in `orfd`. The image `ghcr.io/m0rf30/orf` holds the release `orfd` on distroless (nonroot, UID 65532).
 on:
   push:
     tags:
@@ -117,13 +117,13 @@ jobs:
       - name: Install trunk
         uses: taiki-e/install-action@v2
         with:
-          tool: trunk
+          tool: trunk@0.22.2
 
       - name: Build the web app
         working-directory: crates/orf-web
         env:
           CARGO_PROFILE_RELEASE_STRIP: "false"
-        run: trunk build --release
+        run: trunk build --release --locked
 
       - uses: actions/upload-artifact@v7
         with:
@@ -325,7 +325,7 @@ jobs:
         run: |
           set -euo pipefail
           tag="$GITHUB_REF_NAME"
-          prev=$(git describe --tags --abbrev=0 "${tag}^" 2>/dev/null || true)
+          prev=$(git describe --tags --abbrev=0 --match '[0-9]*.[0-9]*.[0-9]*' "${tag}^" 2>/dev/null || true)
           if [ -n "$prev" ]; then
             range="${prev}..${tag}"
           else

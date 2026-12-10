@@ -33,14 +33,13 @@ pub enum Section {
     Ignore,
     Ui,
     Logging,
-    Urls,
     Helpers,
     Daemon,
     Integrations,
 }
 
 /// The pages in the order of the list at the left.
-const SECTIONS: [Section; 15] = [
+const SECTIONS: [Section; 14] = [
     Section::Network,
     Section::Shares,
     Section::Downloads,
@@ -52,7 +51,6 @@ const SECTIONS: [Section; 15] = [
     Section::Ignore,
     Section::Ui,
     Section::Logging,
-    Section::Urls,
     Section::Helpers,
     Section::Daemon,
     Section::Integrations,
@@ -72,7 +70,6 @@ impl Section {
             Self::Ignore => t!("pref-ignore"),
             Self::Ui => t!("pref-ui"),
             Self::Logging => t!("pref-logging"),
-            Self::Urls => t!("pref-urls"),
             Self::Helpers => t!("pref-helpers"),
             Self::Daemon => t!("pref-daemon"),
             Self::Integrations => t!("pref-integrations"),
@@ -92,7 +89,6 @@ impl Section {
             Self::Ignore => Icon::Ban,
             Self::Ui => Icon::Image,
             Self::Logging => Icon::Log,
-            Self::Urls => Icon::Link,
             Self::Helpers => Icon::Tag,
             Self::Daemon => Icon::Cloud,
             Self::Integrations => Icon::Plug,
@@ -103,7 +99,7 @@ impl Section {
     fn groups() -> [(String, &'static [Section]); 3] {
         use Section::{
             Chats, Daemon, Downloads, Helpers, Ignore, Integrations, Logging, Network, NowPlaying,
-            Profile, Searches, Shares, Ui, Uploads, Urls,
+            Profile, Searches, Shares, Ui, Uploads,
         };
         [
             (
@@ -113,7 +109,7 @@ impl Section {
                     Ignore,
                 ],
             ),
-            (t!("pref-group-interface"), &[Ui, Logging, Urls, Helpers]),
+            (t!("pref-group-interface"), &[Ui, Logging, Helpers]),
             ("orf".to_owned(), &[Daemon, Integrations]),
         ]
     }
@@ -438,7 +434,7 @@ impl OrfApp {
         let section = self.prefs_view.section;
         let page = match section {
             Section::Network => self.pref_network(&t, cx),
-            Section::Shares => self.pref_shares(&current, &t, cx),
+            Section::Shares => self.pref_shares(&t, cx),
             Section::Downloads => self.pref_downloads(&current, &t, cx),
             Section::Uploads => self.pref_uploads(&current, &t, cx),
             Section::Searches => self.pref_searches(&t),
@@ -447,7 +443,6 @@ impl OrfApp {
             Section::Ignore => self.pref_ignore(&t, cx),
             Section::Ui => self.pref_ui(&t, cx),
             Section::Logging => self.pref_logging(&t, cx),
-            Section::Urls => self.pref_urls(&t, cx),
             Section::Daemon => self.pref_daemon(&t, cx),
             Section::NowPlaying | Section::Helpers | Section::Integrations => {
                 self.pref_later(section, &t)
@@ -669,7 +664,7 @@ impl OrfApp {
             .into_any_element()
     }
 
-    fn pref_shares(&mut self, current: &Settings, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn pref_shares(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let level_label = |level: &str| match level {
             "buddy" => t!("pref-level-buddy"),
             "trusted" => t!("pref-level-trusted"),
@@ -757,7 +752,6 @@ impl OrfApp {
         }
         let add = crate::app::act_on(cx, |app, _, cx| app.add_share(cx));
         let stats = &self.stats;
-        let _ = current;
         self.page(t!("pref-shares"), t)
             .child(
                 div()
@@ -1193,27 +1187,6 @@ impl OrfApp {
                 seg,
                 t,
             )))
-            .into_any_element()
-    }
-
-    fn pref_urls(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let button = Button::new("pref-register", t!("pref-register"))
-            .icon(Icon::Link)
-            .on_click(cx.listener(|app, _, _, cx| {
-                let result = crate::desktop::register_url_handler();
-                let (icon, text) = match result {
-                    Ok(()) => (Icon::Check, t!("toast-handler-set")),
-                    Err(e) => (Icon::Alert, t!("toast-handler-failed", error = e)),
-                };
-                app.toast(icon, text, cx);
-            }));
-        self.page(t!("pref-urls"), t)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(field("slsk://", t!("pref-urls-hint"), button, t)),
-            )
             .into_any_element()
     }
 

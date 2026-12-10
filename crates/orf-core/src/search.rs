@@ -73,7 +73,9 @@ pub(crate) fn start(
         .name(format!("orf-search-{id}"))
         .spawn(window)
     {
-        shared.routes.finish_search(&shared.events, id, &[]);
+        shared
+            .routes
+            .finish_search(&shared.events, id, &[], |_| false);
         return Err(Error::Io {
             context: "cannot start the search thread".into(),
             source,
@@ -113,7 +115,9 @@ fn run(
         Err(error) => (Vec::new(), Some(error.into())),
     };
     // Answers the events had not delivered when the window closed.
-    let responses = shared.routes.finish_search(&shared.events, id, &results);
+    let responses = shared
+        .routes
+        .finish_search(&shared.events, id, &results, |user| shared.is_ignored(user));
     if let Some(error) = failure {
         let _ = tx.send(Err(error));
     }

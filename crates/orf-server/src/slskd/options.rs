@@ -209,6 +209,7 @@ pub async fn update_yaml(
     identity.require_login_admin()?;
     let text = text_body(&body);
     check(&text).map_err(ApiError::bad_request)?;
+    let _editing = settings_file::editing();
     save(&daemon, &text)?;
     Ok(empty(StatusCode::OK))
 }
@@ -250,10 +251,11 @@ pub async fn overlay(
     axum::Extension(identity): axum::Extension<Identity>,
     Json(patch): Json<Value>,
 ) -> Reply {
-    identity.require(Role::Administrator)?;
+    identity.require_login_admin()?;
     if !patch.is_object() {
         return Err(ApiError::bad_request("the body must be an object").into());
     }
+    let _editing = settings_file::editing();
     let current = std::fs::read_to_string(yaml_path(&daemon)).unwrap_or_default();
     let mut tree = check(&current).map_err(|reason| {
         ApiError::internal(format!("the current slskd.yml is not valid: {reason}"))
@@ -267,7 +269,32 @@ pub async fn overlay(
         at = time::now_ms(),
         "slskd.yml changed through the API; restart to apply"
     );
+    redact(&mut tree);
     Ok(json(&tree))
+}
+
+/// Replaces the value of every secret-looking key (passwords, keys, tokens) with `*****`.
+fn redact(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            for (name, child) in map.iter_mut() {
+                let lower = name.to_ascii_lowercase();
+                let secret = matches!(
+                    lower.as_str(),
+                    "password" | "pass" | "key" | "token" | "secret" | "api_key" | "apikey"
+                ) || lower.ends_with("_password")
+                    || lower.ends_with("_token")
+                    || lower.ends_with("_secret");
+                if secret && !child.is_null() {
+                    *child = Value::String(REDACTED.to_owned());
+                } else {
+                    redact(child);
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(redact),
+        _ => {}
+    }
 }
 
 #[cfg(test)]
@@ -282,6 +309,20 @@ mod tests {
             &json!({"web": {"port": 6000, "url_base": null}, "b": [1]}),
         );
         assert_eq!(target, json!({"web": {"port": 6000}, "a": 1, "b": [1]}));
+    }
+
+    #[test]
+    fn redaction_hides_secrets_at_any_depth() {
+        let mut tree = json!({"web": {"port": 1, "authentication": {"password": "p",
+            "jwt": {"key": "k"}, "api_keys": {"a": {"key": "abc", "role": "x"}}}}});
+        redact(&mut tree);
+        assert_eq!(tree["web"]["authentication"]["password"], REDACTED);
+        assert_eq!(tree["web"]["authentication"]["jwt"]["key"], REDACTED);
+        assert_eq!(
+            tree["web"]["authentication"]["api_keys"]["a"]["key"],
+            REDACTED
+        );
+        assert_eq!(tree["web"]["authentication"]["api_keys"]["a"]["role"], "x");
     }
 
     #[test]

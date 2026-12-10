@@ -7,12 +7,19 @@
 # wasm-bindgen and wasm-opt versions it needs).
 FROM rust:1 AS web
 RUN rustup target add wasm32-unknown-unknown \
- && curl -fsSL "https://github.com/trunk-rs/trunk/releases/download/v0.22.2/trunk-$(uname -m)-unknown-linux-gnu.tar.gz" \
-  | tar -xz -C /usr/local/bin
+ && case "$(uname -m)" in \
+      x86_64) sum=26fca8a9952e46cd7d8b8b9a2e2c1786c090fc14b8e10b6678ab4d0f9f1a385f ;; \
+      aarch64) sum=be7b50f2d24e9cfbaea5551be2abf3fbabac10412113213a8efe94448e514414 ;; \
+      *) echo "no trunk build for $(uname -m)" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL -o /tmp/trunk.tar.gz "https://github.com/trunk-rs/trunk/releases/download/v0.22.2/trunk-$(uname -m)-unknown-linux-gnu.tar.gz" \
+ && echo "$sum  /tmp/trunk.tar.gz" | sha256sum -c - \
+ && tar -xz -C /usr/local/bin -f /tmp/trunk.tar.gz \
+ && rm /tmp/trunk.tar.gz
 WORKDIR /src
 COPY . .
 ENV CARGO_NET_GIT_FETCH_WITH_CLI=true CARGO_PROFILE_RELEASE_STRIP=false
-RUN cd crates/orf-web && trunk build --release
+RUN cd crates/orf-web && trunk build --release --locked
 
 FROM rust:1-alpine AS build
 RUN apk add --no-cache build-base cmake perl git

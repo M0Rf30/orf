@@ -72,6 +72,8 @@ pub struct ShareTable {
     words: HashMap<Box<str>, Vec<u32>>,
     by_path: HashMap<Box<str>, u32>,
     by_lower_path: HashMap<Box<str>, u32>,
+    /// Lowercase paths shared by more than one file, so a removal knows to look for a survivor.
+    case_twins: HashSet<Box<str>>,
     folders: BTreeMap<Box<str>, Vec<u32>>,
 }
 
@@ -114,7 +116,14 @@ impl ShareTable {
             self.words.entry(word.into()).or_default().push(id);
         }
         self.by_path.insert(file.virtual_path.as_str().into(), id);
-        self.by_lower_path.entry(lower.into()).or_insert(id);
+        match self.by_lower_path.entry(lower.as_str().into()) {
+            std::collections::hash_map::Entry::Occupied(_) => {
+                self.case_twins.insert(lower.as_str().into());
+            }
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(id);
+            }
+        }
         self.folders
             .entry(file.folder().into())
             .or_default()
@@ -155,6 +164,7 @@ impl ShareTable {
         }
         let mut touched_words: HashSet<String> = HashSet::new();
         let mut touched_folders: HashSet<String> = HashSet::new();
+        let mut orphaned_lowers: HashSet<String> = HashSet::new();
         for &id in ids {
             let Some(file) = self.files.get_mut(id as usize).and_then(Option::take) else {
                 continue;
@@ -164,9 +174,28 @@ impl ShareTable {
             let lower = file.virtual_path.to_lowercase();
             if self.by_lower_path.get(lower.as_str()) == Some(&id) {
                 self.by_lower_path.remove(lower.as_str());
+                if self.case_twins.contains(lower.as_str()) {
+                    orphaned_lowers.insert(lower.clone());
+                }
             }
             touched_folders.insert(file.folder().to_owned());
             touched_words.extend(distinct_words(&lower).map(str::to_owned));
+        }
+        if !orphaned_lowers.is_empty() {
+            // Re-point the case-insensitive entry at a file that is still there.
+            for (id, file) in self.files.iter().enumerate() {
+                let Some(file) = file else { continue };
+                let lower = file.virtual_path.to_lowercase();
+                if orphaned_lowers.contains(lower.as_str())
+                    && !self.by_lower_path.contains_key(lower.as_str())
+                    && let Ok(id) = u32::try_from(id)
+                {
+                    self.by_lower_path.insert(lower.into(), id);
+                }
+            }
+            self.case_twins.retain(|lower| {
+                !orphaned_lowers.contains(&**lower) || self.by_lower_path.contains_key(&**lower)
+            });
         }
         for word in touched_words {
             if let Some(list) = self.words.get_mut(word.as_str()) {

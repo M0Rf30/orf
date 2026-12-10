@@ -3,13 +3,14 @@
 
 use std::sync::Arc;
 
-use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use orf_api::v1::{AddShareRoot, ShareRootInfo, ShareStatus};
+use axum::{Extension, Json};
+use orf_api::v1::{AddShareRoot, Role, ShareRootInfo, ShareStatus};
 use orf_core::shares::ShareRootConfig;
 use orf_core::store::PermissionLevel;
 
+use crate::auth::Identity;
 use crate::daemon::Daemon;
 use crate::error::{ApiError, NativeResult};
 use crate::share_state;
@@ -25,8 +26,11 @@ pub async fn rescan(State(daemon): State<Arc<Daemon>>) -> NativeResult<StatusCod
 
 pub async fn add_root(
     State(daemon): State<Arc<Daemon>>,
+    Extension(identity): Extension<Identity>,
     Json(root): Json<AddShareRoot>,
 ) -> NativeResult<(StatusCode, Json<ShareRootInfo>)> {
+    // What is shared is what every peer on the network can read.
+    identity.require(Role::Administrator)?;
     let level = match root.level.as_deref().unwrap_or("public") {
         "public" => PermissionLevel::Public,
         "buddy" => PermissionLevel::Buddy,
@@ -52,8 +56,10 @@ pub async fn add_root(
 
 pub async fn remove_root(
     State(daemon): State<Arc<Daemon>>,
+    Extension(identity): Extension<Identity>,
     Path(name): Path<String>,
 ) -> NativeResult<StatusCode> {
+    identity.require(Role::Administrator)?;
     share_state::remove_root(&daemon, &name).await?;
     Ok(StatusCode::NO_CONTENT)
 }

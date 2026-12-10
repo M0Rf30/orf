@@ -121,7 +121,8 @@ impl Engine {
                 return Ok(UserProfile {
                     description: info.description,
                     has_picture: info.picture_bytes.is_some(),
-                    upload_slots: u32::from(info.slots_free),
+                    // The peer says whether a slot is free, not how many it has.
+                    upload_slots: None,
                     queue_length: info.queue_size,
                     free_slot: info.slots_free,
                 });

@@ -96,7 +96,7 @@ impl TransferStates {
     #[must_use]
     pub fn from_api(state: &TransferState) -> Self {
         match state {
-            TransferState::Queued => Self::QUEUED | Self::REMOTELY,
+            TransferState::Queued | TransferState::Unknown => Self::QUEUED | Self::REMOTELY,
             TransferState::Running { .. } => Self::IN_PROGRESS,
             TransferState::Paused { .. } => Self::QUEUED | Self::LOCALLY | Self::PAUSED,
             TransferState::Completed { .. } => Self::COMPLETED | Self::SUCCEEDED,

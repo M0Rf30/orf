@@ -411,7 +411,6 @@ fn make_group(
         .max_by_key(|(_, n)| **n)
         .map_or(0, |(i, _)| i);
     let lossless = CLASSES.get(class).is_some_and(|c| c.2);
-    let ext = first.map(|f| fmt::extension(&f.path)).unwrap_or_default();
     let spec = match first {
         Some(file) if lossless => {
             let rate = file.sample_rate.map(|hz| {
@@ -443,7 +442,6 @@ fn make_group(
         Tone::Neutral
     };
     let (title, sub) = describe_folder(folder);
-    let _ = ext;
     let mut score = 0.0;
     if resp.free_slot {
         score += 1000.0;
@@ -619,7 +617,24 @@ impl SearchScreen {
         self.tabs.iter().any(|t| t.running || t.dirty)
     }
 
-    pub fn close_active(&mut self, backend: &std::sync::Arc<dyn crate::backend::Backend>) {
+    /// Shows the active tab's query in the box.
+    pub fn sync_query(&self, cx: &mut gpui::App) {
+        self.query.set_text(&self.tab().query, cx);
+    }
+
+    /// Selects tab `at` and shows its query in the box.
+    pub fn select(&mut self, at: usize, cx: &mut gpui::App) {
+        self.active = at;
+        self.sync_query(cx);
+    }
+
+    /// Closes tab `at`, keeping the active tab selected; the last tab is emptied instead.
+    pub fn close_tab(
+        &mut self,
+        at: usize,
+        backend: &std::sync::Arc<dyn crate::backend::Backend>,
+        cx: &mut gpui::App,
+    ) {
         if self.tabs.len() == 1 {
             let tab = &mut self.tabs[0];
             if let Some(id) = tab.id.take() {
@@ -628,17 +643,20 @@ impl SearchScreen {
             tab.query.clear();
             tab.running = false;
             tab.reset_results();
-            return;
+        } else if at < self.tabs.len() {
+            let tab = self.tabs.remove(at);
+            if let Some(id) = tab.id {
+                backend.send(Command::StopSearch { id });
+            }
+            self.active =
+                super::common::active_after_remove(Some(self.active), at, self.tabs.len())
+                    .unwrap_or(0);
         }
-        let tab = self.tabs.remove(self.active.min(self.tabs.len() - 1));
-        if let Some(id) = tab.id {
-            backend.send(Command::StopSearch { id });
-        }
-        self.active = self.active.min(self.tabs.len() - 1);
+        self.sync_query(cx);
     }
 
-    pub fn next_tab(&mut self) {
-        self.active = (self.active + 1) % self.tabs.len();
+    pub fn next_tab(&mut self, cx: &mut gpui::App) {
+        self.select((self.active + 1) % self.tabs.len(), cx);
     }
 }
 
@@ -911,16 +929,13 @@ impl OrfApp {
                     })
                     .child(tab_close(("stab-x", i), &t).on_click(cx.listener(
                         move |app, _, _, cx| {
-                            app.search.active = i;
-                            app.search.close_active(&app.backend);
+                            app.search.close_tab(i, &app.backend, cx);
                             cx.stop_propagation();
                             cx.notify();
                         },
                     )))
                     .on_click(cx.listener(move |app, _, _, cx| {
-                        app.search.active = i;
-                        let q = app.search.tab().query.clone();
-                        app.search.query.set_text(&q, cx);
+                        app.search.select(i, cx);
                         cx.notify();
                     })),
             );
@@ -1330,9 +1345,7 @@ impl OrfApp {
             crate::widgets::Column::fixed(t!("col-size"), 72.0).right(),
             crate::widgets::Column::fixed("", 76.0),
         ];
-        let count = self.search.tab().view.rows.len();
         let state = self.search.tab().list.clone();
-        let _ = count;
         div()
             .flex()
             .flex_col()

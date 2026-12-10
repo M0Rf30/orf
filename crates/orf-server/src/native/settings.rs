@@ -44,11 +44,11 @@ pub async fn change(
 ) -> NativeResult<Json<Value>> {
     // Settings hold the credentials of the account: a login, not an API key.
     identity.require_login_admin()?;
-    let path = daemon.paths.orf_toml.clone();
-    let mut table = settings_file::load(&path)?;
-    settings_file::merge(&mut table, &patch).map_err(ApiError::bad_request)?;
-    settings_file::validate(&table).map_err(ApiError::bad_request)?;
-    settings_file::store(&path, &table)?;
+    settings_file::edit(&daemon.paths.orf_toml, |table| {
+        settings_file::merge(table, &patch).map_err(ApiError::bad_request)?;
+        settings_file::validate(table).map_err(ApiError::bad_request)?;
+        Ok(())
+    })?;
     let restart = patch
         .as_object()
         .is_none_or(|keys| keys.keys().any(|key| key != "ui"));

@@ -42,16 +42,37 @@ async fn prometheus(State(daemon): State<Arc<Daemon>>, request: Request) -> Resp
     }
 }
 
-/// Answers the browser's cross-origin rules for the configured origins.
-async fn outer(State(daemon): State<Arc<Daemon>>, request: Request, next: Next) -> Response {
-    let allowed = &daemon.settings.cors_allowed_origins;
+/// Which origin a response answers to.
+enum Allowed {
+    /// A page of an origin that is listed: it may send credentials.
+    Listed(String),
+    /// Every origin is allowed: none may send credentials.
+    Any,
+}
+
+/// Answers the browser's cross-origin rules for the configured origins, and works out who the
+/// client is for everything below.
+async fn outer(State(daemon): State<Arc<Daemon>>, mut request: Request, next: Next) -> Response {
+    let peer = auth::resolve_peer(
+        &daemon.settings.trusted_proxies,
+        request.extensions(),
+        request.headers(),
+    );
+    request.extensions_mut().insert(peer);
+    let configured = &daemon.settings.cors_allowed_origins;
+    let wildcard = configured.iter().any(|a| a == "*");
     let origin = request
         .headers()
         .get(header::ORIGIN)
-        .and_then(|value| value.to_str().ok())
-        .filter(|origin| allowed.iter().any(|a| a == "*" || a == origin))
-        .map(str::to_owned);
-    let preflight = origin.is_some() && request.method() == Method::OPTIONS;
+        .and_then(|value| value.to_str().ok());
+    let allowed = origin.and_then(|origin| {
+        if configured.iter().any(|a| a == origin) {
+            Some(Allowed::Listed(origin.to_owned()))
+        } else {
+            wildcard.then_some(Allowed::Any)
+        }
+    });
+    let preflight = allowed.is_some() && request.method() == Method::OPTIONS;
     // A page on a public origin reaching a daemon on a private address asks for this on top
     // (Private Network Access).
     let private_network = preflight
@@ -64,31 +85,46 @@ async fn outer(State(daemon): State<Arc<Daemon>>, request: Request, next: Next) 
     } else {
         next.run(request).await
     };
-    if let Some(origin) = origin
-        && let Ok(value) = HeaderValue::from_str(&origin)
-    {
-        let headers: &mut HeaderMap = response.headers_mut();
-        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, value);
-        headers.insert(
-            header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
-            HeaderValue::from_static("true"),
-        );
-        headers.insert(header::VARY, HeaderValue::from_static("Origin"));
-        if preflight {
-            headers.insert(
-                header::ACCESS_CONTROL_ALLOW_METHODS,
-                HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE, OPTIONS"),
-            );
-            headers.insert(
-                header::ACCESS_CONTROL_ALLOW_HEADERS,
-                HeaderValue::from_static("authorization, content-type, x-api-key, x-csrf-token"),
-            );
-            if private_network {
+    let headers: &mut HeaderMap = response.headers_mut();
+    // With origins listed, whether the answer carries CORS headers depends on the request's.
+    if !configured.is_empty() && !wildcard {
+        headers.append(header::VARY, HeaderValue::from_static("Origin"));
+    }
+    match allowed {
+        Some(Allowed::Listed(origin)) => {
+            if let Ok(value) = HeaderValue::from_str(&origin) {
+                headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, value);
                 headers.insert(
-                    "access-control-allow-private-network",
+                    header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
                     HeaderValue::from_static("true"),
                 );
+                if wildcard {
+                    headers.append(header::VARY, HeaderValue::from_static("Origin"));
+                }
             }
+        }
+        Some(Allowed::Any) => {
+            headers.insert(
+                header::ACCESS_CONTROL_ALLOW_ORIGIN,
+                HeaderValue::from_static("*"),
+            );
+        }
+        None => return response,
+    }
+    if preflight {
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_METHODS,
+            HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE, OPTIONS"),
+        );
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_HEADERS,
+            HeaderValue::from_static("authorization, content-type, x-api-key, x-csrf-token"),
+        );
+        if private_network {
+            headers.insert(
+                "access-control-allow-private-network",
+                HeaderValue::from_static("true"),
+            );
         }
     }
     response

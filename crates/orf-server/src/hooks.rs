@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
+use tokio::sync::Semaphore;
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::daemon::Daemon;
@@ -18,6 +19,12 @@ use crate::settings::{Script, ScriptArgs, ScriptRun, Webhook};
 
 const BACKOFF_START: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(30);
+/// How many scripts run at once; the others wait their turn.
+const SCRIPTS_AT_ONCE: usize = 8;
+/// How long a script may run before it is killed.
+const SCRIPT_TIMEOUT: Duration = Duration::from_secs(300);
+/// How much of a script's stderr is kept for the log.
+const STDERR_KEPT: u64 = 64 * 1024;
 
 fn wants(on: &[String], event: &Event) -> bool {
     let kind = event.kind.to_ascii_lowercase();
@@ -31,6 +38,7 @@ pub fn spawn(daemon: &Arc<Daemon>) {
     }
     let mut events = daemon.bus.subscribe();
     let daemon = daemon.clone();
+    let running = Arc::new(Semaphore::new(SCRIPTS_AT_ONCE));
     tokio::spawn(async move {
         loop {
             let event = match events.recv().await {
@@ -55,7 +63,7 @@ pub fn spawn(daemon: &Arc<Daemon>) {
                 .iter()
                 .filter(|s| wants(&s.on, &event))
             {
-                tokio::spawn(run_script(script.clone(), event.clone()));
+                tokio::spawn(run_script(script.clone(), event.clone(), running.clone()));
             }
         }
     });
@@ -101,7 +109,11 @@ async fn call_webhook(hook: Webhook, event: Arc<Event>) {
     tracing::error!(webhook = %hook.name, event = %event.kind, "the webhook gave up");
 }
 
-async fn run_script(script: Script, event: Arc<Event>) {
+async fn run_script(script: Script, event: Arc<Event>, running: Arc<Semaphore>) {
+    // The semaphore is never closed.
+    let Ok(_turn) = running.acquire_owned().await else {
+        return;
+    };
     let mut command = match &script.run {
         ScriptRun::Command(line) => {
             let mut command = Command::new("sh");
@@ -135,15 +147,29 @@ async fn run_script(script: Script, event: Arc<Event>) {
             return;
         }
     };
-    let mut stderr = String::new();
-    if let Some(mut pipe) = child.stderr.take() {
-        let _ = pipe.read_to_string(&mut stderr).await;
-    }
-    match child.wait().await {
-        Ok(status) if status.success() && stderr.trim().is_empty() => {
+    let finished = tokio::time::timeout(SCRIPT_TIMEOUT, async {
+        let mut stderr = Vec::new();
+        if let Some(mut pipe) = child.stderr.take() {
+            let _ = (&mut pipe).take(STDERR_KEPT).read_to_end(&mut stderr).await;
+            // The rest is read and dropped, so a chatty script never blocks on a full pipe.
+            let _ = tokio::io::copy(&mut pipe, &mut tokio::io::sink()).await;
+        }
+        child.wait().await.map(|status| (status, stderr))
+    })
+    .await;
+    let outcome = match finished {
+        Ok(outcome) => outcome,
+        Err(_) => {
+            let _ = child.kill().await;
+            tracing::warn!(script = %script.name, "the script ran too long and was killed");
+            return;
+        }
+    };
+    match outcome.map(|(status, stderr)| (status, String::from_utf8_lossy(&stderr).into_owned())) {
+        Ok((status, stderr)) if status.success() && stderr.trim().is_empty() => {
             tracing::debug!(script = %script.name, event = %event.kind, "script finished");
         }
-        Ok(status) => tracing::warn!(
+        Ok((status, stderr)) => tracing::warn!(
             script = %script.name, %status, stderr = %stderr.trim(),
             "the script reported a failure"
         ),

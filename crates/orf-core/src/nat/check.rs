@@ -91,9 +91,18 @@ fn parse_answer(answer: &str, port: u16) -> Result<PortStatus, PortCheckError> {
         .split_once("\r\n\r\n")
         .map_or("", |(_, body)| body)
         .to_ascii_lowercase();
-    if body.contains(&format!("{port}/tcp open")) {
+    // The port must start a token: `12234/tcp open` is not an answer about 2234.
+    let says = |state: &str| {
+        let needle = format!("{port}/tcp {state}");
+        body.match_indices(&needle).any(|(at, _)| {
+            body.get(..at)
+                .and_then(|before| before.chars().next_back())
+                .is_none_or(|c| !c.is_ascii_digit())
+        })
+    };
+    if says("open") {
         Ok(PortStatus::Open)
-    } else if body.contains(&format!("{port}/tcp closed")) {
+    } else if says("closed") {
         Ok(PortStatus::Closed)
     } else {
         Err(PortCheckError::Unrecognized)
@@ -152,6 +161,17 @@ mod tests {
             check_port(&url, 2234, Duration::from_secs(3)).unwrap(),
             PortStatus::Closed
         );
+    }
+
+    #[test]
+    fn a_port_is_not_matched_as_the_tail_of_another() {
+        let answer = "HTTP/1.1 200 OK\r\n\r\n12234/tcp open";
+        assert!(matches!(
+            parse_answer(answer, 2234),
+            Err(PortCheckError::Unrecognized)
+        ));
+        let answer = "HTTP/1.1 200 OK\r\n\r\nPORT 2234/tcp open";
+        assert_eq!(parse_answer(answer, 2234).unwrap(), PortStatus::Open);
     }
 
     #[test]

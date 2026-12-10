@@ -15,7 +15,7 @@ use orf_core::store::{
 };
 use orf_core::{
     Config, DownloadRequest, Engine, EngineEvent, Gateway, RoomEvent, Stream, StreamManager,
-    StreamRequest, UserStatus, import, nat, shares, store,
+    StreamRequest, UserStatus, import, shares, store,
 };
 use tokio::runtime::Handle;
 use tokio::sync::mpsc as tokio_mpsc;
@@ -70,6 +70,8 @@ struct Inner {
 
 /// The streaming side of the engine, made when the first stream is asked for.
 struct Streaming {
+    /// Tells this streaming side from the one that replaced it.
+    id: u64,
     manager: StreamManager,
     gateway: Gateway,
 }
@@ -77,6 +79,7 @@ struct Streaming {
 #[derive(Default)]
 struct State {
     streaming: Option<Streaming>,
+    streamings_made: u64,
     stream_rows: Vec<StreamRow>,
     config: Config,
     conn: Conn,
@@ -126,6 +129,15 @@ impl LocalBackend {
             }),
         });
         inner.spawn_pump(engine);
+        // One pump for every subscriber: each line goes out once, however many windows listen.
+        let (_, mut live) = inner.log.subscribe();
+        let pump = inner.clone();
+        inner.handle.spawn(async move {
+            use futures::StreamExt as _;
+            while let Some(line) = live.next().await {
+                pump.emit(Event::Log(line));
+            }
+        });
         let task = inner.clone();
         inner
             .handle
@@ -142,18 +154,11 @@ impl Backend for LocalBackend {
     fn subscribe(&self) -> UnboundedReceiver<Event> {
         let (tx, rx) = unbounded();
         self.inner.snapshot(&tx);
-        lock(&self.inner.subscribers).push(tx);
-        let (kept, mut live) = self.inner.log.subscribe();
+        let (kept, _) = self.inner.log.subscribe();
         for line in kept.into_iter().rev().take(2000).rev() {
-            self.inner.emit_to_new(Event::Log(line));
+            let _ = tx.unbounded_send(Event::Log(line));
         }
-        let inner = self.inner.clone();
-        self.inner.handle.spawn(async move {
-            use futures::StreamExt as _;
-            while let Some(line) = live.next().await {
-                inner.emit(Event::Log(line));
-            }
-        });
+        lock(&self.inner.subscribers).push(tx);
         rx
     }
 
@@ -249,7 +254,9 @@ fn scored(items: Vec<orf_core::Recommendation>) -> Vec<Scored> {
 
 fn xfer_state(state: &TransferState) -> (XferState, Option<(u64, u64, u64)>, Option<String>) {
     match state {
-        TransferState::Queued => (XferState::Queued { place: None }, None, None),
+        TransferState::Queued | TransferState::Unknown => {
+            (XferState::Queued { place: None }, None, None)
+        }
         TransferState::Running {
             bytes,
             total,
@@ -280,13 +287,6 @@ impl Inner {
 
     fn emit(&self, event: Event) {
         lock(&self.subscribers).retain(|tx| tx.unbounded_send(event.clone()).is_ok());
-    }
-
-    fn emit_to_new(&self, event: Event) {
-        // The newest subscriber is the last one; it alone gets the backlog.
-        if let Some(tx) = lock(&self.subscribers).last() {
-            let _ = tx.unbounded_send(event);
-        }
     }
 
     fn log(&self, level: Level, message: impl Into<String>) {
@@ -496,24 +496,29 @@ impl Inner {
     /// Starts the downloads that were waiting or running when the window was closed, from the
     /// partial files they left. Paused ones stay paused.
     fn resume_queued(self: &Arc<Self>) {
-        let keys: Vec<String> = {
-            let state = lock(&self.state);
+        // Claimed in the same step they are chosen in, or the login and the store's answer,
+        // which both come here, would each start the same download.
+        let claimed: Vec<(Transfer, tokio_mpsc::UnboundedReceiver<Stop>)> = {
+            let mut guard = lock(&self.state);
+            let state = &mut *guard;
             if !state.conn.is_online() {
                 return;
             }
-            state
-                .transfers
-                .iter()
-                .filter(|t| {
-                    t.dir == Dir::Down
-                        && matches!(t.state, XferState::Requested | XferState::Queued { .. })
-                        && !state.control.contains_key(&t.key)
-                })
-                .map(|t| t.key.clone())
-                .collect()
+            let mut claimed = Vec::new();
+            for t in &state.transfers {
+                if t.dir == Dir::Down
+                    && matches!(t.state, XferState::Requested | XferState::Queued { .. })
+                    && !state.control.contains_key(&t.key)
+                {
+                    let (stop_tx, stop_rx) = tokio_mpsc::unbounded_channel();
+                    state.control.insert(t.key.clone(), stop_tx);
+                    claimed.push((t.clone(), stop_rx));
+                }
+            }
+            claimed
         };
-        for key in keys {
-            self.start_download(key);
+        for (transfer, stop_rx) in claimed {
+            self.run_download(transfer, stop_rx);
         }
     }
 
@@ -820,8 +825,18 @@ impl Inner {
         let Some(transfer) = self.find(&key) else {
             return;
         };
-        let (stop_tx, mut stop_rx) = tokio_mpsc::unbounded_channel();
-        lock(&self.state).control.insert(key.clone(), stop_tx);
+        let (stop_tx, stop_rx) = tokio_mpsc::unbounded_channel();
+        lock(&self.state).control.insert(key, stop_tx);
+        self.run_download(transfer, stop_rx);
+    }
+
+    /// Runs the download of `transfer`, whose `control` entry is already in place.
+    fn run_download(
+        self: &Arc<Self>,
+        transfer: Transfer,
+        mut stop_rx: tokio_mpsc::UnboundedReceiver<Stop>,
+    ) {
+        let key = transfer.key.clone();
         let inner = self.clone();
         self.handle.spawn(async move {
             let request = inner.request_of(&transfer);
@@ -977,7 +992,7 @@ impl Inner {
                 if let Ok((manager, _)) = self.streaming() {
                     manager.cancel(&id);
                 }
-                self.publish_streams();
+                self.publish_streams(None);
             }
             Command::StreamKeep { id } => self.keep_stream(&id).await,
             Command::Retry { keys } => {
@@ -1155,11 +1170,8 @@ impl Inner {
             Command::SetScale { percent } => self.set_scale(percent),
             Command::Import(source) => self.import(source).await,
             Command::CheckPort => {
-                let config = lock(&self.state).config.clone();
-                let probe = tokio::task::spawn_blocking(move || {
-                    nat::probe(config.listen_port, &config.network)
-                })
-                .await;
+                let engine = self.engine();
+                let probe = tokio::task::spawn_blocking(move || engine.probe_port_mapping()).await;
                 if let Ok(probe) = probe {
                     self.emit(Event::Port(crate::model::PortReport {
                         ok: probe.ok,
@@ -1276,14 +1288,18 @@ impl Inner {
 
     async fn refresh_statistics(&self) {
         let engine = self.engine();
-        let (files, folders) = match engine.shares().await {
-            Ok(shares) => (shares.file_count() as u64, shares.folder_count() as u64),
-            Err(_) => (0, 0),
-        };
+        // Shares that are unavailable for a moment (a rescan) keep the counts shown.
+        let counts = engine
+            .shares()
+            .await
+            .ok()
+            .map(|shares| (shares.file_count() as u64, shares.folder_count() as u64));
         let stats = {
             let mut state = lock(&self.state);
-            state.counters.shared_files = files;
-            state.counters.shared_folders = folders;
+            if let Some((files, folders)) = counts {
+                state.counters.shared_files = files;
+                state.counters.shared_folders = folders;
+            }
             self.statistics(&state)
         };
         self.emit(Event::Statistics(stats));
@@ -1340,7 +1356,10 @@ impl Inner {
         let manager = StreamManager::new(Engine::clone(&self.engine()));
         let gateway = Gateway::start(manager.clone(), self.handle.clone())
             .map_err(|e| format!("could not open the stream gateway: {e}"))?;
+        state.streamings_made += 1;
+        let id = state.streamings_made;
         state.streaming = Some(Streaming {
+            id,
             manager: manager.clone(),
             gateway,
         });
@@ -1348,18 +1367,24 @@ impl Inner {
         let inner = self.clone();
         self.handle.spawn(async move {
             // Until the engine is replaced, which drops the manager the rows come from.
-            while inner.publish_streams() {
+            while inner.publish_streams(Some(id)) {
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
         });
         Ok((manager, gateway))
     }
 
-    /// Tells the UI of streams that changed; `false` once there is no streaming side any more.
-    fn publish_streams(&self) -> bool {
-        let rows = {
+    /// Tells the UI of streams that changed; `false` once there is no streaming side any more,
+    /// or, when `only` names one, once it was replaced (by another one, if a stream was asked
+    /// for since).
+    fn publish_streams(&self, only: Option<u64>) -> bool {
+        let (id, rows) = {
             let state = lock(&self.state);
-            let Some(streaming) = &state.streaming else {
+            let Some(streaming) = state
+                .streaming
+                .as_ref()
+                .filter(|s| only.is_none_or(|id| s.id == id))
+            else {
                 return false;
             };
             let rows: Vec<StreamRow> = streaming
@@ -1374,9 +1399,15 @@ impl Inner {
             if rows == state.stream_rows {
                 return true;
             }
-            rows
+            (streaming.id, rows)
         };
-        lock(&self.state).stream_rows.clone_from(&rows);
+        {
+            let mut state = lock(&self.state);
+            if state.streaming.as_ref().is_none_or(|s| s.id != id) {
+                return false;
+            }
+            state.stream_rows.clone_from(&rows);
+        }
         self.emit(Event::Streams(rows));
         true
     }
@@ -1410,7 +1441,7 @@ impl Inner {
                 }
             }
         }
-        self.publish_streams();
+        self.publish_streams(None);
         if let Some(stream) = first {
             self.hand_off(&stream, Player::Default).await;
         }
@@ -1492,7 +1523,7 @@ impl Inner {
                     state: XferState::Done,
                     file: Some(target.to_string_lossy().into_owned()),
                 });
-                self.publish_streams();
+                self.publish_streams(None);
             }
             Ok(Err(error)) => self.notice(NoticeKind::Error, "Could not keep", error.to_string()),
             Err(_) => {}

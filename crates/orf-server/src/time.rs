@@ -82,7 +82,11 @@ pub fn parse_iso(text: &str) -> Option<i64> {
     let year: i64 = parts.next()?.parse().ok()?;
     let month: i64 = parts.next()?.parse().ok()?;
     let day: i64 = parts.next()?.parse().ok()?;
-    if parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+    if parts.next().is_some()
+        || !(0..=9999).contains(&year)
+        || !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+    {
         return None;
     }
     let mut seconds = days_from_civil(year, month, day) * 86_400;
@@ -98,6 +102,9 @@ pub fn parse_iso(text: &str) -> Option<i64> {
         let hour: i64 = fields.next()?.parse().ok()?;
         let minute: i64 = fields.next().unwrap_or("0").parse().ok()?;
         let second: i64 = fields.next().unwrap_or("0").parse().ok()?;
+        if !(0..=24).contains(&hour) || !(0..60).contains(&minute) || !(0..=60).contains(&second) {
+            return None;
+        }
         seconds += hour * 3600 + minute * 60 + second;
         if !fraction.is_empty() {
             let digits: String = fraction.chars().chain("000".chars()).take(3).collect();
@@ -107,6 +114,9 @@ pub fn parse_iso(text: &str) -> Option<i64> {
             let body = zone.get(1..)?.replace(':', "");
             let hours: i64 = body.get(..2)?.parse().ok()?;
             let minutes: i64 = body.get(2..4).unwrap_or("00").parse().ok()?;
+            if !(0..=24).contains(&hours) || !(0..60).contains(&minutes) {
+                return None;
+            }
             offset = (hours * 3600 + minutes * 60) * if sign == '+' { 1 } else { -1 };
         }
     }
@@ -162,6 +172,8 @@ mod tests {
         assert_eq!(parse_iso("1970-01-02"), Some(86_400_000));
         assert_eq!(parse_iso("not a date"), None);
         assert_eq!(parse_iso("2026-13-01"), None);
+        assert_eq!(parse_iso("9999999999999-01-01"), None);
+        assert_eq!(parse_iso("2026-01-01T99999999999999:00:00"), None);
     }
 
     #[test]

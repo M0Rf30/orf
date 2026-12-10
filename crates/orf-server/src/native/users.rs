@@ -187,6 +187,10 @@ async fn add(
         .refresh_lists()
         .await
         .map_err(ApiError::from)?;
+    if matches!(board, Board::Buddies) {
+        // Offline is fine: the watch is renewed at the next login.
+        let _ = daemon.engine.watch_user(&value);
+    }
     Ok((
         StatusCode::CREATED,
         Json(ListEntryInfo {

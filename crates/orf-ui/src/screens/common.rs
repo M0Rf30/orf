@@ -13,6 +13,20 @@ use gpui::{
 use crate::theme::{FONT_DISPLAY, Theme, metric, size};
 use crate::widgets::{Icon, TextExt, icon};
 
+/// The active index after the tab at `removed` left a list that now holds `len` tabs: the
+/// active tab stays selected; closing the active tab selects its neighbour. `None` once empty.
+pub fn active_after_remove(active: Option<usize>, removed: usize, len: usize) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    let active = active.unwrap_or(0);
+    Some(if removed < active {
+        active - 1
+    } else {
+        active.min(len - 1)
+    })
+}
+
 /// The bar at the top of a screen: 44 px, wraps when narrow.
 pub fn toolbar(t: &Theme) -> Div {
     div()

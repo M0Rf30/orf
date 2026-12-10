@@ -39,6 +39,8 @@ pub struct Params {
 }
 
 const WEEK_MS: i64 = 7 * 86_400_000;
+/// The most buckets a histogram may hold.
+const MAX_BUCKETS: i64 = 10_000;
 
 fn bad(message: &str) -> ApiError {
     ApiError::bad_request(message)
@@ -216,6 +218,12 @@ pub async fn histogram(State(daemon): State<Arc<Daemon>>, Query(params): Query<P
         Some(minutes) => minutes.saturating_mul(60),
         None => ((end - start) / 1000 / params.buckets.unwrap_or(100)).max(1),
     };
+    if (end - start) / 1000 / seconds >= MAX_BUCKETS {
+        return Err(bad(
+            "The window holds too many intervals; widen the interval or narrow the window",
+        )
+        .into());
+    }
     let rows = finished(&daemon, wanted, params.username.as_deref(), (start, end)).await?;
     let mut buckets: BTreeMap<i64, Vec<&TransferRecord>> = BTreeMap::new();
     let mut at = start / 1000 / seconds * seconds;

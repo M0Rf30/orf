@@ -115,7 +115,7 @@ pub(crate) fn scan_root(
     probe: &dyn AttributeProbe,
 ) -> Result<ScanOutcome, ShareError> {
     let mut report = ScanReport::default();
-    let found = walk(Path::new(&root.path), filters, &mut report)?;
+    let (found, unread) = walk(Path::new(&root.path), filters, &mut report)?;
 
     let known: HashMap<&str, &ShareFileRow> = known
         .iter()
@@ -157,6 +157,8 @@ pub(crate) fn scan_root(
     let removed: Vec<String> = known
         .keys()
         .filter(|rel| !seen.contains(**rel))
+        // Whatever could not be read this time is not gone, only unseen.
+        .filter(|rel| !unread.iter().any(|path| covers(path, rel)))
         .map(|rel| (*rel).to_owned())
         .collect();
     report.removed = removed.len();
@@ -206,22 +208,30 @@ fn probe_all(probe: &dyn AttributeProbe, paths: &[&Path]) -> Vec<FileAttributes>
     results
 }
 
-/// Every file below `root`. Symlinked folders are not followed (a loop would never end);
+/// Whether an unreadable `path` (`""` for the root, `dir/` for a folder, the plain path for a
+/// single entry) stands for the known file `rel`.
+fn covers(path: &str, rel: &str) -> bool {
+    path.is_empty() || rel == path || (path.ends_with('/') && rel.starts_with(path))
+}
+
+/// Every file below `root`, and the paths that could not be read (see [`covers`]). Symlinked folders are not followed (a loop would never end);
 /// symlinked files are shared as the file they point to.
 fn walk(
     root: &Path,
     filters: &ScanFilters,
     report: &mut ScanReport,
-) -> Result<Vec<Found>, ShareError> {
+) -> Result<(Vec<Found>, Vec<String>), ShareError> {
     let first = fs::read_dir(root).map_err(|source| ShareError::Root {
         path: root.to_owned(),
         source,
     })?;
     let mut found = Vec::new();
+    let mut unread: Vec<String> = Vec::new();
     let mut pending = vec![(first, String::new())];
     while let Some((entries, prefix)) = pending.pop() {
         for entry in entries {
             let Ok(entry) = entry else {
+                unread.push(prefix.clone());
                 report.skipped += 1;
                 continue;
             };
@@ -237,18 +247,24 @@ fn walk(
             }
             let rel_path = format!("{prefix}{name}");
             let Ok(file_type) = entry.file_type() else {
+                unread.push(rel_path.clone());
+                unread.push(format!("{rel_path}/"));
                 report.skipped += 1;
                 continue;
             };
             if file_type.is_dir() {
                 match fs::read_dir(&path) {
                     Ok(children) => pending.push((children, format!("{rel_path}/"))),
-                    Err(_) => report.skipped += 1,
+                    Err(_) => {
+                        unread.push(format!("{rel_path}/"));
+                        report.skipped += 1;
+                    }
                 }
                 continue;
             }
             // `metadata` follows a symlink; a link to a folder is not a file.
             let Ok(metadata) = fs::metadata(&path) else {
+                unread.push(rel_path.clone());
                 report.skipped += 1;
                 continue;
             };
@@ -268,5 +284,5 @@ fn walk(
             });
         }
     }
-    Ok(found)
+    Ok((found, unread))
 }

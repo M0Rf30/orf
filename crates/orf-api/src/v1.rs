@@ -98,6 +98,9 @@ pub enum SearchStatus {
     ResponseLimitReached,
     FileLimitReached,
     Failed,
+    /// A status a newer daemon added.
+    #[serde(other)]
+    Unknown,
 }
 
 impl SearchStatus {
@@ -127,6 +130,9 @@ pub struct SearchInfo {
 pub enum Direction {
     Download,
     Upload,
+    /// A direction a newer daemon added.
+    #[serde(other)]
+    Unknown,
 }
 
 /// A download or an upload, as the daemon tracks it.
@@ -247,6 +253,9 @@ pub enum StreamState {
     /// The transfer ended before the file was complete; the next read starts it again.
     Failed,
     Cancelled,
+    /// A state a newer daemon added.
+    #[serde(other)]
+    Unknown,
 }
 
 /// One file to stream after the one asked for.
@@ -339,6 +348,9 @@ pub enum Presence {
     Offline,
     Away,
     Online,
+    /// A presence a newer daemon added.
+    #[serde(other)]
+    Unknown,
 }
 
 /// `GET /users/{user}/status`.
@@ -365,7 +377,9 @@ pub struct UserEndpoint {
 pub struct UserProfile {
     pub description: String,
     pub has_picture: bool,
-    pub upload_slots: u32,
+    /// How many upload slots the peer has, when it says; peers usually only say whether one is
+    /// free (`free_slot`).
+    pub upload_slots: Option<u32>,
     pub queue_length: u32,
     pub free_slot: bool,
 }
@@ -621,6 +635,30 @@ pub enum ServerEvent {
     SharesScanned {
         directories: u32,
         files: u32,
+    },
+    /// The server reported where a watched user stands (buddies are watched).
+    Presence {
+        user: String,
+        presence: Presence,
+        privileged: bool,
+    },
+    /// The server reported a user's share statistics.
+    UserStats {
+        user: String,
+        /// Bytes per second, as the server records it.
+        average_speed: u32,
+        files: u32,
+        directories: u32,
+    },
+    /// Someone came into a room we are in.
+    RoomUserJoined {
+        room: String,
+        user: String,
+    },
+    /// Someone left a room we are in.
+    RoomUserLeft {
+        room: String,
+        user: String,
     },
 }
 

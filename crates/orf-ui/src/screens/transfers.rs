@@ -1254,7 +1254,6 @@ impl OrfApp {
                     app.transfers_context(nav, ev.position, cx);
                 }),
             );
-        let _ = metric::ROW;
         decorate(
             row,
             if selected { Mark::All } else { Mark::None },

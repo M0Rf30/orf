@@ -36,6 +36,7 @@ pub struct SharedFile {
 pub struct SharedListing {
     pub files: Vec<SharedFile>,
     /// Files the peer shows but keeps locked to us: visible, not downloadable.
+    #[serde(default)]
     pub locked_files: Vec<SharedFile>,
 }
 
@@ -110,6 +111,9 @@ pub enum TransferState {
     },
     Cancelled,
     TimedOut,
+    /// A state a newer daemon added.
+    #[serde(other)]
+    Unknown,
 }
 
 impl TransferState {
@@ -174,6 +178,16 @@ pub struct UploadUpdate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_newer_daemons_additions_still_decode() {
+        let state: TransferState = serde_json::from_str(r#"{"state":"stalled"}"#).unwrap();
+        assert_eq!(state, TransferState::Unknown);
+        let status: v1::SearchStatus = serde_json::from_str(r#""paused""#).unwrap();
+        assert_eq!(status, v1::SearchStatus::Unknown);
+        let listing: SharedListing = serde_json::from_str(r#"{"files":[]}"#).unwrap();
+        assert!(listing.locked_files.is_empty());
+    }
 
     fn response() -> SearchResponse {
         SearchResponse {

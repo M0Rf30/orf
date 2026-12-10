@@ -346,9 +346,13 @@ pub async fn events(State(daemon): State<Arc<Daemon>>, Query(query): Query<Event
 /// `POST /events/{type}`: raises an event made of the body (a string) and fixed parts.
 pub async fn raise_event(
     State(daemon): State<Arc<Daemon>>,
+    axum::Extension(identity): axum::Extension<Identity>,
     Path(kind): Path<String>,
     Json(d): Json<String>,
 ) -> Reply {
+    // A test aid: scripts and webhooks receive these events as if real, so only the account
+    // owner may raise them, never an API key.
+    identity.require_login_admin()?;
     let known = EVENT_VALUES
         .iter()
         .map(|(name, _)| *name)

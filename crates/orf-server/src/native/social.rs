@@ -14,7 +14,6 @@ use orf_api::v1::{
     WishInfo, WishPatch,
 };
 use orf_core::Recommendation;
-use orf_core::nat;
 use orf_core::store::WishlistEntry;
 
 use crate::daemon::Daemon;
@@ -165,11 +164,10 @@ pub async fn recommendations(
 }
 
 pub async fn port_check(State(daemon): State<Arc<Daemon>>) -> NativeResult<Json<PortCheck>> {
-    let config = daemon.engine.config().clone();
-    let probe =
-        tokio::task::spawn_blocking(move || nat::probe(config.listen_port, &config.network))
-            .await
-            .map_err(|error| ApiError::internal(error.to_string()))?;
+    let engine = daemon.engine.clone();
+    let probe = tokio::task::spawn_blocking(move || engine.probe_port_mapping())
+        .await
+        .map_err(|error| ApiError::internal(error.to_string()))?;
     Ok(Json(PortCheck {
         ok: probe.ok,
         via: probe.backend.to_owned(),
