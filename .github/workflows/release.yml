@@ -316,8 +316,11 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Only the tarballs and Flatpak bundles: the run also holds web-dist and the image's
+      # `.dockerbuild` build record, which download-artifact cannot extract.
       - uses: actions/download-artifact@v8
         with:
+          pattern: orf-*
           path: dist
           merge-multiple: true
 
