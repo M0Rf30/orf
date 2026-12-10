@@ -7,9 +7,9 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use orf_api::v1::{JoinedRoom, PrivateMessage, RoomMessage, ServerEvent};
+use orf_api::v1::{JoinedRoom, Presence, PrivateMessage, RoomMessage, ServerEvent};
 use orf_core::store::{MessageKind, MessageRecord, NewMessage};
-use orf_core::{EngineEvent, RoomEvent};
+use orf_core::{EngineEvent, RoomEvent, UserStatus};
 use serde_json::json;
 use tokio::sync::broadcast::error::RecvError;
 
@@ -75,6 +75,17 @@ impl Daemon {
     #[must_use]
     pub fn own_name(&self) -> String {
         self.config().username.clone().unwrap_or_default()
+    }
+
+    /// Asks the server to keep us told about every buddy, which it answers with status and
+    /// statistics events.
+    pub async fn watch_buddies(&self) {
+        let Ok(buddies) = self.db(|store| store.users(true)).await else {
+            return;
+        };
+        for buddy in buddies {
+            let _ = self.engine.watch_user(&buddy.username);
+        }
     }
 
     /// Sends a private message and records it.
@@ -203,6 +214,18 @@ impl Daemon {
                 self.chat.rooms().remove(&room);
                 self.publish(ServerEvent::RoomLeft { name: room });
             }
+            RoomEvent::UserJoined { room, username } => {
+                self.publish(ServerEvent::RoomUserJoined {
+                    room,
+                    user: username,
+                });
+            }
+            RoomEvent::UserLeft { room, username } => {
+                self.publish(ServerEvent::RoomUserLeft {
+                    room,
+                    user: username,
+                });
+            }
             RoomEvent::PrivateOperators { room, users } => {
                 self.chat.rooms().entry(room).or_default().operators = users;
             }
@@ -236,8 +259,44 @@ pub fn spawn_tracker(daemon: &Arc<Daemon>) {
                     daemon.publish(ServerEvent::Connected {
                         username: username.clone(),
                     });
-                    daemon.bus.raise("SoulseekClientConnected", json!({})).await;
+                    let config = daemon.config();
+                    daemon
+                        .bus
+                        .raise(
+                            "SoulseekClientConnected",
+                            json!({
+                                "address": config.server,
+                                "ipEndPoint": null,
+                                "username": username,
+                            }),
+                        )
+                        .await;
+                    daemon.watch_buddies().await;
                 }
+                EngineEvent::UserStatus {
+                    user,
+                    status,
+                    privileged,
+                } => daemon.publish(ServerEvent::Presence {
+                    user,
+                    presence: match status {
+                        UserStatus::Offline => Presence::Offline,
+                        UserStatus::Away => Presence::Away,
+                        UserStatus::Online => Presence::Online,
+                    },
+                    privileged,
+                }),
+                EngineEvent::UserStats {
+                    user,
+                    average_speed,
+                    files,
+                    folders,
+                } => daemon.publish(ServerEvent::UserStats {
+                    user,
+                    average_speed,
+                    files,
+                    directories: folders,
+                }),
                 EngineEvent::Disconnected { reason } => {
                     daemon.publish(ServerEvent::Disconnected {
                         reason: reason.clone(),

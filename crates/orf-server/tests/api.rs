@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 const KEY: &str = "0123456789abcdefghij";
+const WRITER: &str = "9876543210zyxwvutsrq";
 const PAGES: &str = "https://m0rf30.github.io";
 
 async fn daemon(dir: &std::path::Path) -> Arc<Daemon> {
@@ -39,6 +40,12 @@ async fn daemon(dir: &std::path::Path) -> Arc<Daemon> {
             "0.0.0.0/0".parse().expect("a network"),
             "::/0".parse().expect("a network"),
         ],
+    });
+    settings.auth.api_keys.push(ApiKey {
+        name: "writer".to_owned(),
+        key: WRITER.to_owned(),
+        role: orf_api::v1::Role::ReadWrite,
+        cidrs: vec!["0.0.0.0/0".parse().expect("a network")],
     });
     settings.finish();
     let paths = Paths {
@@ -367,6 +374,9 @@ async fn the_web_ui_goes_out_as_brotli_to_those_who_take_it() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers[header::CONTENT_ENCODING], "br");
     assert_eq!(headers[header::VARY], "Accept-Encoding");
+    // CORS adds to what the response already varies on, it does not replace it.
+    let varies: Vec<_> = headers.get_all(header::VARY).iter().collect();
+    assert_eq!(varies, ["Accept-Encoding", "Origin"]);
     let mut unpacked = Vec::new();
     brotli_decompressor::BrotliDecompress(&mut packed.as_slice(), &mut unpacked)
         .expect("valid brotli");
@@ -403,4 +413,99 @@ async fn a_page_on_another_origin_may_reach_a_private_daemon_when_listed() {
     let strange = [("origin", "https://example.org")];
     let (_, headers, _) = raw(&app, "OPTIONS", "/api/orf/v1/session", &strange).await;
     assert!(headers.get("access-control-allow-origin").is_none());
+}
+
+/// A request with a bearer token and no API key, and its JSON body.
+async fn with_token(
+    app: &Router,
+    method: &str,
+    uri: &str,
+    token: &str,
+) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+    raw(
+        app,
+        method,
+        uri,
+        &[("authorization", &format!("Bearer {token}"))],
+    )
+    .await
+}
+
+async fn login(app: &Router) -> String {
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/orf/v1/session/login")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({"username": "orf", "password": "secret"}).to_string(),
+        ))
+        .expect("a request");
+    let response = app.clone().oneshot(request).await.expect("a response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("a body")
+        .to_bytes();
+    let body: Value = serde_json::from_slice(&bytes).expect("json");
+    body.get("token")
+        .and_then(Value::as_str)
+        .expect("a token")
+        .to_owned()
+}
+
+#[tokio::test]
+async fn stale_tokens_do_not_lock_the_address_out_of_logging_in() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let app = orf_server::server::app(&daemon(dir.path()).await);
+    for _ in 0..10 {
+        let (status, _, _) =
+            with_token(&app, "GET", "/api/orf/v1/session", "stale.token.here").await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    login(&app).await;
+}
+
+#[tokio::test]
+async fn logging_out_ends_the_token_on_the_daemon() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let app = orf_server::server::app(&daemon(dir.path()).await);
+    let token = login(&app).await;
+    let (status, _, _) = with_token(&app, "GET", "/api/orf/v1/session", &token).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, _) = with_token(&app, "POST", "/api/orf/v1/session/logout", &token).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _, _) = with_token(&app, "GET", "/api/orf/v1/session", &token).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn only_an_administrator_changes_what_is_shared() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let app = orf_server::server::app(&daemon(dir.path()).await);
+    let request = |key: &str, method: &str, uri: &str| {
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("x-api-key", key)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({"path": dir.path().to_str().unwrap()}).to_string(),
+            ))
+            .expect("a request")
+    };
+    let status = |key: &'static str, method: &'static str, uri: &'static str| {
+        let app = app.clone();
+        let request = request(key, method, uri);
+        async move { app.oneshot(request).await.expect("a response").status() }
+    };
+    assert_eq!(
+        status(WRITER, "POST", "/api/orf/v1/shares/roots").await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        status(WRITER, "DELETE", "/api/orf/v1/shares/roots/x").await,
+        StatusCode::FORBIDDEN
+    );
 }

@@ -1,6 +1,6 @@
 # Settings and migration
 
-This page describes the settings and the planned import commands; progress is tracked in the [roadmap](../development/roadmap.md).
+This page describes the settings and the `orf import` commands; progress is tracked in the [roadmap](../development/roadmap.md).
 
 ## Settings
 

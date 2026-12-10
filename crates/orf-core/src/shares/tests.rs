@@ -479,3 +479,35 @@ fn watching_a_missing_root_fails_with_its_path() {
         Err(ShareError::Watch { path, .. }) if path == dir
     ));
 }
+
+#[test]
+fn roots_can_swap_names_and_be_replaced_by_a_namesake() {
+    let f = fixture(&ShareSettings::default());
+    let (a, b) = (f.dir.path().join("a"), f.dir.path().join("b"));
+    fs::create_dir_all(&a).unwrap();
+    fs::create_dir_all(&b).unwrap();
+    f.shares
+        .set_roots(&[
+            root(&a, "One", PermissionLevel::Public),
+            root(&b, "Two", PermissionLevel::Public),
+        ])
+        .unwrap();
+    f.shares
+        .set_roots(&[
+            root(&a, "Two", PermissionLevel::Public),
+            root(&b, "One", PermissionLevel::Public),
+        ])
+        .unwrap();
+    let names: Vec<_> = f
+        .shares
+        .roots()
+        .into_iter()
+        .map(|r| (r.name, r.path))
+        .collect();
+    assert!(names.contains(&("Two".to_owned(), a.to_string_lossy().into_owned())));
+    assert!(names.contains(&("One".to_owned(), b.to_string_lossy().into_owned())));
+    f.shares
+        .set_roots(&[root(&b, "Two", PermissionLevel::Public)])
+        .unwrap();
+    assert_eq!(f.shares.roots().len(), 1);
+}

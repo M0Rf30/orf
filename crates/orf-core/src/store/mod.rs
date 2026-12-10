@@ -13,6 +13,7 @@
 mod events;
 mod lists;
 mod messages;
+mod retention;
 mod searches;
 mod shares;
 mod transfers;

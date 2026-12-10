@@ -12,7 +12,8 @@ mod share;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
+use clap::parser::ValueSource;
+use clap::{CommandFactory as _, FromArgMatches as _, Parser, Subcommand};
 use orf_core::{Config, Engine};
 
 use exit::{Exit, Failure};
@@ -145,9 +146,22 @@ enum Command {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let matches = Cli::command().get_matches();
+    let cli = match Cli::from_arg_matches(&matches) {
+        Ok(cli) => cli,
+        Err(error) => error.exit(),
+    };
     if cli.command.is_none() {
         return desktop(cli.config, cli.remote, cli.remote_api_key);
+    }
+    // The desktop window is the only thing that attaches to an orfd. A variable exported in the
+    // shell is left alone, but the option on a command line would be silently ignored.
+    let on_command_line = |id| matches.value_source(id) == Some(ValueSource::CommandLine);
+    if on_command_line("remote") || on_command_line("remote_api_key") {
+        eprintln!(
+            "orf: --remote and --remote-api-key apply to the desktop window, not to a command"
+        );
+        return Exit::Usage.into();
     }
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
@@ -281,10 +295,16 @@ async fn run(cli: Cli) -> Result<(), Failure> {
         Engine::one_shot(config)
     };
 
-    // Ctrl-C ends the command, with the session closed so the server frees the name at once.
+    // Ctrl-C or SIGTERM (`docker stop`, `systemctl stop`) ends the command, with the session
+    // closed so the server frees the name at once.
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .map_err(|error| {
+        Failure::new(Exit::Failure, format!("cannot listen for SIGTERM: {error}"))
+    })?;
     let outcome = tokio::select! {
         outcome = commands::run(&engine, command) => outcome,
         _ = tokio::signal::ctrl_c() => Err(Failure::new(Exit::Interrupted, "interrupted")),
+        _ = terminate.recv() => Ok(()),
     };
     engine.shutdown().await;
     outcome

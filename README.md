@@ -12,7 +12,7 @@
 A desktop client on par with Nicotine+, an slskd-compatible daemon with a web UI, a pipeline that downloads what you want into your library, and Soulseek files that play like a stream in aulos, rmpd or any Subsonic app. One Rust project.
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](docs/development/architecture.md#decisions)
-[![Status: design](https://img.shields.io/badge/status-design-lightgrey)](docs/development/roadmap.md)
+[![Status: early](https://img.shields.io/badge/status-early-orange)](docs/development/roadmap.md)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20Me-ff5e5b?logo=ko-fi&logoColor=white)](https://ko-fi.com/W7W61U8IUL)
 
 [Features](#features) ·
@@ -44,7 +44,7 @@ The name is a pet form of *Orfeo* (Orpheus), the musician who went down to the u
 
 ## Status
 
-orf is early: there is no release yet. The engine (`orf-core`) and a command line exist, with `orf login`, `orf search <query>`, `orf get <user> <path>`, `orf browse <user>`, `orf share add|remove|list|rescan`, `orf serve`, and `orf buddy add|remove|list|note|trust`, `orf ban|unban|ignore|unignore` and `orf ip-block add|remove|list` for the social lists; everything else in the feature list is still design. The [roadmap](docs/development/roadmap.md) has the milestones and the risks; the interface is being designed first, in [`design/`](design/system/orf/DESIGN.md).
+orf is early; the 0.1 releases are on [GitHub](https://github.com/M0Rf30/orf/releases) (Linux tarballs, Flatpak bundles and the `ghcr.io/m0rf30/orf` image). The engine (`orf-core`), the desktop window, the `orfd` daemon and a command line exist, with `orf login`, `orf search <query>`, `orf get <user> <path>`, `orf browse <user>`, `orf share add|remove|list|rescan`, `orf serve`, and `orf buddy add|remove|list|note|trust`, `orf ban|unban|ignore|unignore` and `orf ip-block add|remove|list` for the social lists; the rest of the feature list is still ahead. The [roadmap](docs/development/roadmap.md) has the milestones and the risks; the interface design is in [`design/`](design/system/orf/DESIGN.md).
 
 ```sh
 export ORF_USERNAME=me ORF_PASSWORD=secret   # or orf.toml in the XDG config directory
@@ -55,7 +55,7 @@ orf serve                                          # log in and serve uploads un
 orf buddy add friend --trusted --note "from IRC"   # edit the lists; a running serve reads them at SIGHUP
 ```
 
-`orf` with no command opens the desktop window (a gpui-ce interface over the same in-process engine; build with `--no-default-features` for the command line only). The window has the Search, Downloads and Uploads, Browse Shares, User Info, Chat Rooms and Private Chat, Buddies, Interests, Wishlist, Preferences, Log and Statistics screens; Streams and Automation are placeholders until their milestones. The tray icon, desktop notifications, single-instance activation and acting on a `slsk://` link are not implemented yet (the desktop file claims the scheme but only opens the window); `resources/` has the desktop file, AppStream metadata, icons and systemd units. A download can be paused and resumed from the partial file it left; the transfer lists survive a restart, and the downloads that were not over start again when the session is up. Uploads cannot be paused one by one: *Hold uploads* stops the queue from starting new ones.
+`orf` with no command opens the desktop window (a gpui-ce interface over the same in-process engine; build with `--no-default-features` for the command line only). The window has the Search, Downloads and Uploads, Browse Shares, User Info, Chat Rooms and Private Chat, Buddies, Interests, Wishlist, Preferences, Log and Statistics screens; Streams and Automation are placeholders until their milestones. The tray icon, desktop notifications, single-instance activation and acting on a `slsk://` link are not implemented yet (the desktop file does not claim the scheme until they are); `resources/` has the desktop file, AppStream metadata, icons and systemd units. A download can be paused and resumed from the partial file it left; the transfer lists survive a restart, and the downloads that were not over start again when the session is up. Uploads cannot be paused one by one: *Hold uploads* stops the queue from starting new ones.
 
 `login`, `search`, `get` and `browse` leave the shared folders alone, so they start as fast as the server answers; pass `--share` to scan and announce them for the length of the command. `serve` always shares.
 

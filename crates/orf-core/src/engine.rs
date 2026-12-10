@@ -93,7 +93,8 @@ struct Inner {
     store: Mutex<Option<Arc<Store>>>,
     sharing: Mutex<Option<Arc<Sharing>>>,
     closed: AtomicBool,
-    supervising: AtomicBool,
+    /// Whether the retention sweep has been started.
+    sweeping: AtomicBool,
     ids: AtomicU32,
     generations: AtomicU64,
     /// Whether the alternative speed limits are the ones in force.
@@ -101,6 +102,8 @@ struct Inner {
     /// Whether no waiting upload is offered a slot.
     uploads_paused: AtomicBool,
     lost: mpsc::UnboundedSender<(u64, SessionLoss)>,
+    /// The news of lost sessions, while no supervisor is reading it: a running supervisor owns
+    /// the receiver and hands it back when it gives up, so the next `connect` supervises again.
     lost_events: Mutex<Option<mpsc::UnboundedReceiver<(u64, SessionLoss)>>>,
 }
 
@@ -147,12 +150,13 @@ impl Engine {
                 shared: Arc::new(Shared {
                     events,
                     routes: crate::bridge::Routes::default(),
+                    filter: std::sync::OnceLock::new(),
                 }),
                 session: RwLock::new(None),
                 store: Mutex::new(None),
                 sharing: Mutex::new(None),
                 closed: AtomicBool::new(false),
-                supervising: AtomicBool::new(false),
+                sweeping: AtomicBool::new(false),
                 ids: AtomicU32::new(1),
                 generations: AtomicU64::new(0),
                 alt_speed: AtomicBool::new(false),
@@ -174,19 +178,36 @@ impl Engine {
         self.inner.shared.events.subscribe()
     }
 
-    /// Connects and logs in, once. A refused login is [`Error::LoginRejected`].
+    /// Connects and logs in. A refused login is [`Error::LoginRejected`]; after
+    /// [`Engine::shutdown`] it is an error too.
     ///
     /// The session shares what the settings say to share and serves uploads under their limits
     /// (see the `[shares]`, `[uploads]` and `[search]` sections). After the first success the
     /// engine keeps the session alive: when the server drops it, it reconnects with a capped
-    /// backoff (see [`ReconnectPolicy`]), and tells subscribers.
+    /// backoff (see [`ReconnectPolicy`]), and tells subscribers. When it has given up (the login
+    /// was displaced or refused), a new `connect` puts the new session under watch again.
     pub async fn connect(&self) -> Result<()> {
+        if self.inner.closed.load(Ordering::Acquire) {
+            return Err(shut_down());
+        }
         let username = self.inner.establish().await?;
+        // `shutdown` may have run while the login was under way, and found no session to end.
+        if self.inner.closed.load(Ordering::Acquire) {
+            if let Some(session) = self.inner.take_session() {
+                drop_session(session).await;
+            }
+            return Err(shut_down());
+        }
         self.inner.shared.emit(EngineEvent::Connected { username });
-        if !self.inner.supervising.swap(true, Ordering::AcqRel)
-            && let Some(lost) = lock(&self.inner.lost_events).take()
-        {
+        // The session is installed before this looks for a supervisor: one that is just giving
+        // up sees the session and carries on, and one that has given up has put the receiver
+        // back for this to take.
+        let lost = lock(&self.inner.lost_events).take();
+        if let Some(lost) = lost {
             tokio::spawn(supervise(Arc::downgrade(&self.inner), lost));
+        }
+        if !self.inner.sweeping.swap(true, Ordering::AcqRel) {
+            tokio::spawn(sweep_retention(Arc::downgrade(&self.inner)));
         }
         Ok(())
     }
@@ -202,6 +223,27 @@ impl Engine {
     /// The logged-in protocol client, for the calls of [`crate::remote`].
     pub(crate) fn client(&self) -> Result<Arc<Client>> {
         self.inner.client()
+    }
+
+    /// Checks that automatic port mapping works for the port the session listens on (the
+    /// configured one when there is no session). Reports the running mapping instead of probing
+    /// over it. Blocks for several seconds.
+    #[must_use]
+    pub fn probe_port_mapping(&self) -> crate::nat::Probe {
+        let session = self
+            .inner
+            .session
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let (port, live) = session.map_or((self.inner.config.listen_port, None), |session| {
+            let port = session
+                .client
+                .listen_port()
+                .unwrap_or(self.inner.config.listen_port);
+            (port, Some(lock(&session._mapper).status()))
+        });
+        crate::nat::probe(port, live, &self.inner.config.network)
     }
 
     /// Ends the session and stops reconnecting.
@@ -408,6 +450,20 @@ impl Inner {
             .ok_or(Error::NotConnected)
     }
 
+    /// Gives the news of lost sessions back, for the next `connect` to supervise anew; or
+    /// returns it when a session is up that nobody watches.
+    fn hand_back(
+        &self,
+        lost: mpsc::UnboundedReceiver<(u64, SessionLoss)>,
+    ) -> std::result::Result<(), mpsc::UnboundedReceiver<(u64, SessionLoss)>> {
+        let mut slot = lock(&self.lost_events);
+        if self.session().is_some() {
+            return Err(lost);
+        }
+        *slot = Some(lost);
+        Ok(())
+    }
+
     fn take_session(&self) -> Option<Arc<Session>> {
         self.session
             .write()
@@ -610,13 +666,16 @@ impl Inner {
         let port = client.listen_port().unwrap_or(self.config.listen_port);
         let client = Arc::new(client);
         let generation = self.generations.fetch_add(1, Ordering::Relaxed) + 1;
-        let bridge = Bridge {
-            shared: self.shared.clone(),
-            client: Arc::downgrade(&client),
-            policy: sharing.map(|sharing| sharing.policy.clone()),
+        if let Some(sharing) = sharing {
+            let _ = self.shared.filter.set(sharing.filter.clone());
+        }
+        let bridge = Bridge::new(
+            self.shared.clone(),
+            Arc::downgrade(&client),
+            sharing.map(|sharing| sharing.policy.clone()),
             generation,
-            lost: self.lost.clone(),
-        };
+            self.lost.clone(),
+        );
         // The session is in place before its first event can be handled, because the loss of it
         // is looked up here.
         *self.session.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(Session {
@@ -704,23 +763,79 @@ async fn drop_session(session: Arc<Session>) {
     let _ = tokio::task::spawn_blocking(move || drop(session)).await;
 }
 
-/// Replaces the session when the server loses it. Told by the event bridge, not by looking: it
-/// holds the engine weakly, so dropping every [`Engine`] handle ends it.
-async fn supervise(weak: Weak<Inner>, mut lost: mpsc::UnboundedReceiver<(u64, SessionLoss)>) {
-    while let Some((generation, loss)) = lost.recv().await {
+/// How often history older than the `[retention]` settings keep is deleted.
+const RETENTION_SWEEP_EVERY: Duration = Duration::from_secs(3600);
+
+/// Applies the `[retention]` settings once now and then every hour, until the engine is gone.
+async fn sweep_retention(weak: Weak<Inner>) {
+    loop {
         let Some(inner) = weak.upgrade() else { return };
         if inner.closed.load(Ordering::Acquire) {
             return;
+        }
+        let retention = &inner.config.retention;
+        if retention != &crate::settings::RetentionSettings::default() {
+            let swept = tokio::task::spawn_blocking(move || {
+                let store = inner.store()?;
+                Ok::<_, Error>(store.sweep_retention(&inner.config.retention, crate::store::now())?)
+            })
+            .await;
+            match swept {
+                Ok(Ok(removed)) if removed > 0 => {
+                    tracing::info!(removed, "deleted history past its retention");
+                }
+                Ok(Ok(_)) => {}
+                Ok(Err(error)) => tracing::warn!(%error, "cannot apply the retention settings"),
+                Err(error) => tracing::warn!(%error, "the retention sweep stopped"),
+            }
+        }
+        tokio::time::sleep(RETENTION_SWEEP_EVERY).await;
+    }
+}
+
+fn shut_down() -> Error {
+    Error::Protocol("the engine has been shut down".to_owned())
+}
+
+/// Replaces the session when the server loses it. Told by the event bridge, not by looking: it
+/// holds the engine weakly, so dropping every [`Engine`] handle ends it.
+///
+/// When it gives up it returns the receiver to the engine, so a later `connect` can start a new
+/// supervisor.
+async fn supervise(weak: Weak<Inner>, mut lost: mpsc::UnboundedReceiver<(u64, SessionLoss)>) {
+    loop {
+        if !watch(&weak, &mut lost).await {
+            return;
+        }
+        let Some(inner) = weak.upgrade() else { return };
+        match inner.hand_back(lost) {
+            Ok(()) => return,
+            // A `connect` that landed while this was giving up has a session nobody watches yet.
+            Err(back) => lost = back,
+        }
+    }
+}
+
+/// Recovers from each loss until supervision gives up. Returns true when it did and the engine
+/// is still there to be handed the receiver back; false when the engine is closed or gone.
+async fn watch(weak: &Weak<Inner>, lost: &mut mpsc::UnboundedReceiver<(u64, SessionLoss)>) -> bool {
+    while let Some((generation, loss)) = lost.recv().await {
+        let Some(inner) = weak.upgrade() else {
+            return false;
+        };
+        if inner.closed.load(Ordering::Acquire) {
+            return false;
         }
         // News of a session that was replaced since is not news.
         if inner.session().map(|session| session.generation) != Some(generation) {
             continue;
         }
         drop(inner);
-        if !recover(&weak, loss).await {
-            return;
+        if !recover(weak, loss).await {
+            return true;
         }
     }
+    false
 }
 
 /// Returns whether supervision goes on.

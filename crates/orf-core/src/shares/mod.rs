@@ -196,7 +196,7 @@ impl Shares {
     pub fn set_roots(&self, wanted: &[ShareRootConfig]) -> Result<(), ShareError> {
         let _scan = lock(&self.scanning);
         let mut names: HashSet<String> = HashSet::new();
-        let mut keep = HashSet::new();
+        let mut rows = Vec::with_capacity(wanted.len());
         for root in wanted {
             let base = root
                 .name
@@ -204,16 +204,9 @@ impl Shares {
                 .map_or_else(|| default_root_name(&root.path), clean_root_name);
             let name = unique_name(&base, &names);
             names.insert(name.clone());
-            let id =
-                self.store
-                    .upsert_share_root(&name, &root.path.to_string_lossy(), root.level)?;
-            keep.insert(id);
+            rows.push((name, root.path.to_string_lossy().into_owned(), root.level));
         }
-        for existing in self.store.share_roots()? {
-            if !keep.contains(&existing.id) {
-                self.store.remove_share_root(existing.id)?;
-            }
-        }
+        self.store.replace_share_roots(&rows)?;
         self.reload()
     }
 

@@ -4,7 +4,7 @@
 //! The shares as the API shows and changes them.
 
 use std::collections::HashSet;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use orf_api::v1::{ServerEvent, ShareRootInfo, ShareStatus};
 use orf_core::shares::ShareRootConfig;
@@ -57,13 +57,24 @@ pub async fn status(daemon: &Daemon) -> Result<ShareStatus, ApiError> {
     })
 }
 
+/// Marks a scan as running for as long as it lives, even when the request that started it is
+/// dropped half way.
+struct Scanning<'a>(&'a AtomicBool);
+
+impl Drop for Scanning<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 /// Scans the shares; refused while a scan runs.
 pub async fn rescan(daemon: &Daemon) -> Result<(), ApiError> {
     if daemon.scanning.swap(true, Ordering::AcqRel) {
         return Err(ApiError::conflict("a scan is already running"));
     }
+    let scanning = Scanning(&daemon.scanning);
     let report = daemon.engine.rescan_shares().await;
-    daemon.scanning.store(false, Ordering::Release);
+    drop(scanning);
     report?;
     let shares = daemon.engine.shares().await?;
     daemon.publish(ServerEvent::SharesScanned {

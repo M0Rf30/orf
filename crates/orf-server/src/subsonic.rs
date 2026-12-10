@@ -15,7 +15,7 @@
 //! zero and the path has no extension of a file) and the size the peer reported. Replies are
 //! JSON with `f=json` and XML otherwise.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -27,6 +27,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use orf_api::v1::Role;
 use orf_api::{SearchHit, SharedFile, SharedListing};
 use serde_json::{Map, Value, json};
 
@@ -43,6 +44,9 @@ const BROWSE_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a search or a browse is remembered.
 const FRESH: Duration = Duration::from_secs(300);
 const MAX_HITS: usize = 50_000;
+/// Remembered searches and share lists, at most.
+const MAX_SEARCHES: usize = 64;
+const MAX_LISTINGS: usize = 16;
 const AUDIO: [&str; 15] = [
     "flac", "mp3", "ogg", "oga", "opus", "m4a", "m4b", "mp4", "aac", "wav", "aif", "aiff", "wma",
     "wv", "ape",
@@ -56,6 +60,23 @@ pub struct Cache {
     hits: Mutex<HashMap<String, SearchHit>>,
     searches: Mutex<HashMap<String, (Instant, Vec<SearchHit>)>>,
     listings: Mutex<HashMap<String, (Instant, Arc<SharedListing>)>>,
+}
+
+/// Inserts into a map of timestamped entries, dropping the stale ones and, when it is still
+/// full, the oldest.
+fn insert_bounded<V>(map: &mut HashMap<String, (Instant, V)>, limit: usize, key: String, value: V) {
+    map.retain(|_, (at, _)| at.elapsed() < FRESH);
+    while map.len() >= limit {
+        let Some(oldest) = map
+            .iter()
+            .min_by_key(|(_, (at, _))| *at)
+            .map(|(key, _)| key.clone())
+        else {
+            break;
+        };
+        map.remove(&oldest);
+    }
+    map.insert(key, (Instant::now(), value));
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -470,7 +491,12 @@ impl Daemon {
             return Ok(listing.clone());
         }
         let listing = Arc::new(self.engine.browse(user, BROWSE_TIMEOUT).await?);
-        locked(&self.subsonic.listings).insert(user.to_owned(), (Instant::now(), listing.clone()));
+        insert_bounded(
+            &mut locked(&self.subsonic.listings),
+            MAX_LISTINGS,
+            user.to_owned(),
+            listing.clone(),
+        );
         Ok(listing)
     }
 
@@ -496,11 +522,20 @@ impl Daemon {
         while let Some(response) = stream.next().await {
             let Ok(response) = response else { break };
             hits.extend(response.hits().filter(|hit| is_audio(&hit.path)));
+            if hits.len() >= MAX_HITS {
+                hits.truncate(MAX_HITS);
+                break;
+            }
         }
         // Peers with a free slot play soonest.
         hits.sort_by_key(|hit| std::cmp::Reverse(hit.free_slot));
         self.remember(&hits);
-        locked(&self.subsonic.searches).insert(key, (Instant::now(), hits.clone()));
+        insert_bounded(
+            &mut locked(&self.subsonic.searches),
+            MAX_SEARCHES,
+            key,
+            hits.clone(),
+        );
         Ok(hits)
     }
 }
@@ -527,28 +562,35 @@ async fn search3(daemon: &Daemon, params: &Params) -> Reply {
         params.number("songOffset", 0),
     );
 
-    let mut by_user: Vec<(&str, usize)> = Vec::new();
+    // Both lists keep the order the hits first appear in.
+    let mut by_user: Vec<&str> = Vec::new();
+    let mut user_seen: HashSet<&str> = HashSet::new();
+    let mut albums_of: HashMap<&str, usize> = HashMap::new();
     let mut by_dir: Vec<((&str, &str), Vec<SharedFile>)> = Vec::new();
+    let mut dir_at: HashMap<(&str, &str), usize> = HashMap::new();
     for hit in &hits {
-        match by_user.iter_mut().find(|(user, _)| *user == hit.user) {
-            Some((_, count)) => *count += 1,
-            None => by_user.push((hit.user.as_str(), 1)),
+        if user_seen.insert(hit.user.as_str()) {
+            by_user.push(hit.user.as_str());
         }
         let key = (hit.user.as_str(), dir_of(&hit.path));
-        match by_dir.iter_mut().find(|(k, _)| *k == key) {
+        match dir_at.get(&key).and_then(|&at| by_dir.get_mut(at)) {
             Some((_, files)) => files.push(hit_file(hit)),
-            None => by_dir.push((key, vec![hit_file(hit)])),
+            None => {
+                dir_at.insert(key, by_dir.len());
+                *albums_of.entry(key.0).or_default() += 1;
+                by_dir.push((key, vec![hit_file(hit)]));
+            }
         }
     }
     let artist_list: Vec<Value> = by_user
         .iter()
         .skip(artist_from)
         .take(artists)
-        .map(|(user, _)| {
+        .map(|user| {
             json!({
                 "id": folder_id(user, ""),
                 "name": user,
-                "albumCount": by_dir.iter().filter(|((u, _), _)| u == user).count(),
+                "albumCount": albums_of.get(user).copied().unwrap_or(0),
             })
         })
         .collect();
@@ -576,9 +618,9 @@ async fn files_of(
     daemon: &Daemon,
     user: &str,
     dir: &str,
-) -> Result<(Vec<SharedFile>, Vec<SharedFile>), Failure> {
+) -> Result<(Option<Arc<SharedListing>>, Vec<SharedFile>), Failure> {
     match daemon.listing(user).await {
-        Ok(listing) => Ok((listing.files.clone(), Vec::new())),
+        Ok(listing) => Ok((Some(listing), Vec::new())),
         Err(error) => {
             let seen: Vec<SharedFile> = locked(&daemon.subsonic.hits)
                 .values()
@@ -588,7 +630,7 @@ async fn files_of(
             if seen.is_empty() {
                 Err(error)
             } else {
-                Ok((Vec::new(), seen))
+                Ok((None, seen))
             }
         }
     }
@@ -598,11 +640,12 @@ async fn directory(daemon: &Daemon, params: &Params, as_album: bool) -> Reply {
     let id = params.get("id").ok_or_else(|| Failure::missing("id"))?;
     let (user, dir, _) = decode_id(id).ok_or_else(|| Failure::not_found("no such folder"))?;
     let (listing, fallback) = files_of(daemon, &user, &dir).await?;
-    let (folders, files): (BTreeSet<String>, Vec<&SharedFile>) = if listing.is_empty() {
-        (BTreeSet::new(), fallback.iter().collect())
-    } else {
-        let folder = folder_contents(&listing, &dir);
-        (folder.folders, folder.files)
+    let (folders, files): (BTreeSet<String>, Vec<&SharedFile>) = match &listing {
+        Some(listing) if !listing.files.is_empty() => {
+            let folder = folder_contents(&listing.files, &dir);
+            (folder.folders, folder.files)
+        }
+        _ => (BTreeSet::new(), fallback.iter().collect()),
     };
     if folders.is_empty() && files.is_empty() {
         return Err(Failure::not_found("the folder is empty or not shared"));
@@ -717,8 +760,9 @@ async fn media(daemon: &Arc<Daemon>, params: &Params, meta: &Meta, attachment: b
 
 async fn cover_art(daemon: &Arc<Daemon>, params: &Params, meta: &Meta) -> Reply {
     let id = params.get("id").ok_or_else(|| Failure::missing("id"))?;
-    let (user, path, _) = decode_id(id).ok_or_else(|| Failure::not_found("no such cover"))?;
-    let dir = if extension(&path).is_empty() {
+    let (user, path, size) = decode_id(id).ok_or_else(|| Failure::not_found("no such cover"))?;
+    // Folder ids carry size 0; a file id always has its size.
+    let dir = if size == 0 {
         path.as_str()
     } else {
         dir_of(&path)
@@ -733,6 +777,11 @@ async fn cover_art(daemon: &Arc<Daemon>, params: &Params, meta: &Meta) -> Reply 
     Ok(Answer::Raw(
         serve_stream(&stream, &meta.method, &meta.headers, false).await,
     ))
+}
+
+/// Calls that search the network or open streams need a role that may write.
+fn needs_write(name: &str) -> bool {
+    matches!(name, "search3" | "stream" | "download" | "getCoverArt")
 }
 
 async fn dispatch(daemon: &Arc<Daemon>, name: &str, params: &Params, meta: &Meta) -> Reply {
@@ -782,10 +831,17 @@ async fn handle(
         }
     }
     let ip = auth::client_ip(request.extensions());
-    if let Err(error) = auth::authenticate_subsonic(&daemon, ip, &params.0) {
-        return render(&params, envelope(Map::new(), Some(&Failure::from(error))));
-    }
+    let identity = match auth::authenticate_subsonic(&daemon, ip, &params.0) {
+        Ok(identity) => identity,
+        Err(error) => {
+            return render(&params, envelope(Map::new(), Some(&Failure::from(error))));
+        }
+    };
     let name = name.strip_suffix(".view").unwrap_or(&name);
+    if needs_write(name) && identity.require(Role::ReadWrite).is_err() {
+        let failure = Failure::new(50, "this user is not authorized for that call");
+        return render(&params, envelope(Map::new(), Some(&failure)));
+    }
     let meta = Meta {
         method: request.method().clone(),
         headers: request.headers().clone(),

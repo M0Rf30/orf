@@ -128,7 +128,8 @@ impl Download {
                 }
                 TransferState::Queued
                 | TransferState::Running { .. }
-                | TransferState::Paused { .. } => {}
+                | TransferState::Paused { .. }
+                | TransferState::Unknown => {}
             }
         }
         Err(Error::Transfer(
@@ -147,13 +148,16 @@ pub(crate) async fn start(
     size: u64,
     incomplete_dir: Option<&Path>,
 ) -> Result<Download> {
+    // The path is the peer's to choose: a name that is not one file in a directory is refused
+    // before anything is created.
+    let name = checked_file_name(&request.path)?;
     tokio::fs::create_dir_all(&request.dir)
         .await
         .map_err(|source| Error::Io {
             context: format!("cannot create {}", request.dir.display()),
             source,
         })?;
-    let destination = request.dir.join(file_name(&request.path));
+    let destination = request.dir.join(name);
     let key: DownloadKey = (request.user.clone(), request.path.clone());
     // A transfer that was just paused may still be writing its last chunk.
     if let Some(wait) = shared.routes.settle_delay(&key) {
@@ -174,7 +178,7 @@ pub(crate) async fn start(
     let (tx, updates) = mpsc::unbounded_channel();
     let mut route = DownloadRoute::new(id, destination.clone(), tx);
     if let Some(staging) = &staging {
-        route = route.staged_at(staging.join(file_name(&request.path)));
+        route = route.staged_at(staging.join(name));
     }
     if !shared.routes.add_download(key.clone(), route) {
         return Err(Error::Transfer(format!(
@@ -336,6 +340,19 @@ fn file_name(path: &str) -> &str {
     path.rsplit(['\\', '/']).next().unwrap_or(path)
 }
 
+/// [`file_name`], refused when it cannot name a file inside a directory: empty (a path ending in
+/// a separator), `.` or `..`, which would resolve to the directory itself or its parent, or a
+/// name with a NUL.
+fn checked_file_name(path: &str) -> Result<&str> {
+    let name = file_name(path);
+    if matches!(name, "" | "." | "..") || name.contains('\0') {
+        return Err(Error::Transfer(format!(
+            "'{path}' does not name a file, so it cannot be downloaded"
+        )));
+    }
+    Ok(name)
+}
+
 /// What a library status means for a download that lands at `destination`.
 pub(crate) fn state_of(status: DownloadStatus, destination: &Path) -> TransferState {
     match status {
@@ -447,6 +464,17 @@ mod tests {
         assert_ne!(first, staging_name("amy", "@@a\\Disc 1\\01.mp3"));
         assert!(first.starts_with("bob-"));
         assert!(!staging_name("../x/y", "p").contains('/'));
+    }
+
+    #[test]
+    fn a_peer_path_that_names_no_file_is_refused() {
+        for path in ["", "@@a\\Album\\", "x/..", "@@a\\.", "..", "a/b\\nul\0"] {
+            assert!(checked_file_name(path).is_err(), "{path:?}");
+        }
+        assert_eq!(
+            checked_file_name("@@a\\Album/01 - a..mp3").unwrap(),
+            "01 - a..mp3"
+        );
     }
 
     #[test]

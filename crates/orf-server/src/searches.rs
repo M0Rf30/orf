@@ -15,6 +15,16 @@ use crate::error::ApiError;
 use crate::ids;
 use crate::time;
 
+/// The longest a search may collect responses.
+const MAX_TIMEOUT: Duration = Duration::from_secs(600);
+/// Server-side caps for the limits a caller may ask for (zero asks for the cap).
+const MAX_RESPONSE_LIMIT: u32 = 10_000;
+const MAX_FILE_LIMIT: u32 = 100_000;
+/// Searches that may run at once.
+const MAX_RUNNING: usize = 32;
+/// Finished searches kept in memory; older ones stay in the store only.
+const MAX_FINISHED: usize = 500;
+
 /// How a search stands. The flags are slskd's `SearchStates`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
@@ -110,9 +120,9 @@ pub struct SearchParams {
     pub id: Option<String>,
     pub query: String,
     pub timeout: Duration,
-    /// Zero for no limit.
+    /// Zero asks for the server's cap.
     pub response_limit: u32,
-    /// Zero for no limit.
+    /// Zero asks for the server's cap.
     pub file_limit: u32,
     pub filter_responses: bool,
     pub min_file_count: u32,
@@ -141,6 +151,34 @@ impl Searches {
         let mut all: Vec<_> = self.map().values().cloned().collect();
         all.sort_by_key(|entry| entry.started_at_ms);
         all
+    }
+
+    /// Forgets the oldest finished searches beyond the cap (the store keeps them).
+    fn evict(&self) {
+        let mut map = self.map();
+        let mut finished: Vec<(i64, String)> = map
+            .values()
+            .filter(|entry| {
+                let state = entry.lock();
+                state.outcome.is_complete() && state.store_id.is_some()
+            })
+            .map(|entry| (entry.started_at_ms, entry.id.clone()))
+            .collect();
+        if finished.len() <= MAX_FINISHED {
+            return;
+        }
+        finished.sort_unstable();
+        let excess = finished.len() - MAX_FINISHED;
+        for (_, id) in finished.iter().take(excess) {
+            map.remove(id);
+        }
+    }
+
+    fn running(&self) -> usize {
+        self.map()
+            .values()
+            .filter(|entry| !entry.lock().outcome.is_complete())
+            .count()
     }
 
     fn remove(&self, id: &str) -> Option<Arc<SearchEntry>> {
@@ -184,8 +222,21 @@ impl Daemon {
     /// Starts a search and returns at once; it collects responses in the background.
     pub fn start_search(
         self: &Arc<Self>,
-        params: SearchParams,
+        mut params: SearchParams,
     ) -> Result<Arc<SearchEntry>, ApiError> {
+        params.timeout = params.timeout.min(MAX_TIMEOUT);
+        if params.response_limit == 0 || params.response_limit > MAX_RESPONSE_LIMIT {
+            params.response_limit = MAX_RESPONSE_LIMIT;
+        }
+        if params.file_limit == 0 || params.file_limit > MAX_FILE_LIMIT {
+            params.file_limit = MAX_FILE_LIMIT;
+        }
+        if self.searches.running() >= MAX_RUNNING {
+            return Err(ApiError::too_many(
+                "Too many searches are running; wait for one to finish",
+                Some(5),
+            ));
+        }
         let query = params.query.trim().to_owned();
         if query.is_empty() {
             return Err(ApiError::bad_request("Search text must not be blank"));
@@ -305,6 +356,10 @@ impl Daemon {
             state.ended_at_ms = Some(ended);
             (state.responses.clone(), entry.started_at_ms)
         };
+        if !self.is_registered(entry) {
+            // Deleted while it ran: nothing to keep.
+            return;
+        }
         let new = NewSearch {
             token: entry.token,
             query: entry.query.clone(),
@@ -322,12 +377,32 @@ impl Daemon {
             })
             .await;
         match saved {
-            Ok(id) => entry.lock().store_id = Some(id),
+            Ok(id) if self.is_registered(entry) => {
+                let mut state = entry.lock();
+                state.store_id = Some(id);
+                // The store has them; they load on demand.
+                state.responses = Vec::new();
+                state.loaded = false;
+            }
+            Ok(id) => {
+                // Deleted while it was being saved.
+                if let Err(error) = self.db(move |store| store.delete_search(id)).await {
+                    tracing::warn!(%error, "a deleted search could not be removed");
+                }
+                return;
+            }
             Err(error) => tracing::warn!(%error, "a search could not be recorded"),
         }
+        self.searches.evict();
         self.publish(ServerEvent::SearchFinished {
             search: entry.info(),
         });
+    }
+
+    fn is_registered(&self, entry: &Arc<SearchEntry>) -> bool {
+        self.searches
+            .get(&entry.id)
+            .is_some_and(|found| Arc::ptr_eq(&found, entry))
     }
 
     /// Cancels a running search; false when it is not running.
@@ -372,9 +447,6 @@ impl Daemon {
         let responses = self
             .db(move |store| store.search_responses(store_id))
             .await?;
-        let mut state = entry.lock();
-        state.responses.clone_from(&responses);
-        state.loaded = true;
         Ok(responses)
     }
 }

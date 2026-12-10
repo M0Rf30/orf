@@ -46,6 +46,11 @@ pub fn geoblock_from_settings(settings: &GeoBlockSettings) -> Result<Option<GeoB
     }
 }
 
+/// How many users' statistics the policy keeps. Any peer that asks for a file is looked up, so
+/// the table is bounded: when it is full it starts over, and the users still around are asked
+/// about again the next time they ask for something.
+const MAX_PEERS: usize = 4096;
+
 #[derive(Debug, Clone, Copy)]
 struct PeerShares {
     files: u32,
@@ -112,10 +117,14 @@ impl StandardUploadPolicy {
 
     /// Records how much a peer shares (from the server's user stats); leecher rules use it.
     pub fn set_peer_shares(&self, user: &str, files: u32, directories: u32) {
-        self.peers
+        let mut peers = self
+            .peers
             .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(user.to_owned(), PeerShares { files, directories });
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if peers.len() >= MAX_PEERS && !peers.contains_key(user) {
+            peers.clear();
+        }
+        peers.insert(user.to_owned(), PeerShares { files, directories });
     }
 
     /// The users the leecher rules have met without knowing how much they share, once each:

@@ -15,7 +15,7 @@ use crate::fmt;
 use crate::model::{Level, LogLine};
 use crate::t;
 use crate::theme::{ThemeExt as _, size};
-use crate::widgets::{Icon, Segmented, TextExt};
+use crate::widgets::{Segmented, TextExt};
 
 const KEEP: usize = 5000;
 
@@ -68,25 +68,29 @@ impl LogScreen {
 
     pub fn push(&mut self, line: LogLine) {
         if self.lines.len() == KEEP {
-            self.lines.remove(0);
+            let evicted = self.lines.remove(0);
+            // `shown` is an ordered subset of `lines`: the evicted line leads it.
+            if evicted.level >= self.min {
+                self.shown.remove(0);
+                self.list.splice(0..1, 0);
+            }
         }
         self.lines.push(line.clone());
         if line.level >= self.min {
             self.shown.push(line);
             let n = self.shown.len();
             self.list.splice(n - 1..n - 1, 1);
-            if n > KEEP {
-                self.shown.remove(0);
-                self.list.splice(0..1, 0);
-            }
         }
     }
 }
 
 impl OrfApp {
-    pub(crate) fn render_log(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_log(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = cx.theme().clone();
-        let _ = window;
         let selected = match self.log_view.min {
             Level::Debug => 0,
             Level::Info => 1,
@@ -173,7 +177,6 @@ impl OrfApp {
             .flex_1()
             .into_any_element()
         };
-        let _ = Icon::Log;
         super::super::app::screen_root()
             .child(bar)
             .child(body)

@@ -115,6 +115,9 @@ pub struct ServerSettings {
     pub url_base: String,
     pub auth: AuthSettings,
     pub cors_allowed_origins: Vec<String>,
+    /// Reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed; none by
+    /// default, so the address of the TCP peer is the client's.
+    pub trusted_proxies: Vec<IpNet>,
     pub metrics: MetricsSettings,
     pub webhooks: Vec<Webhook>,
     pub scripts: Vec<Script>,
@@ -140,6 +143,7 @@ impl Default for ServerSettings {
                 lockout_secs: 900,
             },
             cors_allowed_origins: Vec::new(),
+            trusted_proxies: Vec::new(),
             metrics: MetricsSettings {
                 enabled: false,
                 url: "/metrics".to_owned(),
@@ -289,7 +293,7 @@ fn parse_api_key_line(line: &str) -> Result<ApiKey, SettingsError> {
     let mut key = None;
     let mut role = Role::ReadOnly;
     let mut cidrs = Vec::new();
-    for part in line.split(';') {
+    for part in line.split(';').map(str::trim) {
         let lower = part.to_ascii_lowercase();
         if lower.starts_with("role=") {
             role = parse_role(part.split_once('=').map_or("", |(_, role)| role))?;
@@ -303,7 +307,9 @@ fn parse_api_key_line(line: &str) -> Result<ApiKey, SettingsError> {
             }
         } else {
             check_key(part)?;
-            key = Some(part.to_owned());
+            if key.replace(part.to_owned()).is_some() {
+                return bad("the API key has more than one value");
+            }
         }
     }
     let key = key.ok_or_else(|| SettingsError("the API key has no value".to_owned()))?;
@@ -371,6 +377,17 @@ impl ServerSettings {
         let origins = strings(&tree, &["web", "cors", "allowedorigins"]);
         if !origins.is_empty() {
             self.cors_allowed_origins = origins;
+        }
+        let proxies = strings(&tree, &["web", "trustedproxies"]);
+        if !proxies.is_empty() {
+            self.trusted_proxies = proxies
+                .iter()
+                .map(|net| {
+                    parse_cidr(net).map_err(|_| {
+                        SettingsError(format!("web.trusted_proxies entry {net} is invalid"))
+                    })
+                })
+                .collect::<Result<_, _>>()?;
         }
         self.apply_metrics(&tree)?;
         self.apply_integrations(&tree)
@@ -622,6 +639,7 @@ impl ServerSettings {
             &["cors", "allowed_origins"],
             "SLSKD_CORS_ALLOWED_ORIGINS",
         );
+        set(&mut web, &["trusted_proxies"], "SLSKD_TRUSTED_PROXIES");
         set(&mut metrics, &["enabled"], "SLSKD_METRICS");
         set(&mut metrics, &["url"], "SLSKD_METRICS_URL");
         set(
@@ -734,6 +752,30 @@ mod tests {
         assert_eq!(key.role, Role::ReadWrite);
         assert_eq!(key.cidrs.len(), 2);
         assert!(key.cidrs[1].contains(&"192.168.1.5".parse::<IpAddr>().unwrap()));
+    }
+
+    #[test]
+    fn spaces_around_the_parts_of_an_api_key_line_do_not_replace_the_key() {
+        let key = parse_api_key_line("0123456789abcdefghij; role=administrator ; cidr=10.0.0.0/8")
+            .unwrap();
+        assert_eq!(key.key, "0123456789abcdefghij");
+        assert_eq!(key.role, Role::Administrator);
+        assert!(parse_api_key_line("0123456789abcdefghij;abcdefghijklmnopqrst").is_err());
+    }
+
+    #[test]
+    fn trusted_proxies_are_none_unless_configured() {
+        let mut settings = ServerSettings::default();
+        assert!(settings.trusted_proxies.is_empty());
+        settings
+            .apply(yaml("web:\n  trusted_proxies: 10.0.0.0/8, 192.168.1.5\n"))
+            .unwrap();
+        assert_eq!(settings.trusted_proxies.len(), 2);
+        assert!(
+            settings
+                .apply(yaml("web:\n  trusted_proxies: not-an-address\n"))
+                .is_err()
+        );
     }
 
     #[test]

@@ -101,7 +101,6 @@ impl OrfApp {
                         app.go(Screen::Wishlist, cx);
                     })),
             );
-        let _ = px(0.0);
         self.later_screen(t!("nav-automation"), empty, cx)
     }
 }
@@ -157,7 +156,9 @@ fn stream_card(ix: usize, row: &StreamRow, t: &Theme, cx: &mut Context<OrfApp>) 
         StreamState::Running => (t!("streams-state-running"), Tone::Ok),
         StreamState::Complete => (t!("streams-state-complete"), Tone::Ok),
         StreamState::Failed => (t!("streams-state-failed"), Tone::Bad),
-        StreamState::Cancelled => (t!("streams-state-cancelled"), Tone::Plain),
+        StreamState::Cancelled | StreamState::Unknown => {
+            (t!("streams-state-cancelled"), Tone::Plain)
+        }
     };
     let name = fmt::file_name(&info.path).to_owned();
     let folder = fmt::folder_name(fmt::folder(&info.path)).to_owned();

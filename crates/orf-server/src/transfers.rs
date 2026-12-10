@@ -475,6 +475,7 @@ impl Daemon {
                 .await;
                 true
             }
+            TransferState::Unknown => false,
         }
     }
 

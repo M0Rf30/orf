@@ -5,13 +5,14 @@
 //! happens. It runs the same on the desktop (reqwest, tokio) and in the browser (fetch,
 //! `spawn_local`), which is why nothing in here names the engine.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use futures::future::{AbortHandle, abortable};
 use orf_api::TransferState;
 use orf_api::client::{Auth, Client, Error as ApiError, ListKind};
 use orf_api::v1::{
@@ -68,6 +69,19 @@ impl Rt {
         #[cfg(target_arch = "wasm32")]
         wasm_bindgen_futures::spawn_local(future);
     }
+
+    /// Like [`Rt::spawn`], for a task that must end with its owner: aborting the handle drops
+    /// the future, and with it everything it holds.
+    pub fn spawn_abortable(
+        &self,
+        future: impl Future<Output = ()> + MaybeSend + 'static,
+    ) -> AbortHandle {
+        let (future, handle) = abortable(future);
+        self.spawn(async move {
+            let _ = future.await;
+        });
+        handle
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -94,6 +108,35 @@ const MAX_BACKOFF: u64 = 15;
 const CONVERSATIONS: usize = 50;
 /// How many chat events are kept to hand a new subscriber.
 const HISTORY: usize = 4000;
+/// How many private message ids are remembered as passed on.
+const DELIVERED: usize = 20_000;
+
+/// The ids of the private messages that were passed on, oldest forgotten first: the same
+/// message arrives again whenever the conversations are read again.
+#[derive(Default)]
+struct Delivered {
+    seen: HashSet<i64>,
+    order: VecDeque<i64>,
+}
+
+impl Delivered {
+    /// Whether `id` is new; a message without an id is always new.
+    fn first(&mut self, id: i64) -> bool {
+        if id == 0 {
+            return true;
+        }
+        if !self.seen.insert(id) {
+            return false;
+        }
+        self.order.push_back(id);
+        if self.order.len() > DELIVERED
+            && let Some(old) = self.order.pop_front()
+        {
+            self.seen.remove(&old);
+        }
+        true
+    }
+}
 
 /// How a daemon is reached.
 #[derive(Clone, Debug)]
@@ -143,16 +186,19 @@ struct State {
     port: Option<PortReport>,
     rooms: Option<Vec<RoomEntry>>,
     /// Private messages and what was said in rooms, for whoever subscribes later.
-    history: Vec<Event>,
+    history: VecDeque<Event>,
     joined: HashSet<String>,
-    /// The newest private message id that was passed on.
-    last_private: i64,
+    /// The private messages that were passed on.
+    delivered: Delivered,
     /// How many messages of each room were passed on.
     room_messages: HashMap<String, usize>,
     searches: Searches,
     counters: Statistics,
     shared: (u64, u64),
     started_at: i64,
+    /// The daemon run (`started_at`) the settings were last saved to: they wait for a restart
+    /// to take effect, so until the daemon restarts they stay in front of what it reports.
+    settings_saved_run: Option<i64>,
     signed_out: bool,
 }
 
@@ -168,6 +214,16 @@ struct Inner {
 /// The daemon behind a URL, as the [`Backend`] of the UI.
 pub struct RemoteBackend {
     inner: Arc<Inner>,
+    /// The tasks that follow the daemon: they end with the backend.
+    tasks: Vec<AbortHandle>,
+}
+
+impl Drop for RemoteBackend {
+    fn drop(&mut self) {
+        for task in &self.tasks {
+            task.abort();
+        }
+    }
 }
 
 impl RemoteBackend {
@@ -184,17 +240,19 @@ impl RemoteBackend {
             state: Mutex::new(State::default()),
         });
         let driver = inner.clone();
-        rt.spawn(async move { driver.drive().await });
         let poller = inner.clone();
-        rt.spawn(async move { poller.follow_streams().await });
         let (_, mut live) = log.subscribe();
         let pump = inner.clone();
-        rt.spawn(async move {
-            while let Some(line) = live.next().await {
-                pump.send_all(&[Event::Log(line)]);
-            }
-        });
-        Self { inner }
+        let tasks = vec![
+            rt.spawn_abortable(async move { driver.drive().await }),
+            rt.spawn_abortable(async move { poller.follow_streams().await }),
+            rt.spawn_abortable(async move {
+                while let Some(line) = live.next().await {
+                    pump.send_all(&[Event::Log(line)]);
+                }
+            }),
+        ];
+        Self { inner, tasks }
     }
 
     /// Where this backend connects.
@@ -298,7 +356,7 @@ fn file_name(path: &str) -> &str {
 
 fn key_of(direction: Direction, id: i64) -> String {
     match direction {
-        Direction::Download => format!("d{id}"),
+        Direction::Download | Direction::Unknown => format!("d{id}"),
         Direction::Upload => format!("u{id}"),
     }
 }
@@ -312,7 +370,7 @@ fn id_of(key: &str) -> Option<i64> {
 #[must_use]
 pub fn transfer_of(info: &TransferInfo) -> Transfer {
     let (state, bytes, size, speed, file) = match &info.state {
-        TransferState::Queued => (
+        TransferState::Queued | TransferState::Unknown => (
             XferState::Queued {
                 place: info.queue_position,
             },
@@ -363,7 +421,7 @@ pub fn transfer_of(info: &TransferInfo) -> Transfer {
     Transfer {
         key: key_of(info.direction, info.id),
         dir: match info.direction {
-            Direction::Download => Dir::Down,
+            Direction::Download | Direction::Unknown => Dir::Down,
             Direction::Upload => Dir::Up,
         },
         user: info.user.clone(),
@@ -378,7 +436,7 @@ pub fn transfer_of(info: &TransferInfo) -> Transfer {
 
 fn presence_of(presence: v1::Presence) -> Presence {
     match presence {
-        v1::Presence::Offline => Presence::Offline,
+        v1::Presence::Offline | v1::Presence::Unknown => Presence::Offline,
         v1::Presence::Away => Presence::Away,
         v1::Presence::Online => Presence::Online,
     }
@@ -640,6 +698,9 @@ impl Inner {
     async fn drive(self: Arc<Self>) {
         let mut attempt = 0u32;
         loop {
+            if self.is_signed_out() {
+                return;
+            }
             // The socket does not say why it was refused, a plain request does.
             match self.client.session().await {
                 Ok(_) => {}
@@ -661,8 +722,18 @@ impl Inner {
             match self.client.subscribe().await {
                 Ok(mut stream) => {
                     while let Some(item) = stream.next().await {
+                        if self.is_signed_out() {
+                            return;
+                        }
                         match item {
-                            Ok(event) => self.on_event(event),
+                            Ok(event) => {
+                                // The daemon is there again: the next drop starts from the
+                                // shortest wait.
+                                if matches!(event, ServerEvent::Hello { .. }) {
+                                    attempt = 0;
+                                }
+                                self.on_event(event);
+                            }
                             Err(ApiError::Decode(error)) => {
                                 self.log(Level::Debug, format!("an event was skipped: {error}"));
                             }
@@ -677,6 +748,10 @@ impl Inner {
             self.set_conn(Conn::Reconnecting { attempt, secs });
             sleep(Duration::from_secs(secs)).await;
         }
+    }
+
+    fn is_signed_out(&self) -> bool {
+        lock(&self.state).signed_out
     }
 
     fn on_event(self: &Arc<Self>, event: ServerEvent) {
@@ -770,15 +845,40 @@ impl Inner {
                 state.shared = (u64::from(files), u64::from(directories));
                 vec![Event::Statistics(statistics(state))]
             }),
+            ServerEvent::Presence {
+                user,
+                presence,
+                privileged,
+            } => self.send_all(&[Event::Presence {
+                user,
+                presence: presence_of(presence),
+                privileged,
+            }]),
+            ServerEvent::UserStats {
+                user,
+                average_speed,
+                files,
+                directories,
+            } => self.send_all(&[Event::UserStats {
+                user,
+                speed: average_speed,
+                files,
+                folders: directories,
+            }]),
+            ServerEvent::RoomUserJoined { room, user } => {
+                self.send_all(&[Event::Room(RoomChange::UserJoined { room, user })]);
+            }
+            ServerEvent::RoomUserLeft { room, user } => {
+                self.send_all(&[Event::Room(RoomChange::UserLeft { room, user })]);
+            }
         }
     }
 
     fn private(&self, message: &v1::PrivateMessage) {
         self.apply(|state| {
-            if message.id != 0 && message.id <= state.last_private && message.incoming {
+            if !state.delivered.first(message.id) {
                 return Vec::new();
             }
-            state.last_private = state.last_private.max(message.id);
             if message.incoming {
                 state.counters.messages_in += 1;
             }
@@ -1041,7 +1141,14 @@ impl Inner {
                 let settings = settings_from_json(&json);
                 self.apply(|state| {
                     // Saved changes that wait for a restart stay in front of what runs.
-                    let settings = state.settings.clone().unwrap_or(settings);
+                    let pending = state.settings_saved_run == Some(state.started_at);
+                    let settings = match state.settings.clone() {
+                        Some(saved) if pending => saved,
+                        _ => settings,
+                    };
+                    if !pending {
+                        state.settings_saved_run = None;
+                    }
                     state.settings = Some(settings.clone());
                     vec![Event::Settings(Box::new(settings))]
                 });
@@ -1075,6 +1182,17 @@ impl Inner {
             self.set_interests(own);
         }
         if let Ok(rooms) = joined {
+            // Rooms left while this client was away (or by an orfd that restarted).
+            let kept: HashSet<&str> = rooms.iter().map(|room| room.name.as_str()).collect();
+            let gone: Vec<String> = lock(&self.state)
+                .joined
+                .iter()
+                .filter(|name| !kept.contains(name.as_str()))
+                .cloned()
+                .collect();
+            for name in gone {
+                self.left(&name);
+            }
             for room in rooms {
                 let name = room.name.clone();
                 self.joined(room);
@@ -1163,10 +1281,11 @@ impl Inner {
     fn replace_transfers(&self, infos: &[TransferInfo]) {
         let all: Vec<Transfer> = infos.iter().map(transfer_of).collect();
         self.apply(|state| {
+            let kept: HashSet<&str> = all.iter().map(|t| t.key.as_str()).collect();
             let gone: Vec<String> = state
                 .transfers
                 .iter()
-                .filter(|old| all.iter().all(|t| t.key != old.key))
+                .filter(|old| !kept.contains(old.key.as_str()))
                 .map(|t| t.key.clone())
                 .collect();
             state.transfers.clone_from(&all);
@@ -1647,6 +1766,7 @@ impl Inner {
                 };
                 self.apply(|state| {
                     state.settings = Some(shown.clone());
+                    state.settings_saved_run = Some(state.started_at);
                     vec![Event::SettingsSaved(Ok(()))]
                 });
                 self.notice(
@@ -1684,9 +1804,9 @@ fn finished(transfer: &Transfer) -> Event {
 /// Keeps a chat event for a subscriber that comes later.
 fn remember(state: &mut State, event: Event) {
     if state.history.len() >= HISTORY {
-        state.history.remove(0);
+        state.history.pop_front();
     }
-    state.history.push(event);
+    state.history.push_back(event);
 }
 
 #[cfg(test)]
@@ -1777,6 +1897,21 @@ mod tests {
         let mut with_password = settings;
         with_password.password = "secret".to_owned();
         assert_eq!(settings_patch(&with_password)["password"], "secret");
+    }
+
+    #[test]
+    fn a_private_message_is_passed_on_once_whatever_its_conversation() {
+        let mut delivered = Delivered::default();
+        // Conversation A holds ids 10 and 12, B holds 11: reading A first loses nothing of B.
+        assert!(delivered.first(10));
+        assert!(delivered.first(12));
+        assert!(delivered.first(11));
+        // The same messages again, as after a reconnect.
+        assert!(!delivered.first(10));
+        assert!(!delivered.first(11));
+        // One without an id cannot be told apart.
+        assert!(delivered.first(0));
+        assert!(delivered.first(0));
     }
 
     #[test]

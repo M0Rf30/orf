@@ -76,10 +76,18 @@ impl Imported {
     pub fn apply(&self, store: &Store, at: i64) -> Result<ImportCounts, StoreError> {
         let mut counts = ImportCounts::default();
         for user in &self.users {
-            if store.user(&user.username)?.is_none() {
-                store.save_user(user)?;
-                counts.users += 1;
+            // A user merely remembered (seen, not a buddy) takes the imported buddy entry.
+            let mut entry = user.clone();
+            match store.user(&user.username)? {
+                Some(known) if known.buddy || !user.buddy => continue,
+                Some(known) => {
+                    entry.last_seen = entry.last_seen.or(known.last_seen);
+                    entry.country = entry.country.or(known.country);
+                }
+                None => {}
             }
+            store.save_user(&entry)?;
+            counts.users += 1;
         }
         for entry in &self.list_entries {
             let known = store
@@ -162,7 +170,23 @@ pub fn write_config(path: &Path, config: &Config) -> Result<(), ImportError> {
         options.mode(0o600);
     }
     let mut file = options.open(path).map_err(write_error)?;
+    #[cfg(unix)]
+    {
+        // The mode above only applies to a file this call creates.
+        use std::os::unix::fs::PermissionsExt as _;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))
+            .map_err(write_error)?;
+    }
     file.write_all(text.as_bytes()).map_err(write_error)
+}
+
+const fn days_in_month(year: i64, month: i64) -> i64 {
+    match month {
+        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
 }
 
 /// Seconds since the epoch of a civil date and time, taken as UTC; none when it is not a
@@ -176,7 +200,7 @@ pub(crate) fn epoch_seconds(
     second: i64,
 ) -> Option<i64> {
     if !(1..=12).contains(&month)
-        || !(1..=31).contains(&day)
+        || !(1..=days_in_month(year, month)).contains(&day)
         || !(0..24).contains(&hour)
         || !(0..60).contains(&minute)
         || !(0..=60).contains(&second)
@@ -204,6 +228,9 @@ mod tests {
         assert_eq!(epoch_seconds(2000, 3, 1, 0, 0, 0), Some(951_868_800));
         assert_eq!(epoch_seconds(2024, 2, 29, 12, 30, 15), Some(1_709_209_815));
         assert_eq!(epoch_seconds(2026, 13, 1, 0, 0, 0), None);
+        assert_eq!(epoch_seconds(2024, 2, 31, 0, 0, 0), None);
+        assert_eq!(epoch_seconds(2023, 2, 29, 0, 0, 0), None);
+        assert_eq!(epoch_seconds(2024, 4, 31, 0, 0, 0), None);
     }
 
     #[test]

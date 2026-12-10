@@ -186,8 +186,40 @@ pub struct Probe {
 
 /// Tries to map `port` now (UPnP, then NAT-PMP) and removes the probe mapping again. Lets a
 /// user check that automatic mapping works on their router. Blocks for several seconds.
+///
+/// `live` is the status of the running [`PortMapper`] for this port, if there is one: a router
+/// mapping it holds is reported, never probed over and removed.
 #[must_use]
-pub fn probe(port: u16, settings: &NatSettings) -> Probe {
+pub fn probe(port: u16, live: Option<MappingStatus>, settings: &NatSettings) -> Probe {
+    if port == 0 {
+        return Probe {
+            ok: false,
+            backend: "none",
+            external: None,
+            advice: "No port is being listened on yet; connect first, or set a listen port in the \
+                     settings."
+                .to_owned(),
+        };
+    }
+    if let Some(MappingStatus::Mapped {
+        protocol,
+        external_ip,
+        external_port,
+    }) = live
+    {
+        return Probe {
+            ok: true,
+            backend: match protocol {
+                MapProtocol::Upnp => "upnp",
+                MapProtocol::NatPmp => "natpmp",
+            },
+            external: external_ip.map(|ip| format!("{ip}:{external_port}")),
+            advice: format!(
+                "Automatic port mapping works. TCP {external_port} is open on your router, so \
+                 firewalled peers and the server can reach you."
+            ),
+        };
+    }
     let backends = Backends {
         upnp: settings.upnp,
         nat_pmp: settings.nat_pmp,
@@ -317,7 +349,7 @@ fn keep_mapped(
         if let Some((backend, lease)) = map(warned) {
             warned = false;
             set_status(status, backend.status());
-            if manage(&backend, lease, port, stop, wait) {
+            if manage(&backend, lease, stop, wait) {
                 return;
             }
             set_status(status, MappingStatus::Searching);
@@ -344,7 +376,6 @@ fn keep_mapped(
 fn manage(
     backend: &Backend,
     lease: u32,
-    port: u16,
     stop: &AtomicBool,
     wait: &mut impl FnMut(Duration, &AtomicBool) -> bool,
 ) -> bool {
@@ -353,7 +384,7 @@ fn manage(
         if wait(renew_after, stop) {
             break;
         }
-        if !renew(backend, port) {
+        if !renew(backend) {
             tracing::warn!("failed to renew the port mapping; starting over");
             return false;
         }
@@ -469,7 +500,7 @@ fn map_natpmp(port: u16) -> Option<(Backend, u32)> {
     ))
 }
 
-fn renew(backend: &Backend, port: u16) -> bool {
+fn renew(backend: &Backend) -> bool {
     match backend {
         Backend::Upnp {
             gateway,
@@ -486,11 +517,19 @@ fn renew(backend: &Backend, port: u16) -> bool {
                 MAPPING_DESCRIPTION,
             )
             .is_ok(),
+        // Ask for the port the router granted, not the one first suggested.
         Backend::NatPmp {
             gateway,
             internal_port,
-            ..
-        } => pmp::map_tcp(*gateway, *internal_port, port, LEASE_SECS, NATPMP_ATTEMPTS).is_ok(),
+            external_port,
+        } => pmp::map_tcp(
+            *gateway,
+            *internal_port,
+            *external_port,
+            LEASE_SECS,
+            NATPMP_ATTEMPTS,
+        )
+        .is_ok(),
     }
 }
 

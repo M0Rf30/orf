@@ -6,7 +6,7 @@
 //! (`orf-server`) is the full one; this answers the same way (`206`, a body that follows the
 //! download, `X-Orf-Progressive`) with a thread per connection and no HTTP library.
 
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::time::Duration;
 
@@ -66,7 +66,7 @@ fn status_only(out: &mut impl Write, status: &str) -> io::Result<()> {
 fn serve(connection: TcpStream, streams: &StreamManager, handle: &Handle) -> io::Result<()> {
     connection.set_read_timeout(Some(Duration::from_secs(10)))?;
     let mut out = connection.try_clone()?;
-    let mut reader = BufReader::new(connection);
+    let mut reader = BufReader::new(connection.take(MAX_HEAD as u64));
     let mut request = String::new();
     reader.read_line(&mut request)?;
     let mut parts = request.split_whitespace();

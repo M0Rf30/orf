@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
@@ -68,8 +68,14 @@ impl ShareWatcher {
                 // The loop ends when the watcher (and with it the sender) is dropped.
                 while let Ok(first) = receiver.recv() {
                     let mut dirty = HashSet::from([first]);
+                    // Continuous writes must not postpone the rescan forever.
+                    let deadline = Instant::now() + debounce.saturating_mul(10);
                     loop {
-                        match receiver.recv_timeout(debounce) {
+                        let wait = debounce.min(deadline.saturating_duration_since(Instant::now()));
+                        if wait.is_zero() {
+                            break;
+                        }
+                        match receiver.recv_timeout(wait) {
                             Ok(id) => {
                                 dirty.insert(id);
                             }

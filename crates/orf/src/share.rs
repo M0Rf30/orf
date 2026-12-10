@@ -9,6 +9,7 @@ use clap::{Subcommand, ValueEnum};
 use orf_core::shares::{PermissionLevel, ShareRootConfig};
 use orf_core::{Config, Engine, import};
 
+use crate::commands::emit;
 use crate::exit::{Exit, Failure};
 
 /// Who may see a shared folder.
@@ -35,7 +36,8 @@ impl From<Level> for PermissionLevel {
 #[derive(Debug, Subcommand)]
 pub enum Share {
     /// Share a folder. Writes orf.toml (the previous file is kept as orf.toml.bak); a running
-    /// `orf serve` picks the change up at its next rescan.
+    /// `orf serve` or `orfd` reads the shared folders at start, so restart it for the change to
+    /// take effect.
     Add {
         folder: PathBuf,
         /// The name peers see for the folder [default: the folder's own name].
@@ -90,7 +92,7 @@ pub fn edit(settings: Option<PathBuf>, command: Share) -> Result<(), Failure> {
                 level: level.into(),
             });
             import::write_config(&path, &config).map_err(into_failure)?;
-            println!("sharing {}", folder.display());
+            emit(&format!("sharing {}", folder.display()));
         }
         Share::Remove { folder } => {
             let canonical = std::fs::canonicalize(&folder).ok();
@@ -109,16 +111,16 @@ pub fn edit(settings: Option<PathBuf>, command: Share) -> Result<(), Failure> {
                 ));
             }
             import::write_config(&path, &config).map_err(into_failure)?;
-            println!("stopped sharing {folder}");
+            emit(&format!("stopped sharing {folder}"));
         }
         Share::List => {
             for root in &config.shares.roots {
-                println!(
+                emit(&format!(
                     "{}\t{}\t{}",
                     level_name(root.level),
                     root_name(root),
                     root.path.display()
-                );
+                ));
             }
         }
         // Needs the engine; see `rescan`.
@@ -131,7 +133,7 @@ pub fn edit(settings: Option<PathBuf>, command: Share) -> Result<(), Failure> {
 pub async fn rescan(engine: &Engine) -> Result<(), Failure> {
     let report = engine.rescan_shares().await?;
     let shares = engine.shares().await?;
-    println!(
+    emit(&format!(
         "{} added, {} updated, {} removed, {} unchanged, {} skipped; sharing {} files in {} folders",
         report.added,
         report.updated,
@@ -140,7 +142,7 @@ pub async fn rescan(engine: &Engine) -> Result<(), Failure> {
         report.skipped,
         shares.file_count(),
         shares.folder_count(),
-    );
+    ));
     if report.unreadable_roots > 0 {
         return Err(Failure::new(
             Exit::Failure,

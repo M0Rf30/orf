@@ -1,53 +1,30 @@
 // SPDX-FileCopyrightText: 2026 Gianluca Boiano
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Where the window meets the desktop: opening folders and registering the `slsk://` handler.
-//! A page in the browser has neither.
-
-/// The desktop file that carries the `slsk://` scheme.
-pub const DESKTOP_ID: &str = "io.github.m0rf30.Orf.desktop";
+//! Where the window meets the desktop: opening files and folders, handing streams to players.
+//! A page in the browser has none of it.
 
 /// Opens a file or folder with the desktop's default application.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn open_path(path: &str) {
     use std::process::{Command, Stdio};
-    let _ = Command::new("xdg-open")
+    let child = Command::new("xdg-open")
         .arg(path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn();
-}
-
-/// Makes orf the handler of `slsk://` links.
-///
-/// # Errors
-/// A readable reason when `xdg-mime` is missing or refuses.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn register_url_handler() -> Result<(), String> {
-    use std::process::Command;
-    let status = Command::new("xdg-mime")
-        .args(["default", DESKTOP_ID, "x-scheme-handler/slsk"])
-        .status()
-        .map_err(|e| e.to_string())?;
-    status
-        .success()
-        .then_some(())
-        .ok_or_else(|| format!("xdg-mime: {status}"))
+    if let Ok(mut child) = child {
+        // Wait for it somewhere else, or it stays a zombie until the app exits.
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
 }
 
 /// The browser cannot open a folder of the daemon's machine.
 #[cfg(target_arch = "wasm32")]
 pub fn open_path(_path: &str) {}
-
-/// The browser cannot register a URL handler for the desktop.
-///
-/// # Errors
-/// Always: the page is not an application of the desktop.
-#[cfg(target_arch = "wasm32")]
-pub fn register_url_handler() -> Result<(), String> {
-    Err("not available in the browser".to_owned())
-}
 
 /// Opens `url` in aulos, which a running instance takes through MPRIS `OpenUri`.
 ///
@@ -89,10 +66,17 @@ pub fn add_to_rmpd(url: &str) -> Result<(), String> {
 
     let host = std::env::var("MPD_HOST").unwrap_or_else(|_| "127.0.0.1".to_owned());
     let port = std::env::var("MPD_PORT").unwrap_or_else(|_| "6600".to_owned());
-    let stream =
-        std::net::TcpStream::connect(format!("{host}:{port}")).map_err(|e| e.to_string())?;
+    let address = std::net::ToSocketAddrs::to_socket_addrs(&format!("{host}:{port}"))
+        .map_err(|e| e.to_string())?
+        .next()
+        .ok_or_else(|| format!("{host}:{port} has no address"))?;
+    let stream = std::net::TcpStream::connect_timeout(&address, Duration::from_secs(5))
+        .map_err(|e| e.to_string())?;
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
+        .map_err(|e| e.to_string())?;
+    stream
+        .set_write_timeout(Some(Duration::from_secs(10)))
         .map_err(|e| e.to_string())?;
     let mut out = stream.try_clone().map_err(|e| e.to_string())?;
     let mut lines = BufReader::new(stream);

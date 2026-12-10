@@ -122,6 +122,12 @@ async fn keep_connecting(daemon: Arc<Daemon>) {
     loop {
         match daemon.engine.connect().await {
             Ok(()) => return,
+            // Trying again would not change the answer, and a server that is asked again and
+            // again may ban the account or the address: the engine stops on these too.
+            Err(error @ (orf_core::Error::LoginRejected(_) | orf_core::Error::Config(_))) => {
+                tracing::error!(%error, "Soulseek refused the login; the daemon stays offline until the settings change");
+                return;
+            }
             Err(error) => tracing::warn!(%error, "cannot connect to Soulseek yet; retrying"),
         }
         tokio::select! {
@@ -139,10 +145,10 @@ pub async fn run(loaded: Loaded, logs: LogBuffer) -> Result<bool, String> {
         paths,
     } = loaded;
     if settings.auth.generated_password {
-        tracing::warn!(
-            username = %settings.auth.username,
-            password = %settings.auth.password,
-            "no password is configured; this one is for this run only"
+        // Not through `tracing`: the log is kept where the API can read it.
+        eprintln!(
+            "orfd: no password is configured; this one is for this run only: user '{}', password '{}'",
+            settings.auth.username, settings.auth.password
         );
     }
     let engine = Engine::new(config);

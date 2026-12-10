@@ -6,6 +6,7 @@
 
 use std::fmt::Write as _;
 use std::pin::Pin;
+use std::time::Duration;
 
 use futures_util::{Stream, StreamExt};
 use reqwest::Method;
@@ -87,7 +88,7 @@ impl Client {
     #[must_use]
     pub fn new(base: &str, auth: Auth) -> Self {
         Self {
-            http: reqwest::Client::new(),
+            http: http_client(),
             base: base.trim_end_matches('/').to_owned(),
             auth,
         }
@@ -106,7 +107,10 @@ impl Client {
 
     fn request(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
         let changes = !matches!(method, Method::GET | Method::HEAD | Method::OPTIONS);
-        let builder = self.http.request(method, self.url(path));
+        let builder = self
+            .http
+            .request(method, self.url(path))
+            .timeout(REQUEST_TIMEOUT);
         match &self.auth {
             Auth::None => builder,
             Auth::ApiKey(key) => builder.header("X-API-Key", key),
@@ -298,6 +302,12 @@ impl Client {
         let word = match direction {
             crate::v1::Direction::Download => "downloads",
             crate::v1::Direction::Upload => "uploads",
+            crate::v1::Direction::Unknown => {
+                return Err(Error::Status {
+                    status: 400,
+                    message: "unknown transfer direction".into(),
+                });
+            }
         };
         let kind = match which {
             crate::v1::Cleared::Finished => "finished",
@@ -672,25 +682,80 @@ fn page_cookie(name: &str) -> Option<String> {
     })
 }
 
+/// How long a connection may take to open.
+#[cfg(not(target_arch = "wasm32"))]
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// The longest a request may take, the daemon's slowest answer (a browse) included.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long the event stream may be quiet before the client pings the daemon, and again
+/// before it gives the connection up as dead.
+#[cfg(not(target_arch = "wasm32"))]
+const QUIET: Duration = Duration::from_secs(20);
+
+/// Without timeouts a daemon that hangs, or a connection that died without a word, would hold
+/// every caller forever. (A browser's `fetch` has no connect timeout of its own to set.)
+fn http_client() -> reqwest::Client {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        reqwest::Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .build()
+            .unwrap_or_default()
+    }
+    #[cfg(target_arch = "wasm32")]
+    reqwest::Client::new()
+}
+
 fn parse_event(text: &str) -> Result<ServerEvent> {
     serde_json::from_str(text).map_err(|e| Error::Decode(e.to_string()))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 async fn connect_ws(url: &str) -> Result<EventStream> {
+    use futures_util::SinkExt as _;
+    use tokio::time::timeout;
     use tokio_tungstenite::tungstenite::Message;
 
-    let (socket, _) = tokio_tungstenite::connect_async(url)
+    let (socket, _) = timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(url))
         .await
+        .map_err(|_| Error::Transport("the connection timed out".to_owned()))?
         .map_err(|e| Error::Transport(e.to_string()))?;
-    let stream = socket.filter_map(|frame| async move {
-        match frame {
-            Ok(Message::Text(text)) => Some(parse_event(text.as_str())),
-            Ok(Message::Close(_)) => None,
-            Ok(_) => None,
-            Err(e) => Some(Err(Error::Transport(e.to_string()))),
-        }
-    });
+    let (sink, source) = socket.split();
+    // A connection that dies without closing (a sleeping laptop, a dropped NAT entry) stays
+    // silent: ping it when it is quiet and give it up when even that goes unanswered.
+    let stream = futures_util::stream::unfold(
+        (sink, source, false),
+        |(mut sink, mut source, mut pinged)| async move {
+            loop {
+                match timeout(QUIET, source.next()).await {
+                    Ok(Some(Ok(Message::Text(text)))) => {
+                        return Some((parse_event(text.as_str()), (sink, source, false)));
+                    }
+                    Ok(Some(Ok(Message::Close(_))) | None) => return None,
+                    Ok(Some(Ok(_))) => pinged = false,
+                    Ok(Some(Err(e))) => {
+                        return Some((
+                            Err(Error::Transport(e.to_string())),
+                            (sink, source, pinged),
+                        ));
+                    }
+                    Err(_) if pinged => {
+                        let error = Error::Transport("the daemon stopped answering".to_owned());
+                        return Some((Err(error), (sink, source, pinged)));
+                    }
+                    Err(_) => {
+                        let sent =
+                            timeout(QUIET, sink.send(Message::Ping(Vec::new().into()))).await;
+                        if !matches!(sent, Ok(Ok(()))) {
+                            let error = Error::Transport("the daemon stopped answering".to_owned());
+                            return Some((Err(error), (sink, source, pinged)));
+                        }
+                        pinged = true;
+                    }
+                }
+            }
+        },
+    );
     Ok(Box::pin(stream))
 }
 

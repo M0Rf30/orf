@@ -115,7 +115,7 @@ pub async fn messages(
     let (_, rows) = find(&daemon, &user).await?;
     let rows: Vec<MessageRecord> = rows
         .into_iter()
-        .filter(|row| !query.un_acknowledged_only || row.read)
+        .filter(|row| !query.un_acknowledged_only || !row.read)
         .collect();
     Ok(json(&private_messages(&rows)))
 }

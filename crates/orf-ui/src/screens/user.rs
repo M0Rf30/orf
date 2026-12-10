@@ -13,7 +13,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, StyledImage as _, Window, div, img,
 };
 
-use super::common::{tab, tab_close};
+use super::common::{active_after_remove, tab, tab_close};
 use crate::app::{Act, OrfApp};
 use crate::backend::Backend;
 use crate::fmt;
@@ -103,12 +103,8 @@ impl UserScreen {
     fn close(&mut self, at: usize) {
         if at < self.tabs.len() {
             self.tabs.remove(at);
+            self.active = active_after_remove(self.active, at, self.tabs.len());
         }
-        self.active = if self.tabs.is_empty() {
-            None
-        } else {
-            Some(self.active.unwrap_or(0).min(self.tabs.len() - 1))
-        };
     }
 }
 

@@ -11,7 +11,7 @@ use orf_api::v1::{ServerEvent, SessionInfo};
 use orf_core::{Config, Engine, Store, StoreError, StreamManager};
 use tokio::sync::{Notify, broadcast};
 
-use crate::auth::Lockouts;
+use crate::auth::{Lockouts, Revocations};
 use crate::chat::Chat;
 use crate::error::ApiError;
 use crate::events::Bus;
@@ -49,6 +49,8 @@ pub struct Daemon {
     pub subsonic: crate::subsonic::Cache,
     pub chat: Chat,
     pub lockouts: Lockouts,
+    /// Login tokens that were logged out.
+    pub revoked: Revocations,
     pub logs: LogBuffer,
     /// Requests served, for `/metrics`.
     pub http_requests: AtomicU64,
@@ -85,6 +87,7 @@ impl Daemon {
             transfers: Transfers::default(),
             chat: Chat::default(),
             lockouts: Lockouts::default(),
+            revoked: Revocations::default(),
             logs,
             http_requests: AtomicU64::new(0),
             scanning: AtomicBool::new(false),

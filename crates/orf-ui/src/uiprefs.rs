@@ -55,13 +55,18 @@ impl Default for UiPrefs {
 }
 
 impl UiPrefs {
-    /// Reads the saved preferences; anything unreadable gives the defaults.
+    /// Reads the saved preferences; anything unreadable gives the defaults, and is kept aside
+    /// so the next save does not destroy what it held (a daemon address, a login).
     #[must_use]
     pub fn load() -> Self {
-        store::read()
-            .and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok())
-            .unwrap_or_default()
-            .with_env_overrides()
+        let saved = store::read().and_then(|bytes| {
+            serde_json::from_slice::<Self>(&bytes).ok().or_else(|| {
+                tracing::warn!("the saved preferences are unreadable; they are kept as a backup");
+                store::keep_unreadable(&bytes);
+                None
+            })
+        });
+        saved.unwrap_or_default().with_env_overrides()
     }
 
     /// `ORF_UI_SCREEN` (a screen id) and `ORF_UI_THEME` (`night` or `paper`) replace the saved
@@ -131,21 +136,42 @@ mod store {
         std::fs::read(path()?).ok()
     }
 
-    /// The file may hold a login token: only its owner reads it.
+    /// Sets the unreadable file aside as `ui.json.bak`.
+    pub fn keep_unreadable(_bytes: &[u8]) {
+        if let Some(path) = path() {
+            let _ = std::fs::rename(&path, path.with_extension("json.bak"));
+        }
+    }
+
+    /// The file may hold a login token: only its owner reads it. It is written beside the
+    /// file and moved over it, so a crash leaves the old one whole, and the move also
+    /// tightens the mode of a file an older build created readable by others.
     pub fn write(bytes: &[u8]) -> Result<(), String> {
+        use std::io::Write as _;
+
         let path = path().ok_or("there is no configuration folder")?;
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
-        let mut file = std::fs::OpenOptions::new();
-        file.write(true).create(true).truncate(true);
+        let temporary = path.with_extension("json.tmp");
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt as _;
-            file.mode(0o600);
+            options.mode(0o600);
         }
-        std::io::Write::write_all(&mut file.open(&path).map_err(|e| e.to_string())?, bytes)
-            .map_err(|e| e.to_string())
+        let result = options
+            .open(&temporary)
+            .and_then(|mut file| {
+                file.write_all(bytes)?;
+                file.sync_all()
+            })
+            .and_then(|()| std::fs::rename(&temporary, &path));
+        if result.is_err() {
+            let _ = std::fs::remove_file(&temporary);
+        }
+        result.map_err(|e| e.to_string())
     }
 }
 
@@ -160,6 +186,13 @@ mod store {
 
     pub fn read() -> Option<Vec<u8>> {
         storage()?.get_item(KEY).ok()??.into_bytes().into()
+    }
+
+    /// Keeps the unreadable text under another key.
+    pub fn keep_unreadable(bytes: &[u8]) {
+        if let (Some(storage), Ok(text)) = (storage(), std::str::from_utf8(bytes)) {
+            let _ = storage.set_item("orf.ui.bak", text);
+        }
     }
 
     pub fn write(bytes: &[u8]) -> Result<(), String> {

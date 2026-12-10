@@ -237,11 +237,8 @@ impl ChatScreen {
             RoomChange::Left { room } => {
                 if let Some(at) = self.room_ix(&room) {
                     self.rooms.remove(at);
-                    self.active_room = if self.rooms.is_empty() {
-                        None
-                    } else {
-                        Some(at.saturating_sub(1).min(self.rooms.len() - 1))
-                    };
+                    self.active_room =
+                        super::common::active_after_remove(self.active_room, at, self.rooms.len());
                 }
             }
             RoomChange::Message { room, user, text } => {
@@ -761,7 +758,6 @@ impl OrfApp {
             return div().into_any_element();
         };
         let name = room.name.clone();
-        let me = self.my_name();
         let buddies_here = room
             .users
             .iter()
@@ -820,7 +816,6 @@ impl OrfApp {
         )
         .flex_1()
         .min_h_0();
-        let _ = me;
         let members = self.members_pane(t, cx);
         let target = name.clone();
         let submit = crate::app::act_on(cx, move |app, _window, cx| app.submit_room(cx));
