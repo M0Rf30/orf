@@ -29,7 +29,7 @@ use crate::theme::Theme;
 use crate::uiprefs::UiPrefs;
 
 /// The id of the app on the desktop.
-pub const APP_ID: &str = "io.github.m0rf30.Orf";
+pub const APP_ID: &str = "io.github.m0rf30.orf";
 
 /// What every window needs before it opens: the fonts, the theme and the keys.
 fn setup(cx: &mut App, prefs: &UiPrefs) {

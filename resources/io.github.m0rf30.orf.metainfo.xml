@@ -2,7 +2,7 @@
 <!-- SPDX-FileCopyrightText: 2026 Gianluca Boiano -->
 <!-- SPDX-License-Identifier: CC0-1.0 -->
 <component type="desktop-application">
-  <id>io.github.m0rf30.Orf</id>
+  <id>io.github.m0rf30.orf</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <name>orf</name>
@@ -14,7 +14,7 @@
     <p>orf searches, downloads and shares music on the Soulseek network. Results are grouped by folder, filtered by format and quality, and downloads are tracked per user.</p>
     <p>The window browses shares, shows profiles, chats in rooms and in private, and keeps buddies, interests and a wishlist. The same engine runs headless from the command line.</p>
   </description>
-  <launchable type="desktop-id">io.github.m0rf30.Orf.desktop</launchable>
+  <launchable type="desktop-id">io.github.m0rf30.orf.desktop</launchable>
   <provides>
     <binary>orf</binary>
   </provides>

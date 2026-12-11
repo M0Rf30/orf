@@ -1,8 +1,8 @@
 # Packs the release tarball's `orf` into a Flatpak; nothing is compiled here.
 # CI extracts orf-VERSION-<arch>-unknown-linux-gnu.tar.gz into dist/bin and runs:
-#   flatpak-builder --user --install --force-clean build-dir packaging/io.github.m0rf30.Orf.yml
+#   flatpak-builder --user --install --force-clean build-dir packaging/io.github.m0rf30.orf.yml
 # Locally, extract a release tarball (or `target/release/orf` plus `resources/`) the same way.
-app-id: io.github.m0rf30.Orf
+app-id: io.github.m0rf30.orf
 runtime: org.freedesktop.Platform
 runtime-version: '25.08'
 sdk: org.freedesktop.Sdk
@@ -28,18 +28,18 @@ finish-args:
   # Saved credentials (Secret Service).
   - --talk-name=org.freedesktop.secrets
   # Single-instance activation and slsk:// links (D-Bus activation).
-  - --own-name=io.github.m0rf30.Orf
+  - --own-name=io.github.m0rf30.orf
 
 modules:
   - name: orf
     buildsystem: simple
     build-commands:
       - install -Dm755 orf -t /app/bin
-      - install -Dm644 resources/io.github.m0rf30.Orf.desktop -t /app/share/applications
-      - install -Dm644 resources/io.github.m0rf30.Orf.metainfo.xml -t /app/share/metainfo
-      - install -Dm644 resources/icons/hicolor/scalable/apps/io.github.m0rf30.Orf.svg -t /app/share/icons/hicolor/scalable/apps
-      - install -Dm644 resources/icons/hicolor/symbolic/apps/io.github.m0rf30.Orf-symbolic.svg -t /app/share/icons/hicolor/symbolic/apps
-      - install -Dm644 LICENSE -t /app/share/licenses/io.github.m0rf30.Orf
+      - install -Dm644 resources/io.github.m0rf30.orf.desktop -t /app/share/applications
+      - install -Dm644 resources/io.github.m0rf30.orf.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 resources/icons/hicolor/scalable/apps/io.github.m0rf30.orf.svg -t /app/share/icons/hicolor/scalable/apps
+      - install -Dm644 resources/icons/hicolor/symbolic/apps/io.github.m0rf30.orf-symbolic.svg -t /app/share/icons/hicolor/symbolic/apps
+      - install -Dm644 LICENSE -t /app/share/licenses/io.github.m0rf30.orf
     sources:
       - type: dir
         path: ../dist/bin
