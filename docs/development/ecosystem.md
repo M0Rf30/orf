@@ -8,7 +8,7 @@
 | rmpd | Seekable HTTP input built on playcore's `RangeReader`; `slsk` input plugin; `soulseek` music source; optional `orf-api` dependency behind a feature |
 | aulos | `ProviderType::Soulseek` and `provider/soulseek.rs`; switch to playcore's `RangeReader`, with the hint flag on `TrackSource::HttpStream` |
 | opensubsonic-rs | Add `Serialize` to the `data/` types if they lack it, so the `/rest` facade can reuse them |
-| flatpak, PKGBUILD | `io.github.m0rf30.Orf` in the M0Rf30 Flatpak repository; `orf-bin` PKGBUILD |
+| flatpak, PKGBUILD | `io.github.m0rf30.orf` in the M0Rf30 Flatpak repository; `orf-bin` PKGBUILD |
 
 ## Where each hook goes
 
