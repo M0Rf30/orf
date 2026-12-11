@@ -23,7 +23,7 @@ use crate::log::LogHub;
 use crate::remote::{Endpoint, MaybeSend, RemoteBackend, Rt, label};
 use crate::screens::common::{fine, label as field_label};
 use crate::t;
-use crate::theme::{FONT_DISPLAY, FONT_UI, ThemeExt as _, metric, set_theme, size};
+use crate::theme::{FONT_DISPLAY, ThemeExt as _, font_ui, metric, size};
 use crate::uiprefs::UiPrefs;
 use crate::widgets::{Button, Icon, IconButton, InputField, SecretField, TextField, icon, mark};
 
@@ -374,10 +374,7 @@ impl Root {
     }
 
     fn toggle_theme(&mut self, cx: &mut Context<Self>) {
-        let next = cx.theme().toggled();
-        self.prefs.theme = next.name.to_owned();
-        self.prefs.save();
-        set_theme(next, cx);
+        crate::system_look::toggle_theme(&mut self.prefs, cx);
     }
 
     fn bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -391,7 +388,7 @@ impl Root {
             .h(px(metric::TITLEBAR))
             .pl(px(16.0))
             .pr(px(12.0))
-            .bg(t.surface)
+            .bg(t.titlebar)
             .border_b_1()
             .border_color(t.border)
             .child(
@@ -735,7 +732,7 @@ impl Render for Root {
             .overflow_hidden()
             .bg(t.bg)
             .text_color(t.fg_2)
-            .font_family(FONT_UI)
+            .font_family(font_ui())
             .text_size(px(size::SM))
             .line_height(relative(1.45))
             .child(self.bar(cx))

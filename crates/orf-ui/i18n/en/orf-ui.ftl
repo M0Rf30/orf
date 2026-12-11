@@ -291,11 +291,14 @@ pref-banned = Banned
 pref-ignore-note = Ignored users cannot message you.
 pref-ignored = Ignored
 pref-language-auto = System
+pref-theme-system = System
 pref-theme-night = Night
 pref-theme-paper = Paper
 pref-ui-immediate = These apply at once.
 pref-theme = Theme
-pref-theme-hint = Night is dark, Paper is light
+pref-theme-hint = System follows the desktop's light or dark setting, Night is dark, Paper is light
+pref-system-colours = Follow system colours
+pref-system-colours-hint = Take the colours of the desktop theme instead of orf's brass. Needs the desktop portal and a theme that publishes its colours.
 pref-scale = Scale
 pref-scale-hint = Text, icons and spacing together. Ctrl+= and Ctrl+- change it, Ctrl+0 follows the system.
 pref-scale-system = System

@@ -28,7 +28,7 @@ use gpui_ce_elements::editable_text::{
 };
 
 use super::icon::{Icon, icon};
-use crate::theme::{FONT_UI, ThemeExt, fade, metric, size};
+use crate::theme::{ThemeExt, fade, font_mono, font_ui, metric, size};
 
 actions!(
     orf_input,
@@ -294,11 +294,7 @@ impl RenderOnce for TextField {
         let on_cancel = self.on_cancel;
         let on_submit = self.on_submit;
         let text_size = if self.large { size::BASE } else { size::SM };
-        let font = if self.mono {
-            crate::theme::FONT_MONO
-        } else {
-            FONT_UI
-        };
+        let font = if self.mono { font_mono() } else { font_ui() };
 
         let input = text_input(self.field.id.clone())
             .state(state.downgrade())

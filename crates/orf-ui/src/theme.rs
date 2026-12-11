@@ -7,24 +7,72 @@
 //! "night" (dark, the default) and "paper" (light). Metrics and type sizes are constants in
 //! [`metric`] and [`size`]. A test reads `tokens.css` and checks every value against these.
 
+use std::sync::RwLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use gpui::{App, BoxShadow, Global, Pixels, Rgba, point, rgb};
+use gpui::{App, BoxShadow, Global, Pixels, Rgba, SharedString, point, rgb};
 
+/// The bundled UI font, used unless the system's is installed (see [`font_ui`]).
 pub const FONT_UI: &str = "Geist";
 pub const FONT_DISPLAY: &str = "Fraunces";
+/// The bundled monospace font, used unless the system's is installed (see [`font_mono`]).
 pub const FONT_MONO: &str = "Geist Mono";
 
-/// The interface scale, as the bits of an `f32`; 1.0 is the design's own size.
+/// The system's UI and monospace families, when they are installed.
+static SYSTEM_FONTS: RwLock<(Option<SharedString>, Option<SharedString>)> =
+    RwLock::new((None, None));
+
+/// The family of the interface text: the system's UI font when it is installed, else Geist.
+#[must_use]
+pub fn font_ui() -> SharedString {
+    let fonts = SYSTEM_FONTS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    fonts.0.clone().unwrap_or_else(|| FONT_UI.into())
+}
+
+/// The family of ids and paths: the system's monospace font when it is installed, else Geist Mono.
+#[must_use]
+pub fn font_mono() -> SharedString {
+    let fonts = SYSTEM_FONTS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    fonts.1.clone().unwrap_or_else(|| FONT_MONO.into())
+}
+
+/// Sets the system fonts to use; none keeps the bundled one.
+pub fn set_system_fonts(ui: Option<SharedString>, mono: Option<SharedString>) {
+    let mut fonts = SYSTEM_FONTS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *fonts = (ui, mono);
+}
+
+/// The interface scale the user chose, as the bits of an `f32`; 1.0 is the design's own size.
 static SCALE: AtomicU32 = AtomicU32::new(0x3f80_0000);
+
+/// The system's text scaling factor (GNOME's `text-scaling-factor`), as the bits of an `f32`.
+static TEXT_SCALE: AtomicU32 = AtomicU32::new(0x3f80_0000);
 
 /// The steps of the scale in the preferences and under Ctrl+= and Ctrl+-, in percent.
 pub const SCALE_STEPS: [u16; 8] = [75, 90, 100, 110, 125, 150, 175, 200];
 
-/// How much bigger than the design the interface is drawn: 1.0 is 100%.
+/// How much bigger than the design the interface is drawn: 1.0 is 100%. The user's scale times
+/// the system's text scaling factor.
 #[must_use]
 pub fn scale() -> f32 {
     f32::from_bits(SCALE.load(Ordering::Relaxed))
+        * f32::from_bits(TEXT_SCALE.load(Ordering::Relaxed))
+}
+
+/// Sets the system's text scaling factor (1.0 is none); it multiplies the scale of the user.
+pub fn set_text_scale(factor: f32) {
+    let factor = if factor.is_finite() {
+        factor.clamp(0.5, 3.0)
+    } else {
+        1.0
+    };
+    TEXT_SCALE.store(factor.to_bits(), Ordering::Relaxed);
 }
 
 /// Sets the scale for what is drawn from now on (a percent, 50 to 300; the window redraws
@@ -56,7 +104,7 @@ pub fn step_scale(percent: Option<u16>, up: bool) -> Option<u16> {
 
 /// Pixel metrics (`--h-*`, `--w-*`, `--radius-*`, `--string-*`, `--bead`).
 pub mod metric {
-    pub const TITLEBAR: f32 = 44.0;
+    pub const TITLEBAR: f32 = 40.0;
     pub const TITLEBAR_PHONE: f32 = 52.0;
     pub const TABBAR_PHONE: f32 = 56.0;
     pub const TABS: f32 = 34.0;
@@ -70,8 +118,8 @@ pub mod metric {
     pub const STRING: f32 = 2.0;
     pub const STRING_LG: f32 = 4.0;
     pub const BEAD: f32 = 10.0;
-    pub const RADIUS_XS: f32 = 3.0;
-    pub const RADIUS_SM: f32 = 5.0;
+    pub const RADIUS_XS: f32 = 4.0;
+    pub const RADIUS_SM: f32 = 6.0;
     pub const RADIUS_MD: f32 = 8.0;
     pub const RADIUS_LG: f32 = 12.0;
 }
@@ -126,6 +174,8 @@ pub struct Theme {
     pub dark: bool,
     pub bg: Rgba,
     pub panel: Rgba,
+    /// The title bar's fill.
+    pub titlebar: Rgba,
     pub surface: Rgba,
     pub surface_2: Rgba,
     pub surface_3: Rgba,
@@ -194,6 +244,7 @@ impl Theme {
             dark: true,
             bg: rgb(0x0c0a09),
             panel: rgb(0x131009),
+            titlebar: rgb(0x1a1612),
             surface: rgb(0x1a1612),
             surface_2: rgb(0x231e19),
             surface_3,
@@ -261,6 +312,7 @@ impl Theme {
             dark: false,
             bg: rgb(0xe6dccb),
             panel: rgb(0xf8f3ea),
+            titlebar: rgb(0xf0e9db),
             surface: rgb(0xf0e9db),
             surface_2: rgb(0xe8dfcd),
             surface_3,
@@ -312,16 +364,6 @@ impl Theme {
                 ring: c(60, 40, 14, 0.14),
             },
             focus_gap: rgb(0xf8f3ea),
-        }
-    }
-
-    /// The other theme.
-    #[must_use]
-    pub fn toggled(&self) -> Self {
-        if self.dark {
-            Self::paper()
-        } else {
-            Self::night()
         }
     }
 

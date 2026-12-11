@@ -13,8 +13,9 @@ use gpui::{
 use crate::app::{Act, MenuEntry, OrfApp};
 use crate::i18n;
 use crate::model::{Command, ImportSource, Settings, ShareRoot};
+use crate::system_look;
 use crate::t;
-use crate::theme::{Theme, ThemeExt as _, metric, set_theme, size};
+use crate::theme::{Theme, ThemeExt as _, metric, size};
 use crate::widgets::{
     Badge, Button, Chip, Icon, IconButton, InputField, SecretField, Segmented, Switch, TextExt,
     TextField, Tone, caps, icon,
@@ -1102,7 +1103,11 @@ impl OrfApp {
     }
 
     fn pref_ui(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let night = usize::from(self.prefs.theme == "paper");
+        let theme_ix = match self.prefs.theme.as_str() {
+            "night" => 1,
+            "paper" => 2,
+            _ => 0,
+        };
         let langs: Vec<(String, String)> =
             std::iter::once(("auto".to_owned(), t!("pref-language-auto")))
                 .chain(
@@ -1127,22 +1132,26 @@ impl OrfApp {
                 cx.notify();
             }
         }));
-        let theme = Segmented::new("pref-theme", night)
+        let theme = Segmented::new("pref-theme", theme_ix)
+            .item(t!("pref-theme-system"), None)
             .item(t!("pref-theme-night"), Some(Icon::Moon))
             .item(t!("pref-theme-paper"), Some(Icon::Sun))
             .on_select(crate::app::act_on_index(cx, |app, i, _, cx| {
-                let name = if i == 0 { "night" } else { "paper" };
+                let name = ["system", "night", "paper"]
+                    .get(i)
+                    .copied()
+                    .unwrap_or("system");
                 app.prefs.theme = name.to_owned();
                 app.prefs.save();
-                set_theme(
-                    if i == 0 {
-                        Theme::night()
-                    } else {
-                        Theme::paper()
-                    },
-                    cx,
-                );
+                system_look::set_appearance(name, app.prefs.system_colours, cx);
             }));
+        let colours = Switch::new("pref-system-colours", self.prefs.system_colours).on_click(
+            cx.listener(|app, _, _, cx| {
+                app.prefs.system_colours = !app.prefs.system_colours;
+                app.prefs.save();
+                system_look::set_appearance(&app.prefs.theme, app.prefs.system_colours, cx);
+            }),
+        );
         let scale_ix = self
             .scale
             .and_then(|s| crate::theme::SCALE_STEPS.iter().position(|step| *step == s))
@@ -1162,6 +1171,12 @@ impl OrfApp {
                     .flex()
                     .flex_col()
                     .child(field(t!("pref-theme"), t!("pref-theme-hint"), theme, t))
+                    .child(field(
+                        t!("pref-system-colours"),
+                        t!("pref-system-colours-hint"),
+                        colours,
+                        t,
+                    ))
                     .child(field(t!("pref-scale"), t!("pref-scale-hint"), scale, t))
                     .child(field(t!("pref-language"), t!("pref-language-hint"), seg, t)),
             )

@@ -128,7 +128,7 @@ Rules: tabular figures on every number; no letter-spacing on body; the serif nev
 All heights are for desktop; phone raises controls to 40px.
 
 ### Window chrome
-- **Titlebar** 44px, `--panel`. Left: brand (mark 26px + "orf" Fraunces 600 22px). Centre-left: **engine pill** ("Local engine" green dot, or "orfd · nas.lan:5030" in the browser). Right: live speeds (tabular), theme toggle, gear, user chip. On desktop it is also the drag region.
+- **Titlebar** 40px, `--panel`. Left: brand (mark 26px + "orf" Fraunces 600 22px). Centre-left: **engine pill** ("Local engine" green dot, or "orfd · nas.lan:5030" in the browser). Right: live speeds (tabular), theme toggle, gear, user chip. On desktop it is also the drag region.
 - **Rail** 208px, `--surface`. Groups with overline: Find (Search, Wishlist, Interests), Transfers (Downloads, Uploads, Streams, Automation), People (Browse Shares, User Info, Chat Rooms, Private Chat). Footer: Preferences, Log, Statistics. Row 32px; count badges are tabular; **live counts** (transfers running) use `--accent-fg`; others `--meta`.
 - **Status bar** 26px, `--surface`: connection dot + state word, user count, port status, **mini stream** (title, 80px string, percent), platform, version. Never replaces the banner for errors.
 - **Tab strip** 34px: search tabs, browse tabs, jobs. Close glyph always visible; the active tab has a 2px brass underline.
@@ -142,7 +142,7 @@ All heights are for desktop; phone raises controls to 40px.
 - **Switch** 28×16, on = brass.
 
 ### Inputs
-28px `--surface` fill, 1px `--border`, 5px radius. Focus ring is `--focus-ring` (2px gap + 2px `--accent-fg`). Errors: border `--danger` plus a message below, never colour alone. Search input is 36px.
+28px `--surface` fill, 1px `--border`, 6px radius. Focus ring is `--focus-ring` (2px gap + 2px `--accent-fg`). Errors: border `--danger` plus a message below, never colour alone. Search input is 36px.
 
 ### The string progress
 `string(pct, variant)`: 2px track `--string-track`, fill `--accent` (variant colours above), 6px bead at the head when running. In a table the string sits in the Progress column with the percentage right-aligned in tabular figures. `lg` is 4px for streams.
@@ -159,7 +159,7 @@ All heights are for desktop; phone raises controls to 40px.
 Left panel 208px: Free-slot / trusted switches, Format with counts, Bitrate and Size and Length range sliders (two thumbs on a string), Country chips, Include / Exclude text. "Reset" is a link in the header. On phone it collapses to a **Filters · N** button opening a sheet.
 
 ### Badges
-11px caps, 3px radius, `--surface-3` fill. Variants: `lossless` (brass tint, brass text), `ok`, `warn`, `bad`, `remote`, `plain`. Never a pure colour block with white text.
+11px caps, 4px radius, `--surface-3` fill. Variants: `lossless` (brass tint, brass text), `ok`, `warn`, `bad`, `remote`, `plain`. Never a pure colour block with white text.
 
 ### Banners
 Full-width strip under the toolbar, `--*-tint` fill, icon, **bold lead sentence**, rest, actions on the right. Variants `ok / warn / bad / remote`. They carry the recovery action ("Reconnect now", "Retry search"). Only one banner at a time per view; the most severe wins.
@@ -196,7 +196,7 @@ Phosphor (MIT) regular, 1.5px stroke look at 16 and 20px, as `.svg` assets drawn
 Desktop minimum 1100×700; target 1440×900.
 
 ```
-┌ titlebar 44 ───────────────────────────────────────────────┐
+┌ titlebar 40 ───────────────────────────────────────────────┐
 ├ rail 208 ┬ [tabs 34] [toolbar 44] [banner]  ┬ buddies 248? ┤
 │          │ facets 208? │ content            │              │
 ├──────────┴─────────────────────────────────┴──────────────┤
@@ -319,7 +319,7 @@ pub struct Theme {
     pub shadow_pop: [BoxShadow; 2], pub shadow_dialog: [BoxShadow; 2],
 }
 pub mod metric {
-    pub const TITLEBAR: f32 = 44.; pub const TABS: f32 = 34.; pub const TOOLBAR: f32 = 44.; pub const STATUS: f32 = 26.;
+    pub const TITLEBAR: f32 = 40.; pub const TABS: f32 = 34.; pub const TOOLBAR: f32 = 44.; pub const STATUS: f32 = 26.;
     pub const ROW: f32 = 28.; pub const ROW_GROUP: f32 = 36.; pub const ROW_GROUP_TWO: f32 = 54.;
     pub const CONTROL: f32 = 28.; pub const CONTROL_TOUCH: f32 = 44.;
     pub const RAIL: f32 = 208.; pub const RAIL_COLLAPSED: f32 = 52.; pub const BUDDIES: f32 = 248.;
@@ -338,7 +338,7 @@ Embed with `cx.text_system().add_fonts(...)` from `assets/fonts` (the same files
 | Component | gpui |
 |---|---|
 | Window, shell | `div().flex().flex_col().size_full()`; grid area via nested `flex_row`; rail and buddies fixed `w(px())`, content `flex_1().min_w_0()` |
-| Titlebar | `div().h(px(44.)).window_control_area(WindowControlArea::Drag)` on desktop, plain `div` on wasm |
+| Titlebar | `div().h(px(40.)).window_control_area(WindowControlArea::Drag)` on desktop, plain `div` on wasm |
 | Rail item | `div().id(..).on_click(..)`, `svg().path(icon)` + `div().child(label)`; the brass mark is an absolute `div().w(px(2.)).bg(accent)` |
 | String progress | track `div().h(px(2.)).w_full().bg(string_track).relative()`; fill `div().absolute().left_0().h_full().w(relative(pct)).bg(accent)`; bead `div().absolute().left(relative(pct)).size(px(6.)).rounded_full()` |
 | Stream buffer | same, with one absolutely-positioned `div` per range from `Vec<Range<f32>>`; playhead and frontier are further absolute children; the "waiting" gap is a segment with a dashed `border_dashed()` |

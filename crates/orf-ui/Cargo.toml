@@ -31,6 +31,11 @@ tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macr
 dirs.workspace = true
 i18n-embed = { workspace = true, features = ["desktop-requester"] }
 
+# The desktop's look from the Settings portal (colour scheme, palette, text scale, fonts). The
+# same ashpd and features gpui-ce's Linux platform already builds, so nothing new compiles.
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings"] }
+
 # The browser: the entry (`run_web`), `tracing` to the console, timers and the page's storage.
 # The page runs everything on its one thread.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

@@ -37,7 +37,7 @@ use crate::screens::{
     wishlist::WishScreen,
 };
 use crate::t;
-use crate::theme::{FONT_DISPLAY, FONT_UI, Theme, ThemeExt, metric, set_theme, size};
+use crate::theme::{FONT_DISPLAY, Theme, ThemeExt, font_ui, metric, size};
 use crate::uiprefs::UiPrefs;
 use crate::widgets::{
     Avatar, Icon, IconButton, Menu, MenuItem, StringTone, TextExt, Toast, caps, dot, icon, string,
@@ -534,10 +534,7 @@ impl OrfApp {
     }
 
     pub(crate) fn toggle_theme(&mut self, cx: &mut Context<Self>) {
-        let next = cx.theme().toggled();
-        self.prefs.theme = next.name.to_owned();
-        self.prefs.save();
-        set_theme(next, cx);
+        crate::system_look::toggle_theme(&mut self.prefs, cx);
     }
 
     // ── events ────────────────────────────────────────────────────────────────────────────
@@ -933,7 +930,7 @@ impl OrfApp {
             }))
             .pl(px(16.0))
             .pr(px(12.0))
-            .bg(t.surface)
+            .bg(t.titlebar)
             .border_b_1()
             .border_color(t.border)
             .child(
@@ -1556,7 +1553,7 @@ impl Render for OrfApp {
             .overflow_hidden()
             .bg(t.bg)
             .text_color(t.fg_2)
-            .font_family(FONT_UI)
+            .font_family(font_ui())
             .text_size(px(size::SM))
             .line_height(relative(1.45))
             .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
