@@ -180,14 +180,14 @@
   --space-4: 16px; --space-5: 24px; --space-6: 32px; --space-7: 48px;
 
   /* Radius */
-  --radius-xs:  3px;   /* badges */
-  --radius-sm:  5px;   /* buttons, inputs, rows */
+  --radius-xs:  4px;   /* badges */
+  --radius-sm:  6px;   /* buttons, inputs, rows */
   --radius-md:  8px;   /* cards, popovers */
   --radius-lg:  12px;  /* dialogs, covers */
   --radius-full: 999px;
 
   /* Metrics */
-  --h-titlebar: 44px;
+  --h-titlebar: 40px;
   --h-tabs:     34px;
   --h-toolbar:  44px;
   --h-status:   26px;

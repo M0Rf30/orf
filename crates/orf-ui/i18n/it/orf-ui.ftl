@@ -291,11 +291,14 @@ pref-banned = Bloccati
 pref-ignore-note = Gli utenti ignorati non possono scriverti.
 pref-ignored = Ignorati
 pref-language-auto = Sistema
+pref-theme-system = Sistema
 pref-theme-night = Notte
 pref-theme-paper = Carta
 pref-ui-immediate = Queste si applicano subito.
 pref-theme = Tema
-pref-theme-hint = Notte è scuro, Carta è chiaro
+pref-theme-hint = Sistema segue il chiaro o scuro del desktop, Notte è scuro, Carta è chiaro
+pref-system-colours = Segui i colori del sistema
+pref-system-colours-hint = Usa i colori del tema del desktop invece dell'ottone di orf. Richiede il portale del desktop e un tema che pubblichi i propri colori.
 pref-scale = Scala
 pref-scale-hint = Testo, icone e spazi insieme. Ctrl+= e Ctrl+- la cambiano, Ctrl+0 segue il sistema.
 pref-scale-system = Sistema

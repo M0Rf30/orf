@@ -10,7 +10,7 @@ use gpui::{
 };
 
 use super::{Icon, TextExt, icon};
-use crate::theme::{FONT_MONO, Theme, ThemeExt, metric, size};
+use crate::theme::{Theme, ThemeExt, font_mono, metric, size};
 
 /// What a badge says: a quality tier or a state.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -118,7 +118,7 @@ pub fn kbd(text: impl Into<SharedString>, t: &Theme) -> Div {
         .border_b_2()
         .border_color(t.border_strong)
         .text_color(t.muted)
-        .font_family(FONT_MONO)
+        .font_family(font_mono())
         .font_weight(FontWeight::MEDIUM)
         .text_size(px(size::MICRO))
         .line_height(px(14.0))

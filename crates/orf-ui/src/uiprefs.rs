@@ -23,8 +23,10 @@ pub struct RemotePrefs {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiPrefs {
-    /// `night` or `paper`.
+    /// `system` (light or dark as the desktop says), `night` or `paper`.
     pub theme: String,
+    /// Whether the colours of the desktop's theme replace orf's brass. Off by default.
+    pub system_colours: bool,
     /// `auto` or a code of [`crate::i18n::LANGUAGES`].
     pub language: String,
     /// The scale of the whole window in percent, or none to follow the system. A copy of
@@ -43,7 +45,8 @@ pub struct UiPrefs {
 impl Default for UiPrefs {
     fn default() -> Self {
         Self {
-            theme: "night".into(),
+            theme: "system".into(),
+            system_colours: false,
             language: "auto".into(),
             scale: None,
             screen: "search".into(),
@@ -69,7 +72,7 @@ impl UiPrefs {
         saved.unwrap_or_default().with_env_overrides()
     }
 
-    /// `ORF_UI_SCREEN` (a screen id) and `ORF_UI_THEME` (`night` or `paper`) replace the saved
+    /// `ORF_UI_SCREEN` (a screen id) and `ORF_UI_THEME` (`system`, `night` or `paper`) replace the saved
     /// values for this run, so a screen can be opened without input (screenshots, bug reports).
     #[cfg(not(target_arch = "wasm32"))]
     fn with_env_overrides(mut self) -> Self {

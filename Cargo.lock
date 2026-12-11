@@ -5193,6 +5193,7 @@ dependencies = [
 name = "orf-ui"
 version = "0.2.0"
 dependencies = [
+ "ashpd",
  "chrono",
  "dirs 7.0.0",
  "futures",

@@ -32,13 +32,13 @@ pub(crate) fn sub_id(id: &gpui::ElementId, index: usize) -> gpui::ElementId {
     gpui::ElementId::from((gpui::SharedString::from(id.to_string()), index))
 }
 
-use crate::theme::{FONT_DISPLAY, FONT_MONO, FONT_UI};
+use crate::theme::{FONT_DISPLAY, font_mono, font_ui};
 
 /// Text styles of the design system.
 pub trait TextExt: Styled + Sized {
     /// Geist, regular, with tabular figures.
     fn ui(self) -> Self {
-        self.font_family(FONT_UI).font_features(tnum())
+        self.font_family(font_ui()).font_features(tnum())
     }
 
     /// Geist, medium.
@@ -59,7 +59,8 @@ pub trait TextExt: Styled + Sized {
 
     /// Geist Mono for ids and paths.
     fn mono(self) -> Self {
-        self.font_family(FONT_MONO).font_weight(FontWeight::MEDIUM)
+        self.font_family(font_mono())
+            .font_weight(FontWeight::MEDIUM)
     }
 
     /// Tabular figures.

@@ -18,6 +18,7 @@ pub mod remote;
 pub mod screens;
 mod seed;
 pub mod session;
+pub mod system_look;
 pub mod theme;
 pub mod uiprefs;
 pub mod widgets;
@@ -25,7 +26,6 @@ pub mod widgets;
 use gpui::{App, Window};
 
 pub use crate::session::Boot;
-use crate::theme::Theme;
 use crate::uiprefs::UiPrefs;
 
 /// The id of the app on the desktop.
@@ -34,14 +34,7 @@ pub const APP_ID: &str = "io.github.m0rf30.orf";
 /// What every window needs before it opens: the fonts, the theme and the keys.
 fn setup(cx: &mut App, prefs: &UiPrefs) {
     assets::install_fonts(cx);
-    theme::set_theme(
-        if prefs.theme == "paper" {
-            Theme::paper()
-        } else {
-            Theme::night()
-        },
-        cx,
-    );
+    system_look::install(cx, prefs);
     app::bind_keys(cx);
 }
 
