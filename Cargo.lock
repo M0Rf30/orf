@@ -5129,6 +5129,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "orf-automation"
+version = "0.3.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "md-5 0.10.6",
+ "orf-api",
+ "orf-core",
+ "playcore",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tagcore",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "orf-core"
 version = "0.3.0"
 dependencies = [
@@ -5170,6 +5190,7 @@ dependencies = [
  "openapiv3",
  "opensubsonic",
  "orf-api",
+ "orf-automation",
  "orf-core",
  "reqwest",
  "rust-embed",
@@ -5207,6 +5228,7 @@ dependencies = [
  "i18n-embed-fl",
  "js-sys",
  "orf-api",
+ "orf-automation",
  "orf-core",
  "rust-embed",
  "serde",
@@ -6038,6 +6060,7 @@ checksum = "16a1cfa75cc186dd73d5818e510e042e40927bccc9c236b061cea97e1eb08029"
 dependencies = [
  "base64 0.23.1",
  "bytes",
+ "futures-channel",
  "futures-core",
  "futures-util",
  "http",

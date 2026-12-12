@@ -14,12 +14,13 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::v1::{
-    API_PREFIX, AddInterest, AddListEntry, AddShareRoot, AddWish, ApiErrorBody, BuddyPatch,
-    Conversation, DirectoryRequest, EnqueueRequest, EnqueueResult, EventInfo, InterestsInfo,
-    JoinedRoom, ListEntryInfo, LoginRequest, PortCheck, PrivateMessage, RecommendationsInfo,
-    RemoteDirectory, RoomMessage, RoomSummary, SearchInfo, SearchRequest, ServerEvent, SessionInfo,
-    ShareRootInfo, ShareStatus, StreamInfo, StreamRequest, TextBody, TokenResponse, TransferInfo,
-    UserEndpoint, UserProfile, UserStatus, WishInfo, WishPatch,
+    API_PREFIX, AddInterest, AddListEntry, AddShareRoot, AddWant, AddWish, ApiErrorBody,
+    AutomationStatus, BuddyPatch, Conversation, DirectoryRequest, EnqueueRequest, EnqueueResult,
+    EventInfo, InterestsInfo, JobDetail, JobInfo, JoinedRoom, ListEntryInfo, LoginRequest,
+    MusicBrainzHit, PortCheck, PrivateMessage, RecommendationsInfo, RemoteDirectory, RoomMessage,
+    RoomSummary, SearchInfo, SearchRequest, ServerEvent, SessionInfo, ShareRootInfo, ShareStatus,
+    StreamInfo, StreamRequest, TextBody, TokenResponse, TransferInfo, UserEndpoint, UserProfile,
+    UserStatus, WantInfo, WantKind, WantPatch, WishInfo, WishPatch,
 };
 use crate::{SearchResponse, SharedListing};
 
@@ -528,6 +529,79 @@ impl Client {
 
     pub async fn remove_wish(&self, query: &str) -> Result<()> {
         self.delete(&format!("/wishlist/{}", enc(query))).await
+    }
+
+    // Automation
+
+    pub async fn automation_status(&self) -> Result<AutomationStatus> {
+        self.get("/automation/status").await
+    }
+
+    pub async fn wants(&self) -> Result<Vec<WantInfo>> {
+        self.get("/automation/wants").await
+    }
+
+    /// Adds a want; the daemon looks the release or artist up on MusicBrainz first.
+    pub async fn add_want(&self, kind: WantKind, target: &str) -> Result<WantInfo> {
+        self.post(
+            "/automation/wants",
+            &AddWant {
+                kind,
+                target: target.into(),
+            },
+        )
+        .await
+    }
+
+    pub async fn set_want_enabled(&self, id: i64, enabled: bool) -> Result<WantInfo> {
+        Self::json(
+            self.request(Method::PATCH, &format!("/automation/wants/{id}"))
+                .json(&WantPatch { enabled }),
+        )
+        .await
+    }
+
+    /// Removes a want and its jobs; a job in flight is cancelled.
+    pub async fn remove_want(&self, id: i64) -> Result<()> {
+        self.delete(&format!("/automation/wants/{id}")).await
+    }
+
+    /// The most recent jobs first.
+    pub async fn jobs(&self) -> Result<Vec<JobInfo>> {
+        self.get("/automation/jobs").await
+    }
+
+    pub async fn job(&self, id: i64) -> Result<JobDetail> {
+        self.get(&format!("/automation/jobs/{id}")).await
+    }
+
+    /// Starts a new job for the want of a finished one.
+    pub async fn retry_job(&self, id: i64) -> Result<JobInfo> {
+        Self::json(self.request(Method::POST, &format!("/automation/jobs/{id}/retry"))).await
+    }
+
+    pub async fn cancel_job(&self, id: i64) -> Result<JobInfo> {
+        Self::json(self.request(Method::POST, &format!("/automation/jobs/{id}/cancel"))).await
+    }
+
+    /// Gives up on the candidate being downloaded and goes on with the next one.
+    pub async fn skip_candidate(&self, id: i64) -> Result<JobInfo> {
+        Self::json(self.request(Method::POST, &format!("/automation/jobs/{id}/skip"))).await
+    }
+
+    /// Searches MusicBrainz for releases to want.
+    pub async fn musicbrainz_releases(&self, query: &str) -> Result<Vec<MusicBrainzHit>> {
+        self.get(&format!(
+            "/automation/musicbrainz/releases?q={}",
+            enc(query)
+        ))
+        .await
+    }
+
+    /// Searches MusicBrainz for artists to follow.
+    pub async fn musicbrainz_artists(&self, query: &str) -> Result<Vec<MusicBrainzHit>> {
+        self.get(&format!("/automation/musicbrainz/artists?q={}", enc(query)))
+            .await
     }
 
     // Interests

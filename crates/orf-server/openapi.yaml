@@ -1305,14 +1305,246 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /automation/status:
+    get:
+      operationId: get_automation_status
+      summary: "Whether automation runs, and what it is busy with"
+      tags: [automation]
+      responses:
+        '200':
+          description: "Whether automation runs, and what it is busy with"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationStatus'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /automation/wants:
+    get:
+      operationId: get_automation_wants
+      summary: "What automation is asked to get"
+      tags: [automation]
+      responses:
+        '200':
+          description: "What automation is asked to get"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/WantInfo'}
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+    post:
+      operationId: post_automation_wants
+      summary: "Add a want"
+      tags: [automation]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddWant'
+      responses:
+        '201':
+          description: "Added; 200 with the want that exists already. 400 when the target is not an MBID (or a MusicBrainz URL), or a query is empty; 502 when MusicBrainz cannot be asked."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WantInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /automation/wants/{id}:
+    patch:
+      operationId: patch_automation_wants_id
+      summary: "Turn a want on or off; off cancels its active job"
+      tags: [automation]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WantPatch'
+      responses:
+        '200':
+          description: "Turn a want on or off; off cancels its active job"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WantInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+    delete:
+      operationId: delete_automation_wants_id
+      summary: "Remove a want with its jobs, cancelling the active one"
+      tags: [automation]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      responses:
+        '204':
+          description: "Remove a want with its jobs, cancelling the active one"
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /automation/jobs:
+    get:
+      operationId: get_automation_jobs
+      summary: "Jobs, newest first"
+      tags: [automation]
+      parameters:
+        - {name: limit, in: query, required: false, schema: {type: integer, default: 200, minimum: 1, maximum: 1000}}
+      responses:
+        '200':
+          description: "Jobs, newest first"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/JobInfo'}
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /automation/jobs/{id}:
+    get:
+      operationId: get_automation_jobs_id
+      summary: "A job with the folders it ranked"
+      tags: [automation]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: "A job with the folders it ranked"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobDetail'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /automation/jobs/{id}/retry:
+    post:
+      operationId: post_automation_jobs_id_retry
+      summary: "Start a new job for the want of a finished job"
+      tags: [automation]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: "The new job. 400 while the job is active."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /automation/jobs/{id}/cancel:
+    post:
+      operationId: post_automation_jobs_id_cancel
+      summary: "Cancel an active job and its downloads"
+      tags: [automation]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: "The cancelled job. 400 when it is over already."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /automation/jobs/{id}/skip:
+    post:
+      operationId: post_automation_jobs_id_skip
+      summary: "Give up the candidate a downloading job is on and go on with the next"
+      tags: [automation]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: "The job. 400 when it is not downloading."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /automation/musicbrainz/releases:
+    get:
+      operationId: get_automation_musicbrainz_releases
+      summary: "Search MusicBrainz for releases to want"
+      tags: [automation]
+      parameters:
+        - {name: q, in: query, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: "Hits, best first. 502 when MusicBrainz cannot be asked."
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/MusicBrainzHit'}
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /automation/musicbrainz/artists:
+    get:
+      operationId: get_automation_musicbrainz_artists
+      summary: "Search MusicBrainz for artists to follow"
+      tags: [automation]
+      parameters:
+        - {name: q, in: query, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: "Hits, best first. 502 when MusicBrainz cannot be asked."
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/MusicBrainzHit'}
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
   /settings:
     get:
       operationId: get_settings
-      summary: "The settings, without secrets"
+      summary: "The settings; secrets (the password, the AcoustID key, automation servers' passwords) are shown as *****"
       tags: [settings]
       responses:
         '200':
-          description: "The settings, without secrets"
+          description: "The settings; secrets are shown as *****. Sending ***** back in a patch keeps the stored value."
           content:
             application/json:
               schema:
@@ -1325,7 +1557,7 @@ paths:
               schema: {$ref: '#/components/schemas/ApiErrorBody'}
     patch:
       operationId: patch_settings
-      summary: "Change settings (a JSON merge patch); they apply at the next start"
+      summary: "Change settings (a JSON merge patch); they apply at the next start. `[automation]` is one of them."
       tags: [settings]
       requestBody:
         required: true
@@ -1368,6 +1600,8 @@ paths:
     get:
       operationId: get_ws
       summary: "A WebSocket pushing ServerEvent messages as JSON"
+      description: |
+        Every frame is a JSON object whose `type` names the event. The automation events are described by `AutomationEvent`.
       tags: [ws]
       responses:
         '101':
@@ -1642,3 +1876,137 @@ components:
         external: {type: string, nullable: true}
         advice: {type: string}
     EventInfo: {type: object, additionalProperties: true}
+    WantInfo:
+      type: object
+      required: [id, kind, target, title, artist, date, enabled, added_at]
+      properties:
+        id: {type: integer}
+        kind: {$ref: '#/components/schemas/WantKind'}
+        target: {type: string, description: "The release or artist MBID; the text of a query want"}
+        title: {type: string}
+        artist: {type: string}
+        date: {type: string, description: "YYYY, YYYY-MM or YYYY-MM-DD; empty when unknown"}
+        enabled: {type: boolean}
+        parent_id: {type: integer, nullable: true, description: "The artist want that added this release"}
+        added_at: {type: integer}
+        checked_at: {type: integer, nullable: true}
+        fulfilled_at: {type: integer, nullable: true}
+    WantKind:
+      type: string
+      enum: [release, artist, query]
+    AddWant:
+      type: object
+      required: [kind, target]
+      properties:
+        kind: {$ref: '#/components/schemas/WantKind'}
+        target: {type: string, description: "A release or artist MBID (or its musicbrainz.org URL); the text of a query want"}
+    WantPatch:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: {type: boolean}
+    JobStage:
+      type: string
+      enum: [queued, searching, ranking, downloading, verifying, tagging, importing, notifying, done, failed, cancelled]
+    JobInfo:
+      type: object
+      required: [id, want_id, kind, title, artist, date, stage, bytes, total, created_at, updated_at]
+      properties:
+        id: {type: integer}
+        want_id: {type: integer}
+        kind: {$ref: '#/components/schemas/WantKind'}
+        title: {type: string}
+        artist: {type: string}
+        date: {type: string}
+        stage: {$ref: '#/components/schemas/JobStage'}
+        candidate: {type: integer, nullable: true, description: "The rank of the candidate being tried"}
+        bytes: {type: integer, description: "Downloaded so far of the current candidate"}
+        total: {type: integer}
+        error: {type: string, nullable: true}
+        library_dir: {type: string, nullable: true, description: "Where the release was imported to"}
+        created_at: {type: integer}
+        updated_at: {type: integer}
+        finished_at: {type: integer, nullable: true}
+    CandidateFile:
+      type: object
+      required: [path, size]
+      properties:
+        path: {type: string}
+        size: {type: integer}
+        bitrate: {type: integer, nullable: true}
+        duration: {type: integer, nullable: true}
+        sample_rate: {type: integer, nullable: true}
+        bit_depth: {type: integer, nullable: true}
+    ScorePoint:
+      type: object
+      required: [criterion, points, detail]
+      properties:
+        criterion: {type: string}
+        points: {type: integer}
+        detail: {type: string}
+    CandidateState:
+      type: string
+      enum: [pending, downloading, failed, chosen]
+    CandidateInfo:
+      type: object
+      required: [rank, user, directory, files, score, reasons, state]
+      properties:
+        rank: {type: integer, description: "1 is the best"}
+        user: {type: string}
+        directory: {type: string}
+        files: {type: array, items: {$ref: '#/components/schemas/CandidateFile'}}
+        score: {type: integer}
+        reasons: {type: array, items: {$ref: '#/components/schemas/ScorePoint'}}
+        rejected: {type: string, nullable: true, description: "Why the candidate is never tried"}
+        state: {$ref: '#/components/schemas/CandidateState'}
+        failure: {type: string, nullable: true}
+    JobDetail:
+      type: object
+      required: [job, candidates]
+      properties:
+        job: {$ref: '#/components/schemas/JobInfo'}
+        candidates: {type: array, items: {$ref: '#/components/schemas/CandidateInfo'}}
+    AutomationStatus:
+      type: object
+      required: [enabled, active_jobs]
+      properties:
+        enabled: {type: boolean, description: "Whether [automation] enabled is on"}
+        next_search_at: {type: integer, nullable: true, description: "When the global search limit lets the next automation search go out"}
+        active_jobs: {type: integer}
+    MusicBrainzHit:
+      type: object
+      required: [mbid, title, artist, date, country, format, tracks, score]
+      properties:
+        mbid: {type: string}
+        title: {type: string}
+        artist: {type: string}
+        date: {type: string}
+        country: {type: string}
+        format: {type: string}
+        tracks: {type: integer}
+        score: {type: integer, minimum: 0, maximum: 100}
+    AutomationEvent:
+      description: |
+        The ServerEvent frames of automation. They are also raised on the daemon's event bus as `WantAdded`, `AutomationJobUpdated` (every stage change), `AutomationJobCompleted` and `AutomationJobFailed`, for webhooks and scripts.
+      oneOf:
+        - type: object
+          required: [type, want]
+          properties:
+            type: {type: string, enum: [want]}
+            want: {$ref: '#/components/schemas/WantInfo'}
+        - type: object
+          required: [type, id]
+          properties:
+            type: {type: string, enum: [want_removed]}
+            id: {type: integer}
+        - type: object
+          required: [type, job]
+          properties:
+            type: {type: string, enum: [automation_job]}
+            job: {$ref: '#/components/schemas/JobInfo'}
+        - type: object
+          required: [type, job_id, candidates]
+          properties:
+            type: {type: string, enum: [automation_candidates]}
+            job_id: {type: integer}
+            candidates: {type: array, items: {$ref: '#/components/schemas/CandidateInfo'}}

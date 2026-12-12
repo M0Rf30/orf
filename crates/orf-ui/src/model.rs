@@ -4,8 +4,12 @@
 //! What the UI knows about the engine: plain data, the same whether the engine runs in this
 //! process (`LocalBackend`) or elsewhere (a remote backend).
 
-use orf_api::v1::StreamInfo;
+use orf_api::v1::{
+    AutomationStatus, CandidateInfo, JobDetail, JobInfo, MusicBrainzHit, StreamInfo, WantInfo,
+    WantKind,
+};
 use orf_api::{SearchResponse, SharedListing};
+use serde::{Deserialize, Serialize};
 
 /// The state of the Soulseek session.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -341,6 +345,122 @@ pub struct Settings {
     pub auto_join: Vec<String>,
     /// The size of the whole interface in percent; none follows the system.
     pub ui_scale: Option<u16>,
+    /// The `[automation]` section of `orf.toml`.
+    pub automation: AutomationPrefs,
+}
+
+/// What an import does when a file of the library is already there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OnConflict {
+    /// Adds ` (1)`, ` (2)`, … to the new file's name.
+    #[default]
+    Rename,
+    Overwrite,
+    /// Leaves the file that is there and drops the new one.
+    Skip,
+}
+
+impl OnConflict {
+    pub const ALL: [Self; 3] = [Self::Rename, Self::Overwrite, Self::Skip];
+}
+
+/// An MPD or rmpd server told to update its database after an import.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MpdPrefs {
+    /// `host:port`, or the path of a Unix socket.
+    pub address: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+    /// Where the server's music directory is on this machine.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub music_dir: Option<String>,
+}
+
+impl Default for MpdPrefs {
+    fn default() -> Self {
+        Self {
+            address: "localhost:6600".to_owned(),
+            password: None,
+            music_dir: None,
+        }
+    }
+}
+
+/// An OpenSubsonic server told to scan after an import.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SubsonicPrefs {
+    pub url: String,
+    pub username: String,
+    pub password: String,
+}
+
+/// The `[automation]` settings the desktop edits: field for field what `orf.toml` holds, so the
+/// daemon's JSON and the local config both turn into it with serde.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AutomationPrefs {
+    pub enabled: bool,
+    pub library_dir: Option<String>,
+    pub staging_dir: Option<String>,
+    pub naming: String,
+    pub on_conflict: OnConflict,
+    pub queries: Vec<String>,
+    pub excluded_phrases: Vec<String>,
+    pub search_interval_secs: u64,
+    pub search_timeout_secs: u64,
+    pub formats: Vec<String>,
+    pub min_bitrate: u32,
+    pub duration_tolerance_secs: u32,
+    pub max_candidates: u32,
+    pub stall_minutes: u64,
+    pub retry_hours: u64,
+    pub verify_decode: bool,
+    pub acoustid_key: String,
+    pub cover_art: bool,
+    pub musicbrainz_url: String,
+    pub artist_check_hours: u64,
+    pub artist_release_types: Vec<String>,
+    pub mpd: Vec<MpdPrefs>,
+    pub opensubsonic: Vec<SubsonicPrefs>,
+}
+
+/// The naming script of a library without one of its own (`DEFAULT_NAMING` of orf-core).
+pub const DEFAULT_NAMING: &str = "$if2(%albumartist%,%artist%)/%album%$if(%date%, \\($left(%date%,4)\\))/$if($gt(%totaldiscs%,1),%discnumber%-,)$num(%tracknumber%,2) %title%";
+
+impl Default for AutomationPrefs {
+    /// What `orf.toml` gets without an `[automation]` section.
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            library_dir: None,
+            staging_dir: None,
+            naming: DEFAULT_NAMING.to_owned(),
+            on_conflict: OnConflict::default(),
+            queries: vec!["%artist% %album%".to_owned(), "%album%".to_owned()],
+            excluded_phrases: Vec::new(),
+            search_interval_secs: 60,
+            search_timeout_secs: 15,
+            formats: ["flac", "mp3", "opus", "ogg", "m4a"]
+                .map(str::to_owned)
+                .to_vec(),
+            min_bitrate: 192,
+            duration_tolerance_secs: 3,
+            max_candidates: 5,
+            stall_minutes: 30,
+            retry_hours: 24,
+            verify_decode: true,
+            acoustid_key: String::new(),
+            cover_art: true,
+            musicbrainz_url: "https://musicbrainz.org".to_owned(),
+            artist_check_hours: 24,
+            artist_release_types: vec!["album".to_owned(), "ep".to_owned()],
+            mpd: Vec::new(),
+            opensubsonic: Vec::new(),
+        }
+    }
 }
 
 impl Settings {
@@ -487,6 +607,31 @@ pub enum Event {
     Log(LogLine),
     Statistics(Statistics),
     Notice(Notice),
+    /// Every want, whenever the list is read again.
+    Wants(Vec<WantInfo>),
+    /// A want was added or changed.
+    Want(WantInfo),
+    WantRemoved(i64),
+    /// Every job, newest first, whenever the list is read again.
+    Jobs(Vec<JobInfo>),
+    /// A job was created or moved on.
+    Job(JobInfo),
+    /// One job with its candidates, as asked with [`Command::LoadJob`].
+    JobDetail(Result<JobDetail, String>),
+    /// A job's candidates were ranked again, or one of them changed.
+    Candidates {
+        job_id: i64,
+        candidates: Vec<CandidateInfo>,
+    },
+    /// What MusicBrainz found for a search of [`Command::SearchMusicBrainz`].
+    MusicBrainzHits {
+        kind: WantKind,
+        query: String,
+        result: Result<Vec<MusicBrainzHit>, String>,
+    },
+    AutomationStatus(AutomationStatus),
+    /// Automation could not be read (a daemon without it, or one that refused).
+    AutomationError(String),
     /// The daemon no longer accepts the credentials (a remote backend only).
     SignedOut,
 }
@@ -645,6 +790,39 @@ pub enum Command {
     Import(ImportSource),
     Rescan,
     RefreshStatistics,
+    /// Wants a release (an MBID), follows an artist (an MBID) or searches a text, with no
+    /// manual step after it.
+    AddWant {
+        kind: WantKind,
+        target: String,
+    },
+    SetWantEnabled {
+        id: i64,
+        enabled: bool,
+    },
+    RemoveWant {
+        id: i64,
+    },
+    /// Starts a new job for the want of a job that is over.
+    RetryJob {
+        id: i64,
+    },
+    CancelJob {
+        id: i64,
+    },
+    /// Gives up on the candidate a job is downloading and goes on with the next.
+    SkipCandidate {
+        id: i64,
+    },
+    /// Asks for a job's candidates.
+    LoadJob {
+        id: i64,
+    },
+    /// Searches MusicBrainz for releases (`Release`) or artists (`Artist`) to want.
+    SearchMusicBrainz {
+        kind: WantKind,
+        query: String,
+    },
     /// Sends the current snapshot of everything again.
     Resync,
 }

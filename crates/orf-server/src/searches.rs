@@ -222,7 +222,25 @@ impl Daemon {
     /// Starts a search and returns at once; it collects responses in the background.
     pub fn start_search(
         self: &Arc<Self>,
+        params: SearchParams,
+    ) -> Result<Arc<SearchEntry>, ApiError> {
+        self.start_search_in(params, SearchScope::Global)
+    }
+
+    /// Starts a wishlist search (server code 103) like [`Self::start_search`] starts a global
+    /// one: it is listed with the other searches and kept in the store with the scope
+    /// `wishlist`.
+    pub fn start_wishlist_search(
+        self: &Arc<Self>,
+        params: SearchParams,
+    ) -> Result<Arc<SearchEntry>, ApiError> {
+        self.start_search_in(params, SearchScope::Wishlist)
+    }
+
+    fn start_search_in(
+        self: &Arc<Self>,
         mut params: SearchParams,
+        scope: SearchScope,
     ) -> Result<Arc<SearchEntry>, ApiError> {
         params.timeout = params.timeout.min(MAX_TIMEOUT);
         if params.response_limit == 0 || params.response_limit > MAX_RESPONSE_LIMIT {
@@ -252,7 +270,11 @@ impl Daemon {
                 "A search with id {id} is already in progress or has completed"
             )));
         }
-        let mut stream = self.engine.search(&query, params.timeout)?;
+        let mut stream = if scope == SearchScope::Wishlist {
+            self.engine.wishlist_search(&query, params.timeout)?
+        } else {
+            self.engine.search(&query, params.timeout)?
+        };
         let entry = Arc::new(SearchEntry {
             id: id.clone(),
             query: query.clone(),
@@ -296,7 +318,7 @@ impl Daemon {
                 }
             };
             drop(stream);
-            daemon.finish_search(&task, outcome).await;
+            daemon.finish_search(&task, outcome, scope).await;
         });
         Ok(entry)
     }
@@ -348,7 +370,7 @@ impl Daemon {
         outcome
     }
 
-    async fn finish_search(&self, entry: &Arc<SearchEntry>, outcome: Outcome) {
+    async fn finish_search(&self, entry: &Arc<SearchEntry>, outcome: Outcome, scope: SearchScope) {
         let ended = time::now_ms();
         let (responses, started) = {
             let mut state = entry.lock();
@@ -363,7 +385,7 @@ impl Daemon {
         let new = NewSearch {
             token: entry.token,
             query: entry.query.clone(),
-            scope: SearchScope::Global,
+            scope,
             started_at: started / 1000,
         };
         let saved = self

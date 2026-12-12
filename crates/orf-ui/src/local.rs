@@ -9,7 +9,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
-use orf_api::{TransferState, TransferUpdate, UploadState, UploadUpdate};
+use orf_api::v1::{CandidateFile, JobDetail, JobStage, WantKind};
+use orf_api::{SearchResponse, TransferState, TransferUpdate, UploadState, UploadUpdate};
+use orf_automation::{Automation, convert};
+use orf_core::settings::AutomationSettings;
 use orf_core::store::{
     Direction, ListKind, NewTransfer, PermissionLevel, TransferStates, UserEntry,
 };
@@ -24,14 +27,17 @@ use tokio::task::AbortHandle;
 use crate::backend::Backend;
 use crate::log::{LogHub, now_ms};
 use crate::model::{
-    Buddy, Clear, Command, Conn, Dir, Event, ImportSource, Interests, Level, Lists, LogLine,
-    Notice, NoticeKind, Player, Presence, PrivateMessage, Profile, Recommendations, RoomChange,
-    RoomEntry, Scored, Settings, ShareRoot, Statistics, StreamRow, Transfer, Wish, XferState,
+    AutomationPrefs, Buddy, Clear, Command, Conn, Dir, Event, ImportSource, Interests, Level,
+    Lists, LogLine, Notice, NoticeKind, Player, Presence, PrivateMessage, Profile, Recommendations,
+    RoomChange, RoomEntry, Scored, Settings, ShareRoot, Statistics, StreamRow, Transfer, Wish,
+    XferState,
 };
 
 const SEARCH_WINDOW: Duration = Duration::from_secs(25);
 const BROWSE_TIMEOUT: Duration = Duration::from_secs(60);
 const PROFILE_TIMEOUT: Duration = Duration::from_secs(15);
+/// How many of the latest automation jobs the Automation screen lists.
+const JOBS_SHOWN: u32 = 200;
 
 /// The engine in this process, with the state the UI needs about it.
 #[derive(Clone)]
@@ -66,6 +72,8 @@ struct Inner {
     engine: Mutex<Arc<Engine>>,
     subscribers: Mutex<Vec<UnboundedSender<Event>>>,
     state: Mutex<State>,
+    /// The running automation; replaced with the engine.
+    automation: Mutex<Option<Automation>>,
 }
 
 /// The streaming side of the engine, made when the first stream is asked for.
@@ -97,6 +105,10 @@ struct State {
     next_key: u64,
     searches: HashMap<u32, AbortHandle>,
     counters: Statistics,
+    /// Where the downloads that name their own folder (automation's) land, by transfer key.
+    dirs: HashMap<String, PathBuf>,
+    /// Counts the automations started, so a start that was overtaken by a newer one stops.
+    automation_runs: u64,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -127,6 +139,7 @@ impl LocalBackend {
                 config,
                 ..State::default()
             }),
+            automation: Mutex::new(None),
         });
         inner.spawn_pump(engine);
         // One pump for every subscriber: each line goes out once, however many windows listen.
@@ -142,10 +155,13 @@ impl LocalBackend {
         inner
             .handle
             .spawn(async move { task.write_transfers(writes).await });
+        // Automation follows the transfers of the store: it starts once they are listed, or its
+        // first cancellations would find nothing to cancel.
         let task = inner.clone();
-        inner
-            .handle
-            .spawn(async move { task.load_transfers().await });
+        inner.handle.spawn(async move {
+            task.load_transfers().await;
+            task.start_automation().await;
+        });
         Self { inner }
     }
 }
@@ -336,8 +352,14 @@ impl Inner {
                 let _ = sink.unbounded_send(Event::Buddies(buddies(&store)));
                 let _ = sink.unbounded_send(Event::Lists(lists(&store)));
                 let _ = sink.unbounded_send(Event::Wishlist(wishlist(&store)));
+                for event in automation_snapshot(&store) {
+                    let _ = sink.unbounded_send(event);
+                }
             }
         });
+        if let Some(status) = self.automation().and_then(|a| a.status().ok()) {
+            let _ = tx.unbounded_send(Event::AutomationStatus(status));
+        }
     }
 
     fn statistics(&self, state: &State) -> Statistics {
@@ -553,16 +575,28 @@ impl Inner {
                 }
                 let done = state == XferState::Done;
                 let (bytes, total, _) = progress.unwrap_or((0, row.size, 0));
+                let key = format!(
+                    "{}{}",
+                    if direction == Direction::Download {
+                        'd'
+                    } else {
+                        'u'
+                    },
+                    row.id
+                );
+                // A download that was given its folder (automation's) keeps it; the others get
+                // their path only when they are over.
+                if direction == Direction::Download
+                    && !done
+                    && let Some(dir) = row
+                        .local_path
+                        .as_deref()
+                        .and_then(|p| Path::new(p).parent())
+                {
+                    lock(&self.state).dirs.insert(key.clone(), dir.to_owned());
+                }
                 loaded.push(Transfer {
-                    key: format!(
-                        "{}{}",
-                        if direction == Direction::Download {
-                            'd'
-                        } else {
-                            'u'
-                        },
-                        row.id
-                    ),
+                    key,
                     dir: if direction == Direction::Download {
                         Dir::Down
                     } else {
@@ -810,11 +844,19 @@ impl Inner {
 
     /// What the engine is asked for to download `transfer`.
     fn request_of(&self, transfer: &Transfer) -> DownloadRequest {
+        let dir = {
+            let state = lock(&self.state);
+            state
+                .dirs
+                .get(&transfer.key)
+                .cloned()
+                .unwrap_or_else(|| album_dir(&state.config.download_dir, &transfer.path))
+        };
         DownloadRequest {
             user: transfer.user.clone(),
             path: transfer.path.clone(),
             size: (transfer.size > 0).then_some(transfer.size),
-            dir: album_dir(&lock(&self.state).config.download_dir, &transfer.path),
+            dir,
             timeout: None,
         }
     }
@@ -871,10 +913,26 @@ impl Inner {
         });
     }
 
-    /// Lists a new download, which has a row in the store when there is one.
+    /// Lists a new download in the folder the peer keeps it in.
     async fn new_download(self: &Arc<Self>, user: String, path: String, size: u64) {
+        self.enqueue_download(user, path, size, None).await;
+    }
+
+    /// Lists a new download, which has a row in the store when there is one, and starts it. It
+    /// lands in `dir`, or in the folder the peer keeps it in. Returns its key.
+    async fn enqueue_download(
+        self: &Arc<Self>,
+        user: String,
+        path: String,
+        size: u64,
+        dir: Option<PathBuf>,
+    ) -> String {
         let mut new = NewTransfer::new(Direction::Download, &user, &path, size);
         new.state = TransferStates::QUEUED | TransferStates::LOCALLY;
+        // Where it goes outlives the window: the row is how a later run finds the folder.
+        new.local_path = dir
+            .as_ref()
+            .map(|dir| dir.join(file_name(&path)).to_string_lossy().into_owned());
         let id = match self.engine().store().await {
             Ok(store) => store.insert_transfer(&new).ok(),
             Err(_) => None,
@@ -898,7 +956,11 @@ impl Inner {
             state: XferState::Requested,
             file: None,
         });
-        self.start_download(key);
+        if let Some(dir) = dir {
+            lock(&self.state).dirs.insert(key.clone(), dir);
+        }
+        self.start_download(key.clone());
+        key
     }
 
     /// Stops a transfer that is not over. A running download reports its own end; the others
@@ -1193,6 +1255,14 @@ impl Inner {
                 Err(error) => self.notice(NoticeKind::Error, "Scan failed", error.to_string()),
             },
             Command::RefreshStatistics => self.refresh_statistics().await,
+            command @ (Command::AddWant { .. }
+            | Command::SetWantEnabled { .. }
+            | Command::RemoveWant { .. }
+            | Command::RetryJob { .. }
+            | Command::CancelJob { .. }
+            | Command::SkipCandidate { .. }
+            | Command::LoadJob { .. }
+            | Command::SearchMusicBrainz { .. }) => self.automation_command(command).await,
             Command::Resync => {
                 let (tx, mut rx) = unbounded();
                 self.snapshot(&tx);
@@ -1202,8 +1272,142 @@ impl Inner {
                 // The store events come asynchronously; wait for them too.
                 self.lists_changed().await;
                 self.wishlist_changed().await;
+                self.automation_changed().await;
                 self.send_interests();
             }
+        }
+    }
+
+    fn automation(&self) -> Option<Automation> {
+        lock(&self.automation).clone()
+    }
+
+    /// Starts automation on the engine in place and the settings now in force: the wishlist
+    /// rounds always, the pipeline when `[automation] enabled`.
+    async fn start_automation(self: &Arc<Self>) {
+        let (run, settings, download_dir) = {
+            let mut state = lock(&self.state);
+            state.automation_runs += 1;
+            (
+                state.automation_runs,
+                state.config.automation.clone(),
+                state.config.download_dir.clone(),
+            )
+        };
+        let store = match self.engine().store().await {
+            Ok(store) => store,
+            Err(error) => {
+                self.log(Level::Error, format!("automation could not start: {error}"));
+                return;
+            }
+        };
+        let automation = Automation::start(
+            Arc::new(LocalHost(self.clone())),
+            store,
+            settings,
+            download_dir,
+        );
+        if lock(&self.state).automation_runs != run {
+            // A newer start took over while this one opened the store.
+            automation.shutdown();
+            return;
+        }
+        let status = automation.status().ok();
+        *lock(&self.automation) = Some(automation);
+        if let Some(status) = status {
+            self.emit(Event::AutomationStatus(status));
+        }
+        self.automation_changed().await;
+    }
+
+    /// Sends the wants and the jobs again.
+    async fn automation_changed(&self) {
+        if let Ok(store) = self.engine().store().await {
+            for event in automation_snapshot(&store) {
+                self.emit(event);
+            }
+        }
+    }
+
+    /// One job with its candidates.
+    async fn job_detail(&self, id: i64) -> Result<JobDetail, String> {
+        let store = self.engine().store().await.map_err(|e| e.to_string())?;
+        let job = store
+            .job(id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("there is no job {id}"))?;
+        let (bytes, total) = convert::progress(&store, &job).unwrap_or((0, 0));
+        let candidates = store.candidates(id).map_err(|e| e.to_string())?;
+        Ok(JobDetail {
+            job: convert::job_info(&job, bytes, total),
+            candidates: candidates.iter().map(convert::candidate_info).collect(),
+        })
+    }
+
+    /// Does what the Automation screen asks; the changes reach it as events.
+    async fn automation_command(self: &Arc<Self>, command: Command) {
+        if let Command::LoadJob { id } = command {
+            let result = self.job_detail(id).await;
+            self.emit(Event::JobDetail(result));
+            return;
+        }
+        let Some(automation) = self.automation() else {
+            self.notice(
+                NoticeKind::Error,
+                "Automation is not running",
+                "it is starting; try again in a moment",
+            );
+            return;
+        };
+        let failed = |what: &str, error: orf_automation::Error| {
+            self.log(Level::Warn, format!("{what}: {error}"));
+            self.notice(NoticeKind::Error, what.to_owned(), error.to_string());
+        };
+        match command {
+            Command::AddWant { kind, target } => match automation.add_want(kind, &target).await {
+                Ok(want) => {
+                    self.notice(NoticeKind::Success, "Wanted", want.title.clone());
+                    self.emit(Event::Want(convert::want_info(&want)));
+                }
+                Err(error) => failed("Could not add the want", error),
+            },
+            Command::SetWantEnabled { id, enabled } => {
+                match automation.set_want_enabled(id, enabled).await {
+                    Ok(want) => self.emit(Event::Want(convert::want_info(&want))),
+                    Err(error) => failed("Could not change the want", error),
+                }
+            }
+            Command::RemoveWant { id } => match automation.remove_want(id).await {
+                Ok(()) => self.emit(Event::WantRemoved(id)),
+                Err(error) => failed("Could not remove the want", error),
+            },
+            Command::RetryJob { id } => match automation.retry_job(id).await {
+                Ok(job) => self.emit(Event::Job(convert::job_info(&job, 0, 0))),
+                Err(error) => failed("Could not retry the job", error),
+            },
+            Command::CancelJob { id } => match automation.cancel_job(id).await {
+                Ok(job) => self.emit(Event::Job(convert::job_info(&job, 0, 0))),
+                Err(error) => failed("Could not cancel the job", error),
+            },
+            Command::SkipCandidate { id } => match automation.skip_candidate(id).await {
+                Ok(job) => self.emit(Event::Job(convert::job_info(&job, 0, 0))),
+                Err(error) => failed("Could not skip the candidate", error),
+            },
+            Command::SearchMusicBrainz { kind, query } => {
+                let hits = match kind {
+                    WantKind::Artist => automation.search_artists(&query).await,
+                    _ => automation.search_releases(&query).await,
+                };
+                self.emit(Event::MusicBrainzHits {
+                    kind,
+                    query,
+                    result: hits.map_err(|error| error.to_string()),
+                });
+            }
+            _ => {}
+        }
+        if let Ok(status) = automation.status() {
+            self.emit(Event::AutomationStatus(status));
         }
     }
 
@@ -1233,6 +1437,12 @@ impl Inner {
             (gone, speeds(&state.transfers))
         };
         if !removed.is_empty() {
+            {
+                let mut state = lock(&self.state);
+                for transfer in &removed {
+                    state.dirs.remove(&transfer.key);
+                }
+            }
             let ids: Vec<i64> = removed.iter().filter_map(|t| row_id(&t.key)).collect();
             if !ids.is_empty() {
                 let _ = self.writer.send(Persist::Remove(ids));
@@ -1344,6 +1554,13 @@ impl Inner {
         }
         self.emit(Event::Streams(Vec::new()));
         self.spawn_pump(engine);
+        // Automation works through the engine and its store: the new one gets its own.
+        if let Some(old) = lock(&self.automation).take() {
+            old.shutdown();
+        }
+        let inner = self.clone();
+        self.handle
+            .spawn(async move { inner.start_automation().await });
     }
 
     /// The streams of the engine and the gateway they are served on, made on first use.
@@ -1540,29 +1757,32 @@ impl Inner {
                     responses: 0,
                 });
             }
-            Ok(mut stream) => {
-                let id = stream.id();
-                lock(&self.state).counters.searches += 1;
-                self.emit(Event::SearchStarted { id, query });
-                let inner = self.clone();
-                let task = self.handle.spawn(async move {
-                    let mut count = 0;
-                    while let Some(item) = stream.next().await {
-                        if let Ok(response) = item {
-                            count += 1;
-                            lock(&inner.state).counters.responses += 1;
-                            inner.emit(Event::SearchResponse { id, response });
-                        }
-                    }
-                    lock(&inner.state).searches.remove(&id);
-                    inner.emit(Event::SearchFinished {
-                        id,
-                        responses: count,
-                    });
-                });
-                lock(&self.state).searches.insert(id, task.abort_handle());
-            }
+            Ok(stream) => self.follow_search(stream, query),
         }
+    }
+
+    /// Shows the responses of a search as they come, until its window closes.
+    fn follow_search(self: &Arc<Self>, mut stream: orf_core::SearchStream, query: String) {
+        let id = stream.id();
+        lock(&self.state).counters.searches += 1;
+        self.emit(Event::SearchStarted { id, query });
+        let inner = self.clone();
+        let task = self.handle.spawn(async move {
+            let mut count = 0;
+            while let Some(item) = stream.next().await {
+                if let Ok(response) = item {
+                    count += 1;
+                    lock(&inner.state).counters.responses += 1;
+                    inner.emit(Event::SearchResponse { id, response });
+                }
+            }
+            lock(&inner.state).searches.remove(&id);
+            inner.emit(Event::SearchFinished {
+                id,
+                responses: count,
+            });
+        });
+        lock(&self.state).searches.insert(id, task.abort_handle());
     }
 
     async fn save_settings(self: &Arc<Self>, settings: Settings, connect: bool) {
@@ -1711,6 +1931,138 @@ impl Inner {
     }
 }
 
+/// The wants and the latest jobs of the store, as the Automation screen lists them.
+fn automation_snapshot(store: &store::Store) -> Vec<Event> {
+    let wants = store
+        .wants()
+        .unwrap_or_default()
+        .iter()
+        .map(convert::want_info)
+        .collect();
+    let jobs = store
+        .jobs(JOBS_SHOWN)
+        .unwrap_or_default()
+        .iter()
+        .map(|job| {
+            let (bytes, total) = convert::progress(store, job).unwrap_or((0, 0));
+            convert::job_info(job, bytes, total)
+        })
+        .collect();
+    vec![Event::Wants(wants), Event::Jobs(jobs)]
+}
+
+/// This process's engine, as automation sees it: its searches and its transfer list.
+struct LocalHost(Arc<Inner>);
+
+impl orf_automation::Host for LocalHost {
+    async fn search(&self, query: &str, timeout: Duration) -> Result<Vec<SearchResponse>, String> {
+        let mut stream = self
+            .0
+            .engine()
+            .search(query, timeout)
+            .map_err(|e| e.to_string())?;
+        let mut responses = Vec::new();
+        while let Some(item) = stream.next().await {
+            responses.push(item.map_err(|e| e.to_string())?);
+        }
+        Ok(responses)
+    }
+
+    async fn download(
+        &self,
+        user: &str,
+        files: &[CandidateFile],
+        dir: &Path,
+    ) -> Result<Vec<i64>, String> {
+        let mut ids = Vec::with_capacity(files.len());
+        for file in files {
+            let key = self
+                .0
+                .enqueue_download(
+                    user.to_owned(),
+                    file.path.clone(),
+                    file.size,
+                    Some(dir.to_owned()),
+                )
+                .await;
+            match row_id(&key) {
+                Some(id) => ids.push(id),
+                None => {
+                    // Without a row automation could not follow it: undo the whole folder.
+                    self.cancel(&ids).await;
+                    self.0.cancel_transfer(&key);
+                    self.0.remove_where(|t| t.key == key);
+                    return Err("the download could not be stored".to_owned());
+                }
+            }
+        }
+        Ok(ids)
+    }
+
+    async fn cancel(&self, transfer_ids: &[i64]) {
+        let keys: Vec<String> = transfer_ids.iter().map(|id| format!("d{id}")).collect();
+        for key in &keys {
+            self.0.cancel_transfer(key);
+        }
+        self.0.remove_where(|t| keys.contains(&t.key));
+    }
+
+    async fn wishlist_search(&self, query: &str) -> Result<(), String> {
+        let stream = self
+            .0
+            .engine()
+            .wishlist_search(query, SEARCH_WINDOW)
+            .map_err(|e| e.to_string())?;
+        self.0.follow_search(stream, query.to_owned());
+        Ok(())
+    }
+
+    fn wishlist_interval(&self) -> Duration {
+        self.0.engine().wishlist_interval()
+    }
+
+    fn is_connected(&self) -> bool {
+        lock(&self.0.state).conn.is_online()
+    }
+
+    fn emit(&self, event: orf_automation::Event) {
+        use orf_automation::Event as Change;
+        let event = match event {
+            Change::Want(want) => Event::Want(convert::want_info(&want)),
+            Change::WantRemoved(id) => Event::WantRemoved(id),
+            Change::Job { job, bytes, total } => {
+                let stage = job.stage;
+                let info = convert::job_info(&job, bytes, total);
+                self.0.emit(Event::Job(info));
+                // The count of running jobs and the next search time move with the stage, not
+                // with the download's progress.
+                if stage != JobStage::Downloading {
+                    let inner = self.0.clone();
+                    self.0.handle.spawn(async move {
+                        if let Some(status) = inner.automation().and_then(|a| a.status().ok()) {
+                            inner.emit(Event::AutomationStatus(status));
+                        }
+                    });
+                }
+                return;
+            }
+            Change::Candidates { job_id, candidates } => Event::Candidates {
+                job_id,
+                candidates: candidates.iter().map(convert::candidate_info).collect(),
+            },
+        };
+        self.0.emit(event);
+    }
+}
+
+/// The automation settings of the config, as the preferences form edits them. Both sides name
+/// the same keys, so the one turns into the other through their serde form.
+fn automation_prefs(settings: &AutomationSettings) -> AutomationPrefs {
+    serde_json::to_value(settings)
+        .and_then(serde_json::from_value)
+        .unwrap_or_default()
+}
+
 fn file_name(path: &str) -> &str {
     path.rsplit(['\\', '/']).next().unwrap_or(path)
 }
@@ -1828,6 +2180,7 @@ pub fn settings_of(config: &Config) -> Settings {
         description: config.profile.description.clone(),
         auto_join: config.rooms.auto_join.clone(),
         ui_scale: config.ui.scale,
+        automation: automation_prefs(&config.automation),
     }
 }
 
@@ -1867,6 +2220,11 @@ pub fn apply_settings(config: &mut Config, settings: &Settings) {
     config.profile.description = settings.description.clone();
     config.rooms.auto_join = settings.auto_join.clone();
     config.ui.scale = settings.ui_scale;
+    if let Ok(automation) =
+        serde_json::to_value(&settings.automation).and_then(serde_json::from_value)
+    {
+        config.automation = automation;
+    }
 }
 
 #[cfg(test)]
@@ -1890,6 +2248,41 @@ mod tests {
         let before = config.clone();
         apply_settings(&mut config, &settings_of(&before));
         assert_eq!(config, before);
+    }
+
+    #[test]
+    fn the_automation_form_and_the_config_name_the_same_settings() {
+        // Their serde forms must stay in step: a key one side lacks would be dropped on a save.
+        assert_eq!(
+            automation_prefs(&AutomationSettings::default()),
+            AutomationPrefs::default()
+        );
+        let mut config = Config::default();
+        config.automation.enabled = true;
+        config.automation.library_dir = Some("/music".into());
+        config.automation.on_conflict = orf_core::settings::Conflict::Skip;
+        config.automation.mpd.push(orf_core::settings::MpdTarget {
+            address: "nas:6600".into(),
+            password: Some("pw".into()),
+            music_dir: Some("/srv/music".into()),
+        });
+        config
+            .automation
+            .opensubsonic
+            .push(orf_core::settings::SubsonicTarget {
+                url: "https://navidrome.lan".into(),
+                username: "me".into(),
+                password: "pw".into(),
+            });
+        let form = settings_of(&config);
+        assert_eq!(form.automation.on_conflict, crate::model::OnConflict::Skip);
+        assert_eq!(
+            form.automation.mpd[0].music_dir.as_deref(),
+            Some("/srv/music")
+        );
+        let mut saved = Config::default();
+        apply_settings(&mut saved, &form);
+        assert_eq!(saved.automation, config.automation);
     }
 
     #[test]

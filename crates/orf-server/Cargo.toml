@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 orf-api.workspace = true
+orf-automation.workspace = true
 orf-core.workspace = true
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "ws", "matched-path", "original-uri"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "net", "process", "fs", "signal"] }

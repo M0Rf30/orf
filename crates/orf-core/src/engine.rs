@@ -259,7 +259,26 @@ impl Engine {
     pub fn search(&self, query: &str, timeout: Duration) -> Result<SearchStream> {
         let client = self.inner.client()?;
         let id = self.inner.next_id();
-        search::start(client, self.inner.shared.clone(), id, query, timeout)
+        search::start(client, self.inner.shared.clone(), id, query, timeout, false)
+    }
+
+    /// Starts a wishlist search (server code 103): like [`Engine::search`], but the server
+    /// answers one only every [`Engine::wishlist_interval`], and peers know it for a wish.
+    pub fn wishlist_search(&self, query: &str, timeout: Duration) -> Result<SearchStream> {
+        let client = self.inner.client()?;
+        let id = self.inner.next_id();
+        search::start(client, self.inner.shared.clone(), id, query, timeout, true)
+    }
+
+    /// How long to wait between two rounds of wishlist searches: what the server announced,
+    /// or the library's default until it has (or while logged out).
+    #[must_use]
+    pub fn wishlist_interval(&self) -> Duration {
+        self.inner
+            .client()
+            .map_or(soulseek_rs::client::DEFAULT_WISHLIST_INTERVAL, |client| {
+                client.wishlist_interval()
+            })
     }
 
     /// Asks `user` for the list of files they share, locked ones included.

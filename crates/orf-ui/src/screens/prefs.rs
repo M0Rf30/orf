@@ -10,6 +10,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div,
 };
 
+use super::automation_prefs::AutomationForm;
 use crate::app::{Act, MenuEntry, OrfApp};
 use crate::i18n;
 use crate::model::{Command, ImportSource, Settings, ShareRoot};
@@ -37,10 +38,11 @@ pub enum Section {
     Helpers,
     Daemon,
     Integrations,
+    Automation,
 }
 
 /// The pages in the order of the list at the left.
-const SECTIONS: [Section; 14] = [
+const SECTIONS: [Section; 15] = [
     Section::Network,
     Section::Shares,
     Section::Downloads,
@@ -55,6 +57,7 @@ const SECTIONS: [Section; 14] = [
     Section::Helpers,
     Section::Daemon,
     Section::Integrations,
+    Section::Automation,
 ];
 
 impl Section {
@@ -74,6 +77,7 @@ impl Section {
             Self::Helpers => t!("pref-helpers"),
             Self::Daemon => t!("pref-daemon"),
             Self::Integrations => t!("pref-integrations"),
+            Self::Automation => t!("pref-automation"),
         }
     }
 
@@ -93,14 +97,15 @@ impl Section {
             Self::Helpers => Icon::Tag,
             Self::Daemon => Icon::Cloud,
             Self::Integrations => Icon::Plug,
+            Self::Automation => Icon::Auto,
         }
     }
 
     /// The groups of the section list, in order.
     fn groups() -> [(String, &'static [Section]); 3] {
         use Section::{
-            Chats, Daemon, Downloads, Helpers, Ignore, Integrations, Logging, Network, NowPlaying,
-            Profile, Searches, Shares, Ui, Uploads,
+            Automation, Chats, Daemon, Downloads, Helpers, Ignore, Integrations, Logging, Network,
+            NowPlaying, Profile, Searches, Shares, Ui, Uploads,
         };
         [
             (
@@ -111,7 +116,7 @@ impl Section {
                 ],
             ),
             (t!("pref-group-interface"), &[Ui, Logging, Helpers]),
-            ("orf".to_owned(), &[Daemon, Integrations]),
+            ("orf".to_owned(), &[Daemon, Integrations, Automation]),
         ]
     }
 }
@@ -143,6 +148,7 @@ pub struct PrefsScreen {
     /// The orfd the desktop attaches to on its next start.
     remote_url: InputField,
     remote_key: SecretField,
+    pub(super) automation: AutomationForm,
     /// What the last save answered.
     saved: Option<Result<(), String>>,
 }
@@ -181,6 +187,7 @@ impl PrefsScreen {
             ignore_add: InputField::new(cx),
             remote_url: InputField::new(cx),
             remote_key: SecretField::new(cx),
+            automation: AutomationForm::new(cx),
             saved: None,
         }
     }
@@ -214,6 +221,13 @@ impl PrefsScreen {
         self.file_limit.set_text(&s.file_limit.to_string(), cx);
         self.description.set_text(&s.description, cx);
         self.auto_join.set_text(&s.auto_join.join(", "), cx);
+        self.automation.load(&s.automation, cx);
+    }
+
+    /// Opens the page of `section`, which on a phone is a step past the list of pages.
+    pub fn open(&mut self, section: Section) {
+        self.section = section;
+        self.detail = true;
     }
 
     pub fn on_saved(&mut self, result: &Result<(), String>) {
@@ -240,11 +254,12 @@ impl PrefsScreen {
         s.file_limit = number(&self.file_limit, u64::from(s.file_limit)) as u32;
         s.description = self.description.text(cx).trim().to_owned();
         s.auto_join = split(&self.auto_join.text(cx));
+        s.automation = self.automation.collect(&self.draft.automation, cx);
         s
     }
 }
 
-fn split(text: &str) -> Vec<String> {
+pub(super) fn split(text: &str) -> Vec<String> {
     text.split(',')
         .map(|p| p.trim().to_owned())
         .filter(|p| !p.is_empty())
@@ -275,6 +290,7 @@ fn changes(a: &Settings, b: &Settings) -> usize {
         a.file_limit != b.file_limit,
         a.description != b.description,
         a.auto_join != b.auto_join,
+        a.automation != b.automation,
     ]
     .into_iter()
     .filter(|d| *d)
@@ -282,7 +298,7 @@ fn changes(a: &Settings, b: &Settings) -> usize {
 }
 
 /// A labelled row: the label and its hint on the left, the control on the right.
-fn field(
+pub(super) fn field(
     label: impl Into<String>,
     hint: impl Into<String>,
     control: impl IntoElement,
@@ -328,7 +344,7 @@ fn field(
         )
 }
 
-fn section_title(text: impl Into<String>, t: &Theme) -> Div {
+pub(super) fn section_title(text: impl Into<String>, t: &Theme) -> Div {
     div()
         .serif()
         .text_size(px(size::MD))
@@ -337,7 +353,7 @@ fn section_title(text: impl Into<String>, t: &Theme) -> Div {
         .child(text.into())
 }
 
-fn note(text: impl Into<String>, t: &Theme) -> Div {
+pub(super) fn note(text: impl Into<String>, t: &Theme) -> Div {
     div()
         .text_size(px(size::SM))
         .text_color(t.muted)
@@ -445,6 +461,7 @@ impl OrfApp {
             Section::Ui => self.pref_ui(&t, cx),
             Section::Logging => self.pref_logging(&t, cx),
             Section::Daemon => self.pref_daemon(&t, cx),
+            Section::Automation => self.pref_automation(&t, cx),
             Section::NowPlaying | Section::Helpers | Section::Integrations => {
                 self.pref_later(section, &t)
             }
@@ -563,7 +580,7 @@ impl OrfApp {
         cx.notify();
     }
 
-    fn page(&self, title: String, t: &Theme) -> Div {
+    pub(super) fn page(&self, title: String, t: &Theme) -> Div {
         div().flex().flex_col().gap(px(20.0)).child(
             div()
                 .serif()

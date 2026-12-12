@@ -4,6 +4,7 @@
 //! The orf daemon's HTTP API: the native `/api/orf/v1` and slskd's `/api/v0`.
 
 pub mod auth;
+pub mod automation;
 pub mod bootstrap;
 pub mod chat;
 pub mod convert;

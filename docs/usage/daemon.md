@@ -53,7 +53,7 @@ Webhooks and scripts fire on slskd's event types:
 - `PrivateMessageReceived`, `RoomMessageReceived`;
 - client connected and disconnected.
 
-orf adds events for streams and [automation](automation.md) jobs. The same events go out on the WebSocket stream of `/api/orf/v1`.
+orf adds events for streams and [automation](automation.md): `WantAdded`, `AutomationJobUpdated` (each stage change), `AutomationJobCompleted` and `AutomationJobFailed`. The same events go out on the WebSocket stream of `/api/orf/v1`.
 
 ## Deployment
 

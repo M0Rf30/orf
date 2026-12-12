@@ -819,3 +819,26 @@ impl Daemon {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn a_destination_is_below_the_download_directory_unless_it_is_absolute() {
+        let downloads = Path::new("/srv/downloads");
+        assert_eq!(
+            local_directory(downloads, "Music\\Album\\01.flac", Some("mine")),
+            Path::new("/srv/downloads/mine")
+        );
+        assert_eq!(
+            local_directory(downloads, "Music\\Album\\01.flac", Some("/tmp/staging/job")),
+            Path::new("/tmp/staging/job")
+        );
+        assert_eq!(
+            local_directory(downloads, "Music\\Album\\01.flac", None),
+            Path::new("/srv/downloads/Album")
+        );
+    }
+}

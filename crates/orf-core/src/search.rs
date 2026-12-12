@@ -48,6 +48,7 @@ pub(crate) fn start(
     id: u32,
     query: &str,
     timeout: Duration,
+    wishlist: bool,
 ) -> Result<SearchStream> {
     // A search that finds the session already gone fails here rather than as a silent stream.
     if let Some(loss) = client.session_loss() {
@@ -67,7 +68,15 @@ pub(crate) fn start(
     let window = {
         let shared = shared.clone();
         let cancel = cancel.clone();
-        move || run(&client, &shared, id, &query, timeout, tx, cancel)
+        move || {
+            let request = Request {
+                id,
+                query: &query,
+                timeout,
+                wishlist,
+            };
+            run(&client, &shared, &request, tx, cancel);
+        }
     };
     if let Err(source) = std::thread::Builder::new()
         .name(format!("orf-search-{id}"))
@@ -88,23 +97,44 @@ pub(crate) fn start(
     })
 }
 
+/// What one search sends and how long it waits.
+struct Request<'a> {
+    id: u32,
+    query: &'a str,
+    timeout: Duration,
+    /// Sent as a wishlist search (server code 103).
+    wishlist: bool,
+}
+
 fn run(
     client: &Client,
     shared: &Shared,
-    id: u32,
-    query: &str,
-    timeout: Duration,
+    request: &Request<'_>,
     tx: mpsc::UnboundedSender<Result<SearchResponse>>,
     cancel: Arc<AtomicBool>,
 ) {
+    let &Request {
+        id,
+        query,
+        timeout,
+        wishlist,
+    } = request;
     // Results of an earlier search for the same words are not this one's.
     let _ = client.forget_search(query);
     shared.emit(EngineEvent::SearchStarted {
         id,
         query: query.to_owned(),
     });
-    // Sends the query, then waits out the window (or the cancel flag).
-    let outcome = client.search_with_cancel(query, timeout, Some(cancel));
+    // Sends the query, then waits out the window (or the cancel flag). A wishlist search goes
+    // out as one (server code 103), which the server rate-limits to its wishlist interval.
+    let outcome = if wishlist {
+        client.start_wishlist_search(query).map(|()| {
+            Client::collect_for(timeout, Some(cancel));
+            client.get_search_results(query)
+        })
+    } else {
+        client.search_with_cancel(query, timeout, Some(cancel))
+    };
     let (results, failure) = match outcome {
         Ok(results) => (
             results,

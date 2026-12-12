@@ -163,6 +163,7 @@ pub async fn run(loaded: Loaded, logs: LogBuffer) -> Result<bool, String> {
     });
     let served = crate::server::serve(daemon.clone()).await;
     connecting.abort();
+    daemon.automation.shutdown();
     daemon.engine.shutdown().await;
     served.map_err(|error| error.to_string())?;
     Ok(daemon.restart.load(Ordering::Relaxed))

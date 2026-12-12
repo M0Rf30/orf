@@ -660,6 +660,291 @@ pub enum ServerEvent {
         room: String,
         user: String,
     },
+    /// A want was added or changed.
+    Want {
+        want: WantInfo,
+    },
+    WantRemoved {
+        id: i64,
+    },
+    /// An automation job was created or moved on.
+    AutomationJob {
+        job: JobInfo,
+    },
+    /// A job's candidates were ranked again, or one of them changed state.
+    AutomationCandidates {
+        job_id: i64,
+        candidates: Vec<CandidateInfo>,
+    },
+}
+
+/// What a want asks automation for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WantKind {
+    /// A MusicBrainz release.
+    Release,
+    /// A followed MusicBrainz artist: each new release becomes a release want.
+    Artist,
+    /// Free text, searched as it is.
+    Query,
+}
+
+impl WantKind {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Release => "release",
+            Self::Artist => "artist",
+            Self::Query => "query",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        Some(match text {
+            "release" => Self::Release,
+            "artist" => Self::Artist,
+            "query" => Self::Query,
+            _ => return None,
+        })
+    }
+}
+
+/// `GET /automation/wants`: something automation is asked to get.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WantInfo {
+    pub id: i64,
+    pub kind: WantKind,
+    /// The release or artist MBID; the text of a query want.
+    pub target: String,
+    /// The release title or the artist's name, as MusicBrainz has it.
+    pub title: String,
+    pub artist: String,
+    /// The release date (`YYYY`, `YYYY-MM` or `YYYY-MM-DD`); empty when unknown.
+    pub date: String,
+    pub enabled: bool,
+    /// The artist want that added this release.
+    pub parent_id: Option<i64>,
+    pub added_at: i64,
+    /// When a followed artist was last checked for new releases.
+    pub checked_at: Option<i64>,
+    /// When a job brought the release into the library.
+    pub fulfilled_at: Option<i64>,
+}
+
+/// `POST /automation/wants`. The daemon fills in the title, artist and date from MusicBrainz.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddWant {
+    pub kind: WantKind,
+    /// A release or artist MBID (or its musicbrainz.org URL); the text of a query want.
+    pub target: String,
+}
+
+/// `PATCH /automation/wants/{id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WantPatch {
+    pub enabled: bool,
+}
+
+/// Where a job stands. The stages run in this order; the last three are final.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobStage {
+    Queued,
+    Searching,
+    Ranking,
+    Downloading,
+    Verifying,
+    Tagging,
+    Importing,
+    /// Telling the library servers.
+    Notifying,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+impl JobStage {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Searching => "searching",
+            Self::Ranking => "ranking",
+            Self::Downloading => "downloading",
+            Self::Verifying => "verifying",
+            Self::Tagging => "tagging",
+            Self::Importing => "importing",
+            Self::Notifying => "notifying",
+            Self::Done => "done",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        Some(match text {
+            "queued" => Self::Queued,
+            "searching" => Self::Searching,
+            "ranking" => Self::Ranking,
+            "downloading" => Self::Downloading,
+            "verifying" => Self::Verifying,
+            "tagging" => Self::Tagging,
+            "importing" => Self::Importing,
+            "notifying" => Self::Notifying,
+            "done" => Self::Done,
+            "failed" => Self::Failed,
+            "cancelled" => Self::Cancelled,
+            _ => return None,
+        })
+    }
+
+    /// Done, failed or cancelled.
+    #[must_use]
+    pub fn is_final(self) -> bool {
+        matches!(self, Self::Done | Self::Failed | Self::Cancelled)
+    }
+}
+
+/// `GET /automation/jobs`: one run of the pipeline for a want.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JobInfo {
+    pub id: i64,
+    pub want_id: i64,
+    pub kind: WantKind,
+    pub title: String,
+    pub artist: String,
+    pub date: String,
+    pub stage: JobStage,
+    /// The rank of the candidate being tried.
+    pub candidate: Option<u32>,
+    /// Bytes of that candidate downloaded so far, and its size.
+    pub bytes: u64,
+    pub total: u64,
+    /// Why the job failed, or what the last failed candidate ran into.
+    pub error: Option<String>,
+    /// Where the release was imported to.
+    pub library_dir: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub finished_at: Option<i64>,
+}
+
+/// An audio file of a candidate folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CandidateFile {
+    /// The full remote path, backslash separated.
+    pub path: String,
+    pub size: u64,
+    /// Kbit/s.
+    pub bitrate: Option<u32>,
+    /// Seconds.
+    pub duration: Option<u32>,
+    pub sample_rate: Option<u32>,
+    pub bit_depth: Option<u32>,
+}
+
+/// One criterion of a candidate's score.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScorePoint {
+    /// `format`, `bitrate`, `tracks`, `durations`, `slot`, `speed` or `history`.
+    pub criterion: String,
+    pub points: i32,
+    /// What was seen, e.g. `FLAC 16/44.1`, `9 of 9 tracks`, `2 delivered, 0 failed`.
+    pub detail: String,
+}
+
+/// Where a candidate stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CandidateState {
+    /// Not tried yet.
+    Pending,
+    Downloading,
+    /// Tried; see `failure`.
+    Failed,
+    /// Downloaded and verified: the job goes on with it.
+    Chosen,
+}
+
+impl CandidateState {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Downloading => "downloading",
+            Self::Failed => "failed",
+            Self::Chosen => "chosen",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        Some(match text {
+            "pending" => Self::Pending,
+            "downloading" => Self::Downloading,
+            "failed" => Self::Failed,
+            "chosen" => Self::Chosen,
+            _ => return None,
+        })
+    }
+}
+
+/// A folder a job's search found, with its score.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CandidateInfo {
+    /// 1 is the best.
+    pub rank: u32,
+    pub user: String,
+    /// The remote folder, backslash separated.
+    pub directory: String,
+    pub files: Vec<CandidateFile>,
+    pub score: i32,
+    pub reasons: Vec<ScorePoint>,
+    /// Why the candidate cannot be used (`22 ≠ 9 tracks`); rejected candidates are never tried.
+    pub rejected: Option<String>,
+    pub state: CandidateState,
+    /// Why a tried candidate failed.
+    pub failure: Option<String>,
+}
+
+/// `GET /automation/jobs/{id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JobDetail {
+    pub job: JobInfo,
+    pub candidates: Vec<CandidateInfo>,
+}
+
+/// `GET /automation/status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutomationStatus {
+    /// Whether `[automation] enabled` is on.
+    pub enabled: bool,
+    /// When the global search limit lets the next automation search go out.
+    pub next_search_at: Option<i64>,
+    /// Jobs neither done, failed nor cancelled.
+    pub active_jobs: u32,
+}
+
+/// `GET /automation/musicbrainz/releases` and `/artists`: a MusicBrainz search hit to add as a
+/// want.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MusicBrainzHit {
+    pub mbid: String,
+    /// The release title, or the artist's name.
+    pub title: String,
+    /// The release's artist credit; the artist's disambiguation for an artist.
+    pub artist: String,
+    pub date: String,
+    pub country: String,
+    /// `CD`, `Digital Media`, …; empty for an artist.
+    pub format: String,
+    /// Tracks on the release; zero for an artist.
+    pub tracks: u32,
+    /// MusicBrainz's relevance, 0 to 100.
+    pub score: u8,
 }
 
 /// A browse result: everything a peer shares.

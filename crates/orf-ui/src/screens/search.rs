@@ -580,13 +580,36 @@ impl SearchScreen {
         &mut self.tabs[ix]
     }
 
-    pub fn on_started(&mut self, id: u32, query: &str) {
+    pub fn on_started(&mut self, id: u32, query: &str, cx: &mut gpui::App) {
         if let Some(tab) = self.tabs.iter_mut().find(|t| t.pending && t.query == query) {
             tab.pending = false;
             tab.id = Some(id);
             tab.started = Instant::now();
             tab.running = true;
+            return;
         }
+        // A search nobody here typed is a round of the wishlist: its answers go to the tab of
+        // that query, or to one of their own that is not switched to.
+        let at = match self
+            .tabs
+            .iter()
+            .position(|t| t.query == query && !t.running && !t.pending)
+        {
+            Some(at) => at,
+            None => {
+                let mut tab = SearchTab::new(cx);
+                tab.query = query.to_owned();
+                self.tabs.push(tab);
+                self.tabs.len() - 1
+            }
+        };
+        let tab = &mut self.tabs[at];
+        tab.responses.clear();
+        tab.id = Some(id);
+        tab.started = Instant::now();
+        tab.running = true;
+        tab.interrupted = false;
+        tab.dirty = true;
     }
 
     pub fn on_response(&mut self, id: u32, response: SearchResponse) {

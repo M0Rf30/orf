@@ -26,6 +26,8 @@ web-time = "1"
 # The desktop: the in-process engine, the runtime behind it and the folders it reads.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 orf-core.workspace = true
+# The pipeline the local engine runs: wants, ranking, verifying, tagging, importing.
+orf-automation.workspace = true
 gpui_platform.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros"] }
 dirs.workspace = true
