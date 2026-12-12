@@ -259,6 +259,11 @@ impl OrfApp {
                                                 move |app, ev: &gpui::ClickEvent, _, cx| {
                                                     let entries = vec![
                                                         MenuEntry::new(
+                                                            Icon::Auto,
+                                                            t!("wish-want"),
+                                                            Act::WantWish(q3.clone()),
+                                                        ),
+                                                        MenuEntry::new(
                                                             Icon::Copy,
                                                             t!("wish-copy"),
                                                             Act::Copy(q3.clone()),

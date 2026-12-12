@@ -13,7 +13,7 @@
 //! | `download_dir`  | `ORF_DOWNLOAD_DIR`  | `<XDG downloads>/orf`  |
 //!
 //! Beyond those, `orf.toml` has the tables `[profile]`, `[downloads]`, `[streaming]`, `[search]`, `[retention]`,
-//! `[rooms]`, `[shares]`, `[uploads]`, `[network]` and `[ui]` (see `docs/configuration/settings-and-migration.md`),
+//! `[rooms]`, `[shares]`, `[uploads]`, `[network]`, `[ui]` and `[automation]` (see `docs/configuration/settings-and-migration.md`),
 //! and a few more variables: `ORF_DATABASE`, `ORF_SHARED_DIRS` (a `:`-separated list), `ORF_UPLOAD_SLOTS`,
 //! `ORF_UPLOAD_SPEED_LIMIT`, `ORF_DOWNLOAD_SPEED_LIMIT`, `ORF_UPNP` and `ORF_PORT_CHECK`.
 //!
@@ -28,8 +28,8 @@ use serde::{Deserialize, Serialize};
 use crate::error::ConfigError;
 use crate::nat::NatSettings;
 use crate::settings::{
-    DownloadSettings, ProfileSettings, RetentionSettings, RoomSettings, SearchSettings,
-    StreamSettings, UiSettings,
+    AutomationSettings, DownloadSettings, ProfileSettings, RetentionSettings, RoomSettings,
+    SearchSettings, StreamSettings, UiSettings,
 };
 use crate::shares::{ShareRootConfig, ShareSettings};
 use crate::uploads::UploadSettings;
@@ -63,6 +63,7 @@ pub struct Config {
     pub uploads: UploadSettings,
     pub network: NatSettings,
     pub ui: UiSettings,
+    pub automation: AutomationSettings,
 }
 
 impl Default for Config {
@@ -87,6 +88,7 @@ impl Default for Config {
             uploads: UploadSettings::default(),
             network: NatSettings::default(),
             ui: UiSettings::default(),
+            automation: AutomationSettings::default(),
         }
     }
 }
@@ -112,6 +114,7 @@ impl fmt::Debug for Config {
             .field("uploads", &self.uploads)
             .field("network", &self.network)
             .field("ui", &self.ui)
+            .field("automation", &self.automation)
             .finish()
     }
 }
@@ -266,6 +269,39 @@ impl Config {
             return Err(invalid(
                 "uploads.geoblock.database",
                 "the geo-block is on but no country database is set".to_owned(),
+            ));
+        }
+        let automation = &self.automation;
+        if automation.naming.trim().is_empty() {
+            return Err(invalid(
+                "automation.naming",
+                "the naming script is empty".to_owned(),
+            ));
+        }
+        if automation.formats.is_empty() {
+            return Err(invalid(
+                "automation.formats",
+                "no audio format is accepted".to_owned(),
+            ));
+        }
+        if automation
+            .mpd
+            .iter()
+            .any(|mpd| mpd.address.trim().is_empty())
+        {
+            return Err(invalid(
+                "automation.mpd",
+                "an MPD server has no address".to_owned(),
+            ));
+        }
+        if automation
+            .opensubsonic
+            .iter()
+            .any(|server| server.url.trim().is_empty())
+        {
+            return Err(invalid(
+                "automation.opensubsonic",
+                "an OpenSubsonic server has no URL".to_owned(),
             ));
         }
         if let Some(root) = self

@@ -52,7 +52,7 @@ pub async fn run(engine: &Engine, command: Command) -> Result<(), Failure> {
         | Command::Unignore { .. }
         | Command::IpBlock { .. } => lists(engine, command).await,
         // Handled before the engine exists, in main.
-        Command::Import { .. } => Ok(()),
+        Command::Import { .. } | Command::Want { .. } => Ok(()),
     }
 }
 
@@ -256,11 +256,11 @@ fn hit_line(hit: &SearchHit) -> String {
 }
 
 /// Peers choose these strings; a tab or newline in one would break the columns.
-fn flat(text: &str) -> String {
+pub fn flat(text: &str) -> String {
     text.replace(['\t', '\n', '\r'], " ")
 }
 
-fn print_json<T: serde::Serialize>(value: &T) {
+pub fn print_json<T: serde::Serialize>(value: &T) {
     if let Ok(line) = serde_json::to_string(value) {
         emit(&line);
     }

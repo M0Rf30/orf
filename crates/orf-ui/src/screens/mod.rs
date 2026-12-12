@@ -3,6 +3,8 @@
 
 //! The screens. Each file holds the state of one screen and the `OrfApp` methods that draw it.
 
+pub mod automation;
+pub mod automation_prefs;
 pub mod browse;
 pub mod buddies;
 pub mod chat;

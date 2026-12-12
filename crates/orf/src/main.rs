@@ -8,6 +8,7 @@ mod exit;
 mod import;
 mod people;
 mod share;
+mod want;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -136,6 +137,13 @@ enum Command {
     IpBlock {
         #[command(subcommand)]
         action: people::IpBlock,
+    },
+    /// Manage what automation gets: wants (a release, an artist to follow, or text to search for),
+    /// the jobs that fulfil them, and MusicBrainz searches to add wants from. Edits the database;
+    /// the desktop app or `orfd` that runs automation picks a change up at its next scheduler tick.
+    Want {
+        #[command(subcommand)]
+        action: want::Want,
     },
     /// Bring the settings, buddies, ban lists, wishlist and transfer history of another client
     /// into orf. Writes orf.toml (the previous file is kept as orf.toml.bak) and the database.
@@ -277,6 +285,13 @@ async fn run(cli: Cli) -> Result<(), Failure> {
     };
     let command = match command {
         Command::Import { source } => return import::run(cli.config, source),
+        // MusicBrainz is asked with a blocking client, which must stay off the async threads.
+        Command::Want { action } => {
+            let settings = cli.config;
+            return tokio::task::spawn_blocking(move || want::run(settings, action))
+                .await
+                .map_err(|error| Failure::new(Exit::Failure, error.to_string()))?;
+        }
         Command::Share { action } if !matches!(action, share::Share::Rescan) => {
             return share::edit(cli.config, action);
         }

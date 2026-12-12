@@ -24,6 +24,7 @@ use crate::model::{
     Settings, Statistics, Transfer, Wish,
 };
 use crate::screens::{
+    automation::AutomationScreen,
     browse::BrowseScreen,
     buddies::BuddyPane,
     chat::ChatScreen,
@@ -199,6 +200,8 @@ pub enum Act {
     /// Holds or releases the upload queue.
     PauseUploads(bool),
     RemoveWish(String),
+    /// Hands a wish to automation as a want that searches its text.
+    WantWish(String),
     /// Opens a file with the desktop's default application.
     OpenFile(String),
     /// Opens the folder that holds a file.
@@ -329,6 +332,7 @@ pub struct OrfApp {
     pub(crate) buddy_pane: BuddyPane,
     pub(crate) interests: InterestsScreen,
     pub(crate) wishlist: WishScreen,
+    pub(crate) automation: AutomationScreen,
     pub(crate) prefs_view: PrefsScreen,
     pub(crate) log_view: LogScreen,
 }
@@ -456,6 +460,7 @@ impl OrfApp {
             buddy_pane: BuddyPane::new(cx),
             interests: InterestsScreen::new(cx),
             wishlist: WishScreen::new(cx),
+            automation: AutomationScreen::new(cx),
             prefs_view: {
                 let mut view = PrefsScreen::new(cx);
                 view.load_remote(&prefs.remote, cx);
@@ -562,7 +567,7 @@ impl OrfApp {
                 }
                 self.conn = conn;
             }
-            Event::SearchStarted { id, query } => self.search.on_started(id, &query),
+            Event::SearchStarted { id, query } => self.search.on_started(id, &query, cx),
             Event::SearchResponse { id, response } => {
                 let (downloads, first) = self.seed.on_response(&response);
                 for command in downloads {
@@ -625,6 +630,26 @@ impl OrfApp {
             Event::Buddies(buddies) => self.buddies = buddies,
             Event::Lists(lists) => self.lists = lists,
             Event::Wishlist(wishes) => self.wishes = wishes,
+            Event::Wants(wants) => self.automation.set_wants(wants),
+            Event::Want(want) => self.automation.set_want(want),
+            Event::WantRemoved(id) => self.automation.remove_want(id),
+            Event::Jobs(jobs) => self.automation.set_jobs(jobs),
+            Event::Job(job) => {
+                if let Some(notice) = self.automation.set_job(job) {
+                    self.notify(notice, cx);
+                }
+            }
+            Event::JobDetail(detail) => self.automation.set_detail(detail),
+            Event::Candidates { job_id, candidates } => {
+                self.automation.set_candidates(job_id, candidates);
+            }
+            Event::MusicBrainzHits {
+                kind,
+                query,
+                result,
+            } => self.automation.set_hits(kind, &query, result),
+            Event::AutomationStatus(status) => self.automation.status = Some(status),
+            Event::AutomationError(error) => self.automation.set_error(error),
             Event::Interests(interests) => self.interests.on_interests(interests),
             Event::Recommendations(result) => self.interests.on_recommendations(result),
             Event::Settings(settings) => {
@@ -769,6 +794,14 @@ impl OrfApp {
             Act::RemoveWish(query) => {
                 self.toast(Icon::Trash, t!("toast-wishes-removed", n = 1), cx);
                 self.send(Command::RemoveWish { query });
+            }
+            Act::WantWish(query) => {
+                self.send(Command::AddWant {
+                    kind: orf_api::v1::WantKind::Query,
+                    target: query,
+                });
+                self.automation.pane_wants();
+                self.go(Screen::Automation, cx);
             }
             Act::OpenFile(path) => crate::desktop::open_path(&path),
             Act::OpenFolder(path) => {
@@ -1508,7 +1541,7 @@ impl OrfApp {
             Screen::Downloads => self.render_transfers(Dir::Down, window, cx),
             Screen::Uploads => self.render_transfers(Dir::Up, window, cx),
             Screen::Streams => self.render_streams(cx),
-            Screen::Automation => self.render_automation(cx),
+            Screen::Automation => self.render_automation(window, cx),
             Screen::Browse => self.render_browse(window, cx),
             Screen::User => self.render_user(window, cx),
             Screen::Rooms => self.render_rooms(window, cx),

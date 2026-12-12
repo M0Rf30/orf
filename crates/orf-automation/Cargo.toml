@@ -1,0 +1,42 @@
+[package]
+name = "orf-automation"
+description = "orf's automation pipeline: wants, ranking, download, verify, tag, import and library hooks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+orf-api.workspace = true
+orf-core.workspace = true
+tagcore.workspace = true
+# Full decodes of downloaded files (the version tagcore pins).
+playcore = { git = "https://github.com/M0Rf30/playcore", tag = "v0.3.0" }
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "net", "io-util", "fs"] }
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+# MusicBrainz, AcoustID and the Cover Art Archive through tagcore's blocking transport;
+# OpenSubsonic `startScan` asynchronously.
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "blocking"] }
+md-5 = "0.10"
+getrandom = "0.3"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "time", "test-util"] }
+
+# The engine lints from njMule (tests may use them, see clippy.toml).
+[lints.rust]
+unsafe_code = "forbid"
+unused_lifetimes = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"

@@ -148,6 +148,229 @@ impl UiSettings {
     pub const SCALE_RANGE: std::ops::RangeInclusive<u16> = 50..=300;
 }
 
+/// The automation pipeline (`[automation]`): wants become tagged files in the library. The
+/// engine never reads it; `orf-automation` does.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AutomationSettings {
+    /// Runs the pipeline. Off, wants are kept but nothing is searched or downloaded for them.
+    pub enabled: bool,
+    /// Where imported releases go; `<download_dir>/library` when absent.
+    pub library_dir: Option<PathBuf>,
+    /// Where candidate folders are downloaded before they are verified;
+    /// `<download_dir>/.automation` when absent.
+    pub staging_dir: Option<PathBuf>,
+    /// The path of an imported file under `library_dir`, without its extension, in Picard's
+    /// naming script (`%tag%` variables and `$functions`). `/` separates folders.
+    pub naming: String,
+    /// What an import does when the destination file exists.
+    pub on_conflict: Conflict,
+    /// Search query templates for release wants, tried in order until one finds a candidate,
+    /// with `%artist%` and `%album%`. A query want searches its own text.
+    pub queries: Vec<String>,
+    /// Words sent as exclusions (`-word`) with every automation search.
+    pub excluded_phrases: Vec<String>,
+    /// Seconds that must pass between two automation searches, so automation cannot flood the
+    /// server. Never below 10.
+    pub search_interval_secs: u64,
+    /// How long an automation search collects responses, in seconds.
+    pub search_timeout_secs: u64,
+    /// Audio formats by file extension, best first. A folder in no listed format is rejected.
+    pub formats: Vec<String>,
+    /// The lowest bitrate a lossy file may have, in kbit/s; zero accepts any.
+    pub min_bitrate: u32,
+    /// How far, in seconds, a file's duration may be from its track's.
+    pub duration_tolerance_secs: u32,
+    /// How many candidate folders are tried before a job fails.
+    pub max_candidates: u32,
+    /// Minutes a candidate's download may go without progress before the next one is tried.
+    pub stall_minutes: u64,
+    /// Hours before a failed want is tried again; zero never retries on its own.
+    pub retry_hours: u64,
+    /// Decodes every downloaded file to the end, to catch truncated or corrupt ones.
+    pub verify_decode: bool,
+    /// AcoustID application key; empty skips the fingerprint check.
+    pub acoustid_key: String,
+    /// Embeds the release's front cover in the files and writes `cover.jpg` next to them.
+    pub cover_art: bool,
+    /// `scheme://host[:port]` of the MusicBrainz server.
+    pub musicbrainz_url: String,
+    /// Hours between two checks of a followed artist for new releases.
+    pub artist_check_hours: u64,
+    /// The primary types of a followed artist's release groups that become wants
+    /// (MusicBrainz names, lowercase: `album`, `ep`, `single`, …).
+    pub artist_release_types: Vec<String>,
+    /// MPD or rmpd servers told `update <dir>` after an import.
+    pub mpd: Vec<MpdTarget>,
+    /// OpenSubsonic servers (Navidrome, …) told `startScan` after an import.
+    pub opensubsonic: Vec<SubsonicTarget>,
+}
+
+/// The default naming script: `Artist/Album (Year)/01 Title`, with the disc in front of the
+/// track number on releases with more than one disc.
+pub const DEFAULT_NAMING: &str = "$if2(%albumartist%,%artist%)/%album%$if(%date%, \\($left(%date%,4)\\))/$if($gt(%totaldiscs%,1),%discnumber%-,)$num(%tracknumber%,2) %title%";
+
+impl Default for AutomationSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            library_dir: None,
+            staging_dir: None,
+            naming: DEFAULT_NAMING.to_owned(),
+            on_conflict: Conflict::default(),
+            queries: vec!["%artist% %album%".to_owned(), "%album%".to_owned()],
+            excluded_phrases: Vec::new(),
+            search_interval_secs: 60,
+            search_timeout_secs: 15,
+            formats: ["flac", "mp3", "opus", "ogg", "m4a"]
+                .map(str::to_owned)
+                .to_vec(),
+            min_bitrate: 192,
+            duration_tolerance_secs: 3,
+            max_candidates: 5,
+            stall_minutes: 30,
+            retry_hours: 24,
+            verify_decode: true,
+            acoustid_key: String::new(),
+            cover_art: true,
+            musicbrainz_url: "https://musicbrainz.org".to_owned(),
+            artist_check_hours: 24,
+            artist_release_types: vec!["album".to_owned(), "ep".to_owned()],
+            mpd: Vec::new(),
+            opensubsonic: Vec::new(),
+        }
+    }
+}
+
+impl AutomationSettings {
+    /// The shortest `search_interval_secs` honoured.
+    pub const MIN_SEARCH_INTERVAL_SECS: u64 = 10;
+
+    /// Where imported releases go.
+    #[must_use]
+    pub fn library_dir(&self, download_dir: &std::path::Path) -> PathBuf {
+        self.library_dir
+            .clone()
+            .unwrap_or_else(|| download_dir.join("library"))
+    }
+
+    /// Where candidate folders are downloaded.
+    #[must_use]
+    pub fn staging_dir(&self, download_dir: &std::path::Path) -> PathBuf {
+        self.staging_dir
+            .clone()
+            .unwrap_or_else(|| download_dir.join(".automation"))
+    }
+
+    /// The pause between two automation searches.
+    #[must_use]
+    pub fn search_interval(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(
+            self.search_interval_secs
+                .max(Self::MIN_SEARCH_INTERVAL_SECS),
+        )
+    }
+}
+
+// Keeps the AcoustID key and the servers' passwords out of logs.
+impl std::fmt::Debug for AutomationSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AutomationSettings")
+            .field("enabled", &self.enabled)
+            .field("library_dir", &self.library_dir)
+            .field("staging_dir", &self.staging_dir)
+            .field("naming", &self.naming)
+            .field("on_conflict", &self.on_conflict)
+            .field("queries", &self.queries)
+            .field("excluded_phrases", &self.excluded_phrases)
+            .field("search_interval_secs", &self.search_interval_secs)
+            .field("search_timeout_secs", &self.search_timeout_secs)
+            .field("formats", &self.formats)
+            .field("min_bitrate", &self.min_bitrate)
+            .field("duration_tolerance_secs", &self.duration_tolerance_secs)
+            .field("max_candidates", &self.max_candidates)
+            .field("stall_minutes", &self.stall_minutes)
+            .field("retry_hours", &self.retry_hours)
+            .field("verify_decode", &self.verify_decode)
+            .field(
+                "acoustid_key",
+                &(!self.acoustid_key.is_empty()).then_some("<redacted>"),
+            )
+            .field("cover_art", &self.cover_art)
+            .field("musicbrainz_url", &self.musicbrainz_url)
+            .field("artist_check_hours", &self.artist_check_hours)
+            .field("artist_release_types", &self.artist_release_types)
+            .field("mpd", &self.mpd)
+            .field("opensubsonic", &self.opensubsonic)
+            .finish()
+    }
+}
+
+/// What an import does when the destination file exists.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Conflict {
+    /// Adds ` (1)`, ` (2)`, … to the new file's name.
+    #[default]
+    Rename,
+    Overwrite,
+    /// Leaves the existing file and drops the new one.
+    Skip,
+}
+
+/// An MPD or rmpd server (`[[automation.mpd]]`).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MpdTarget {
+    /// `host:port`, or the path of a Unix socket.
+    pub address: String,
+    pub password: Option<String>,
+    /// The local path of the server's music directory, so `update` names the imported folder
+    /// relative to it; the library directory when absent. An import outside it updates the
+    /// whole database.
+    pub music_dir: Option<PathBuf>,
+}
+
+impl Default for MpdTarget {
+    fn default() -> Self {
+        Self {
+            address: "localhost:6600".to_owned(),
+            password: None,
+            music_dir: None,
+        }
+    }
+}
+
+impl std::fmt::Debug for MpdTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MpdTarget")
+            .field("address", &self.address)
+            .field("password", &self.password.as_ref().map(|_| "<redacted>"))
+            .field("music_dir", &self.music_dir)
+            .finish()
+    }
+}
+
+/// An OpenSubsonic server (`[[automation.opensubsonic]]`).
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SubsonicTarget {
+    /// The server's base URL, e.g. `http://navidrome.lan:4533`.
+    pub url: String,
+    pub username: String,
+    pub password: String,
+}
+
+impl std::fmt::Debug for SubsonicTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SubsonicTarget")
+            .field("url", &self.url)
+            .field("username", &self.username)
+            .field("password", &"<redacted>")
+            .finish()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

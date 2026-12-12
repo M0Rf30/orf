@@ -1,0 +1,30 @@
+{
+ "release-count": 1,
+ "release-offset": 0,
+ "releases": [
+  {
+   "id": "00000000-0000-4000-8000-000000000205",
+   "title": "Group 3",
+   "status": "Official",
+   "date": "1999",
+   "artist-credit": [
+    {
+     "name": "Foo",
+     "joinphrase": " & ",
+     "artist": {
+      "id": "x",
+      "name": "Foo"
+     }
+    },
+    {
+     "name": "Bar",
+     "joinphrase": "",
+     "artist": {
+      "id": "y",
+      "name": "Bar"
+     }
+    }
+   ]
+  }
+ ]
+}

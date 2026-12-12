@@ -1,0 +1,20 @@
+{
+ "release-group-count": 5,
+ "release-group-offset": 3,
+ "release-groups": [
+  {
+   "id": "00000000-0000-4000-8000-000000000104",
+   "title": "Group 4",
+   "primary-type": "Single",
+   "secondary-types": [],
+   "first-release-date": "2000"
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000105",
+   "title": "Group 5",
+   "primary-type": "Album",
+   "secondary-types": [],
+   "first-release-date": "2000"
+  }
+ ]
+}

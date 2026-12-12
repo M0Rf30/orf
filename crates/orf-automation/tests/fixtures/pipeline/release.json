@@ -1,0 +1,155 @@
+{
+  "artist-credit": [
+    {
+      "name": "Test Artist",
+      "joinphrase": "",
+      "artist": {
+        "id": "3f2c0a62-6c41-4b0b-8a0e-0d7a2f1c9e11",
+        "name": "Test Artist",
+        "sort-name": "Test Artist"
+      }
+    }
+  ],
+  "release-events": [
+    {
+      "date": "2001-05-04"
+    }
+  ],
+  "text-representation": {
+    "script": "Latn",
+    "language": "eng"
+  },
+  "title": "Test Album",
+  "country": "XW",
+  "release-group": {
+    "id": "5e6f7a8b-9c0d-4e1f-a2b3-c4d5e6f70819",
+    "title": "Test Album",
+    "first-release-date": "2001-05-04",
+    "primary-type": "Album",
+    "secondary-types": []
+  },
+  "date": "2001-05-04",
+  "media": [
+    {
+      "title": "",
+      "tracks": [
+        {
+          "id": "a0000000-0000-4000-8000-000000000001",
+          "position": 1,
+          "number": "1",
+          "artist-credit": [
+            {
+              "name": "Test Artist",
+              "joinphrase": "",
+              "artist": {
+                "id": "3f2c0a62-6c41-4b0b-8a0e-0d7a2f1c9e11",
+                "name": "Test Artist",
+                "sort-name": "Test Artist"
+              }
+            }
+          ],
+          "recording": {
+            "title": "One",
+            "first-release-date": "2001-05-04",
+            "length": 1000,
+            "disambiguation": "",
+            "id": "b0000000-0000-4000-8000-000000000001",
+            "artist-credit": [
+              {
+                "name": "Test Artist",
+                "joinphrase": "",
+                "artist": {
+                  "id": "3f2c0a62-6c41-4b0b-8a0e-0d7a2f1c9e11",
+                  "name": "Test Artist",
+                  "sort-name": "Test Artist"
+                }
+              }
+            ],
+            "video": false
+          },
+          "length": 1000,
+          "title": "One"
+        },
+        {
+          "artist-credit": [
+            {
+              "name": "Test Artist",
+              "joinphrase": "",
+              "artist": {
+                "id": "3f2c0a62-6c41-4b0b-8a0e-0d7a2f1c9e11",
+                "name": "Test Artist",
+                "sort-name": "Test Artist"
+              }
+            }
+          ],
+          "number": "2",
+          "position": 2,
+          "id": "a0000000-0000-4000-8000-000000000002",
+          "length": 1000,
+          "recording": {
+            "disambiguation": "",
+            "id": "b0000000-0000-4000-8000-000000000002",
+            "artist-credit": [
+              {
+                "name": "Test Artist",
+                "joinphrase": "",
+                "artist": {
+                  "id": "3f2c0a62-6c41-4b0b-8a0e-0d7a2f1c9e11",
+                  "name": "Test Artist",
+                  "sort-name": "Test Artist"
+                }
+              }
+            ],
+            "title": "Two",
+            "length": 1000,
+            "video": false,
+            "first-release-date": "2001-05-04"
+          },
+          "title": "Two"
+        },
+        {
+          "title": "Three",
+          "length": 1000,
+          "recording": {
+            "video": false,
+            "first-release-date": "2001-05-04",
+            "title": "Three",
+            "disambiguation": "",
+            "length": 1000,
+            "artist-credit": [
+              {
+                "name": "Test Artist",
+                "joinphrase": "",
+                "artist": {
+                  "id": "3f2c0a62-6c41-4b0b-8a0e-0d7a2f1c9e11",
+                  "name": "Test Artist",
+                  "sort-name": "Test Artist"
+                }
+              }
+            ],
+            "id": "b0000000-0000-4000-8000-000000000003"
+          },
+          "artist-credit": [
+            {
+              "name": "Test Artist",
+              "joinphrase": "",
+              "artist": {
+                "id": "3f2c0a62-6c41-4b0b-8a0e-0d7a2f1c9e11",
+                "name": "Test Artist",
+                "sort-name": "Test Artist"
+              }
+            }
+          ],
+          "number": "3",
+          "position": 3,
+          "id": "a0000000-0000-4000-8000-000000000003"
+        }
+      ],
+      "position": 1,
+      "track-count": 3,
+      "format": "CD"
+    }
+  ],
+  "status": "Official",
+  "id": "0f1d2c3b-4a59-4687-b6a5-948372615040"
+}

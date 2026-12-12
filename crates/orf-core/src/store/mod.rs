@@ -8,8 +8,9 @@
 //! SQLite's `user_version`; a database written by a newer orf is refused rather than guessed at.
 //!
 //! What lives here, one submodule each: [`transfers`], [`searches`], [`messages`], [`events`],
-//! [`users`], [`lists`] (bans, ignores, IP lists), [`wishlist`] and [`shares`].
+//! [`users`], [`lists`] (bans, ignores, IP lists), [`wishlist`], [`shares`] and [`automation`] (wants, jobs and their candidates).
 
+mod automation;
 mod events;
 mod lists;
 mod messages;
@@ -26,6 +27,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::Connection;
 
+pub use automation::{CandidateRecord, Delivery, JobRecord, NewWant, WantRecord};
 pub use events::EventRecord;
 pub use lists::{ListEntry, ListKind};
 pub use messages::{MessageKind, MessageRecord, NewMessage};
@@ -68,7 +70,10 @@ pub struct FileAttributes {
     pub vbr: bool,
 }
 
-const MIGRATIONS: &[&str] = &[include_str!("migrations/001_initial.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("migrations/001_initial.sql"),
+    include_str!("migrations/002_automation.sql"),
+];
 
 /// The state database.
 pub struct Store {
@@ -246,8 +251,8 @@ mod tests {
             migrate(&mut conn, MIGRATIONS),
             Err(StoreError::TooNew {
                 found: 99,
-                supported: 1
-            })
+                supported
+            }) if supported as usize == MIGRATIONS.len()
         ));
     }
 }

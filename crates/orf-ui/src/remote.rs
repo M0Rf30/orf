@@ -16,9 +16,9 @@ use futures::future::{AbortHandle, abortable};
 use orf_api::TransferState;
 use orf_api::client::{Auth, Client, Error as ApiError, ListKind};
 use orf_api::v1::{
-    self, AddListEntry, BuddyPatch, Direction, EnqueueFile, EnqueueRequest, ListEntryInfo,
-    SearchRequest, ServerEvent, SessionInfo, StreamInfo, StreamRequest, StreamState,
-    TransferAction, TransferBatch, TransferInfo,
+    self, AddListEntry, AutomationStatus, BuddyPatch, Direction, EnqueueFile, EnqueueRequest,
+    JobInfo, ListEntryInfo, SearchRequest, ServerEvent, SessionInfo, StreamInfo, StreamRequest,
+    StreamState, TransferAction, TransferBatch, TransferInfo, WantInfo, WantKind,
 };
 use serde_json::{Value, json};
 
@@ -182,6 +182,10 @@ struct State {
     buddies: Option<Vec<Buddy>>,
     lists: Option<Lists>,
     wishlist: Option<Vec<Wish>>,
+    wants: Option<Vec<WantInfo>>,
+    /// Newest first.
+    jobs: Option<Vec<JobInfo>>,
+    automation: Option<AutomationStatus>,
     interests: Option<Interests>,
     port: Option<PortReport>,
     rooms: Option<Vec<RoomEntry>>,
@@ -300,6 +304,9 @@ fn snapshot(state: &State, inner: &Inner) -> Vec<Event> {
     events.extend(state.buddies.clone().map(Event::Buddies));
     events.extend(state.lists.clone().map(Event::Lists));
     events.extend(state.wishlist.clone().map(Event::Wishlist));
+    events.extend(state.wants.clone().map(Event::Wants));
+    events.extend(state.jobs.clone().map(Event::Jobs));
+    events.extend(state.automation.clone().map(Event::AutomationStatus));
     events.extend(state.interests.clone().map(Event::Interests));
     events.extend(state.port.clone().map(Event::Port));
     events.extend(
@@ -561,6 +568,9 @@ pub fn settings_from_json(value: &Value) -> Settings {
         ui_scale: at(value, &["ui", "scale"])
             .and_then(Value::as_u64)
             .and_then(|percent| u16::try_from(percent).ok()),
+        automation: at(value, &["automation"])
+            .and_then(|section| serde_json::from_value(section.clone()).ok())
+            .unwrap_or_default(),
     }
 }
 
@@ -604,6 +614,8 @@ pub fn settings_patch(settings: &Settings) -> Value {
         "profile": {"description": settings.description},
         "rooms": {"auto_join": settings.auto_join},
         "ui": {"scale": settings.ui_scale},
+        // Unset folders are `null`, which removes the key from the file.
+        "automation": serde_json::to_value(&settings.automation).unwrap_or_else(|_| json!({})),
     });
     if !settings.password.is_empty() {
         patch["password"] = json!(settings.password);
@@ -871,7 +883,94 @@ impl Inner {
             ServerEvent::RoomUserLeft { room, user } => {
                 self.send_all(&[Event::Room(RoomChange::UserLeft { room, user })]);
             }
+            ServerEvent::Want { want } => self.set_want(want),
+            ServerEvent::WantRemoved { id } => self.apply(|state| {
+                if let Some(wants) = state.wants.as_mut() {
+                    wants.retain(|want| want.id != id);
+                }
+                vec![Event::WantRemoved(id)]
+            }),
+            ServerEvent::AutomationJob { job } => self.set_job(job),
+            ServerEvent::AutomationCandidates { job_id, candidates } => {
+                self.send_all(&[Event::Candidates { job_id, candidates }]);
+            }
         }
+    }
+
+    fn set_want(&self, want: WantInfo) {
+        self.apply(|state| {
+            let wants = state.wants.get_or_insert_with(Vec::new);
+            match wants.iter_mut().find(|known| known.id == want.id) {
+                Some(slot) => *slot = want.clone(),
+                None => wants.insert(0, want.clone()),
+            }
+            vec![Event::Want(want)]
+        });
+    }
+
+    fn set_job(&self, job: JobInfo) {
+        self.apply(|state| {
+            let jobs = state.jobs.get_or_insert_with(Vec::new);
+            match jobs.iter_mut().find(|known| known.id == job.id) {
+                Some(slot) => *slot = job.clone(),
+                None => jobs.insert(0, job.clone()),
+            }
+            vec![Event::Job(job)]
+        });
+    }
+
+    /// Reads the wants, the jobs and the status of automation again.
+    async fn refresh_automation(&self) {
+        let (status, wants, jobs) = futures::join!(
+            self.client.automation_status(),
+            self.client.wants(),
+            self.client.jobs()
+        );
+        match (status, wants, jobs) {
+            (Ok(status), Ok(wants), Ok(jobs)) => self.apply(|state| {
+                state.automation = Some(status.clone());
+                state.wants = Some(wants.clone());
+                state.jobs = Some(jobs.clone());
+                vec![
+                    Event::AutomationStatus(status),
+                    Event::Wants(wants),
+                    Event::Jobs(jobs),
+                ]
+            }),
+            (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => {
+                if matches!(error, ApiError::Status { status: 401, .. }) {
+                    self.sign_out();
+                    return;
+                }
+                let message = message_of(&error);
+                self.log(
+                    Level::Warn,
+                    format!("Could not read the automation: {message}"),
+                );
+                self.send_all(&[Event::AutomationError(message)]);
+            }
+        }
+    }
+
+    /// Searches MusicBrainz for what to want.
+    async fn musicbrainz(&self, kind: WantKind, query: String) {
+        let hits = match kind {
+            WantKind::Artist => self.client.musicbrainz_artists(&query).await,
+            _ => self.client.musicbrainz_releases(&query).await,
+        };
+        let result = match hits {
+            Ok(hits) => Ok(hits),
+            Err(ApiError::Status { status: 401, .. }) => {
+                self.sign_out();
+                return;
+            }
+            Err(error) => Err(message_of(&error)),
+        };
+        self.send_all(&[Event::MusicBrainzHits {
+            kind,
+            query,
+            result,
+        }]);
     }
 
     fn private(&self, message: &v1::PrivateMessage) {
@@ -1208,6 +1307,7 @@ impl Inner {
                 }
             }
         }
+        self.refresh_automation().await;
         self.refresh_statistics().await;
         if self.is_online() {
             self.after_login().await;
@@ -1696,6 +1796,52 @@ impl Inner {
             },
             Command::RefreshStatistics => self.refresh_statistics().await,
             Command::Resync => self.refresh_all().await,
+            Command::AddWant { kind, target } => match self.client.add_want(kind, &target).await {
+                Ok(want) => {
+                    self.notice(NoticeKind::Success, "Wanted", want.title.clone());
+                    self.set_want(want);
+                }
+                Err(error) => self.failed("Could not add the want", &error),
+            },
+            Command::SetWantEnabled { id, enabled } => {
+                match self.client.set_want_enabled(id, enabled).await {
+                    Ok(want) => self.set_want(want),
+                    Err(error) => self.failed("Could not change the want", &error),
+                }
+            }
+            Command::RemoveWant { id } => match self.client.remove_want(id).await {
+                Ok(()) => self.apply(|state| {
+                    if let Some(wants) = state.wants.as_mut() {
+                        wants.retain(|want| want.id != id);
+                    }
+                    vec![Event::WantRemoved(id)]
+                }),
+                Err(error) => self.failed("Could not remove the want", &error),
+            },
+            Command::RetryJob { id } => match self.client.retry_job(id).await {
+                Ok(job) => self.set_job(job),
+                Err(error) => self.failed("Could not retry the job", &error),
+            },
+            Command::CancelJob { id } => match self.client.cancel_job(id).await {
+                Ok(job) => self.set_job(job),
+                Err(error) => self.failed("Could not cancel the job", &error),
+            },
+            Command::SkipCandidate { id } => match self.client.skip_candidate(id).await {
+                Ok(job) => self.set_job(job),
+                Err(error) => self.failed("Could not skip the candidate", &error),
+            },
+            Command::LoadJob { id } => {
+                let result = match self.client.job(id).await {
+                    Ok(detail) => Ok(detail),
+                    Err(ApiError::Status { status: 401, .. }) => {
+                        self.sign_out();
+                        return;
+                    }
+                    Err(error) => Err(message_of(&error)),
+                };
+                self.send_all(&[Event::JobDetail(result)]);
+            }
+            Command::SearchMusicBrainz { kind, query } => self.musicbrainz(kind, query).await,
         }
     }
 
@@ -1894,9 +2040,43 @@ mod tests {
         assert_eq!(patch["downloads"]["incomplete_dir"], Value::Null);
         assert_eq!(patch["shares"]["roots"][0]["name"], "Mine");
         assert!(patch.get("password").is_none());
+        assert_eq!(
+            settings.automation,
+            crate::model::AutomationPrefs::default()
+        );
         let mut with_password = settings;
         with_password.password = "secret".to_owned();
         assert_eq!(settings_patch(&with_password)["password"], "secret");
+    }
+
+    #[test]
+    fn the_automation_section_round_trips_and_unset_folders_are_removed() {
+        let daemon = json!({"automation": {
+            "enabled": true,
+            "library_dir": "/music",
+            "on_conflict": "overwrite",
+            "formats": ["flac"],
+            "mpd": [{"address": "nas:6600", "music_dir": "/srv/music"}],
+            "opensubsonic": [{"url": "https://nd.lan", "username": "me", "password": "pw"}]
+        }});
+        let settings = settings_from_json(&daemon);
+        let automation = &settings.automation;
+        assert!(automation.enabled);
+        assert_eq!(automation.on_conflict, crate::model::OnConflict::Overwrite);
+        assert_eq!(automation.mpd[0].password, None);
+        assert_eq!(automation.opensubsonic[0].username, "me");
+        // What the section lacks keeps its default.
+        assert_eq!(
+            automation.min_bitrate,
+            crate::model::AutomationPrefs::default().min_bitrate
+        );
+
+        let patch = settings_patch(&settings);
+        assert_eq!(patch["automation"]["library_dir"], "/music");
+        assert_eq!(patch["automation"]["staging_dir"], Value::Null);
+        assert_eq!(patch["automation"]["on_conflict"], "overwrite");
+        // A target without a password sends none, rather than a `null` inside the array.
+        assert!(patch["automation"]["mpd"][0].get("password").is_none());
     }
 
     #[test]

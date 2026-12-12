@@ -1,0 +1,237 @@
+{
+  "artist-credit": [
+    {
+      "name": "Test Artist",
+      "joinphrase": "",
+      "artist": {
+        "id": "3f2c0a62-6c41-4b0b-8a0e-0d7a2f1c9e11",
+        "name": "Test Artist",
+        "sort-name": "Test Artist"
+      }
+    }
+  ],
+  "release-events": [
+    {
+      "date": "2001-05-04"
+    }
+  ],
+  "text-representation": {
+    "script": "Latn",
+    "language": "eng"
+  },
+  "title": "Double Album",
+  "country": "XW",
+  "release-group": {
+    "id": "5e6f7a8b-9c0d-4e1f-a2b3-c4d5e6f70819",
+    "title": "Double Album",
+    "first-release-date": "2001-05-04",
+    "primary-type": "Album",
+    "secondary-types": []
+  },
+  "date": "2001-05-04",
+  "media": [
+    {
+      "title": "",
+      "position": 1,
+      "track-count": 3,
+      "format": "CD",
+      "tracks": [
+        {
+          "id": "a0000000-0000-4000-8000-000000010001",
+          "position": 1,
+          "number": "1",
+          "artist-credit": [
+            {
+              "name": "Test Artist",
+              "joinphrase": "",
+              "artist": {
+                "id": "3f2c0a62-6c41-4b0b-8a0e-0d7a2f1c9e11",
+                "name": "Test Artist",
+                "sort-name": "Test Artist"
+              }
+            }
+          ],
+          "recording": {
+            "title": "Alpha",
+            "first-release-date": "2001-05-04",
+            "length": 1000,
+            "disambiguation": "",
+            "id": "b0000000-0000-4000-8000-000000010001",
+            "artist-credit": [
+              {
+                "name": "Test Artist",
+                "joinphrase": "",
+                "artist": {
+                  "id": "3f2c0a62-6c41-4b0b-8a0e-0d7a2f1c9e11",
+                  "name": "Test Artist",
+                  "sort-name": "Test Artist"
+                }
+              }
+            ],
+            "video": false
+          },
+          "length": 1000,
+          "title": "Alpha"
+        },
+        {
+          "id": "a0000000-0000-4000-8000-000000010002",
+          "position": 2,
+          "number": "2",
+          "artist-credit": [
+            {
+              "name": "Test Artist",
+              "joinphrase": "",
+              "artist": {
+                "id": "3f2c0a62-6c41-4b0b-8a0e-0d7a2f1c9e11",
+                "name": "Test Artist",
+                "sort-name": "Test Artist"
+              }
+            }
+          ],
+          "recording": {
+            "title": "Beta",
+            "first-release-date": "2001-05-04",
+            "length": 1000,
+            "disambiguation": "",
+            "id": "b0000000-0000-4000-8000-000000010002",
+            "artist-credit": [
+              {
+                "name": "Test Artist",
+                "joinphrase": "",
+                "artist": {
+                  "id": "3f2c0a62-6c41-4b0b-8a0e-0d7a2f1c9e11",
+                  "name": "Test Artist",
+                  "sort-name": "Test Artist"
+                }
+              }
+            ],
+            "video": false
+          },
+          "length": 1000,
+          "title": "Beta"
+        },
+        {
+          "id": "a0000000-0000-4000-8000-000000010003",
+          "position": 3,
+          "number": "3",
+          "artist-credit": [
+            {
+              "name": "Test Artist",
+              "joinphrase": "",
+              "artist": {
+                "id": "3f2c0a62-6c41-4b0b-8a0e-0d7a2f1c9e11",
+                "name": "Test Artist",
+                "sort-name": "Test Artist"
+              }
+            }
+          ],
+          "recording": {
+            "title": "Gamma",
+            "first-release-date": "2001-05-04",
+            "length": 1000,
+            "disambiguation": "",
+            "id": "b0000000-0000-4000-8000-000000010003",
+            "artist-credit": [
+              {
+                "name": "Test Artist",
+                "joinphrase": "",
+                "artist": {
+                  "id": "3f2c0a62-6c41-4b0b-8a0e-0d7a2f1c9e11",
+                  "name": "Test Artist",
+                  "sort-name": "Test Artist"
+                }
+              }
+            ],
+            "video": false
+          },
+          "length": 1000,
+          "title": "Gamma"
+        }
+      ]
+    },
+    {
+      "title": "",
+      "position": 2,
+      "track-count": 2,
+      "format": "CD",
+      "tracks": [
+        {
+          "id": "a0000000-0000-4000-8000-000000020001",
+          "position": 1,
+          "number": "1",
+          "artist-credit": [
+            {
+              "name": "Test Artist",
+              "joinphrase": "",
+              "artist": {
+                "id": "3f2c0a62-6c41-4b0b-8a0e-0d7a2f1c9e11",
+                "name": "Test Artist",
+                "sort-name": "Test Artist"
+              }
+            }
+          ],
+          "recording": {
+            "title": "Delta",
+            "first-release-date": "2001-05-04",
+            "length": 1000,
+            "disambiguation": "",
+            "id": "b0000000-0000-4000-8000-000000020001",
+            "artist-credit": [
+              {
+                "name": "Test Artist",
+                "joinphrase": "",
+                "artist": {
+                  "id": "3f2c0a62-6c41-4b0b-8a0e-0d7a2f1c9e11",
+                  "name": "Test Artist",
+                  "sort-name": "Test Artist"
+                }
+              }
+            ],
+            "video": false
+          },
+          "length": 1000,
+          "title": "Delta"
+        },
+        {
+          "id": "a0000000-0000-4000-8000-000000020002",
+          "position": 2,
+          "number": "2",
+          "artist-credit": [
+            {
+              "name": "Test Artist",
+              "joinphrase": "",
+              "artist": {
+                "id": "3f2c0a62-6c41-4b0b-8a0e-0d7a2f1c9e11",
+                "name": "Test Artist",
+                "sort-name": "Test Artist"
+              }
+            }
+          ],
+          "recording": {
+            "title": "Epsilon",
+            "first-release-date": "2001-05-04",
+            "length": 1000,
+            "disambiguation": "",
+            "id": "b0000000-0000-4000-8000-000000020002",
+            "artist-credit": [
+              {
+                "name": "Test Artist",
+                "joinphrase": "",
+                "artist": {
+                  "id": "3f2c0a62-6c41-4b0b-8a0e-0d7a2f1c9e11",
+                  "name": "Test Artist",
+                  "sort-name": "Test Artist"
+                }
+              }
+            ],
+            "video": false
+          },
+          "length": 1000,
+          "title": "Epsilon"
+        }
+      ]
+    }
+  ],
+  "status": "Official",
+  "id": "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f"
+}

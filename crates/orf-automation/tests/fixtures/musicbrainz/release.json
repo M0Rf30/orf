@@ -1,0 +1,188 @@
+{
+ "barcode": "724385522925",
+ "artist-credit": [
+  {
+   "artist": {
+    "name": "Radiohead",
+    "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+    "sort-name": "Radiohead"
+   },
+   "joinphrase": "",
+   "name": "Radiohead"
+  }
+ ],
+ "release-events": [
+  {
+   "date": "1997-07-01",
+   "area": {
+    "name": "United States",
+    "id": "489ce91b-6658-3307-9877-795b68554c98",
+    "sort-name": "United States",
+    "iso-3166-1-codes": [
+     "US"
+    ]
+   }
+  }
+ ],
+ "text-representation": {
+  "script": "Latn",
+  "language": "eng"
+ },
+ "title": "OK Computer",
+ "country": "US",
+ "asin": "B000002UJQ",
+ "release-group": {
+  "title": "OK Computer",
+  "first-release-date": "1997-05-21",
+  "primary-type": "Album",
+  "secondary-types": [],
+  "id": "b1392450-e666-3926-a536-22c65f834433"
+ },
+ "date": "1997-07-01",
+ "media": [
+  {
+   "title": "",
+   "tracks": [
+    {
+     "id": "08380814-cbf6-3f77-b9b4-1a731f417940",
+     "position": 1,
+     "number": "1",
+     "artist-credit": [
+      {
+       "artist": {
+        "name": "Radiohead",
+        "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+        "sort-name": "Radiohead"
+       },
+       "joinphrase": "",
+       "name": "Radiohead"
+      }
+     ],
+     "recording": {
+      "title": "Airbag",
+      "first-release-date": "1997-05-21",
+      "length": 284400,
+      "disambiguation": "",
+      "id": "4a7fea2e-545b-4c63-bc9a-9943cc3a29d7",
+      "artist-credit": [
+       {
+        "joinphrase": "",
+        "name": "Radiohead",
+        "artist": {
+         "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+         "name": "Radiohead",
+         "sort-name": "Radiohead"
+        }
+       }
+      ],
+      "video": false,
+      "isrcs": [
+       "GBAYE9701274",
+       "GBBKS1700107"
+      ]
+     },
+     "length": 284400,
+     "title": "Airbag"
+    },
+    {
+     "artist-credit": [
+      {
+       "artist": {
+        "sort-name": "Radiohead",
+        "name": "Radiohead",
+        "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711"
+       },
+       "joinphrase": "",
+       "name": "Radiohead"
+      }
+     ],
+     "number": "2",
+     "position": 2,
+     "id": "ccadc32f-698e-302e-bc5c-a5b8e5ba223e",
+     "length": 383493,
+     "recording": {
+      "disambiguation": "",
+      "id": "9f9cf187-d6f9-437f-9d98-d59cdbd52757",
+      "artist-credit": [
+       {
+        "artist": {
+         "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+         "name": "Radiohead",
+         "sort-name": "Radiohead"
+        },
+        "joinphrase": "",
+        "name": "Radiohead"
+       }
+      ],
+      "title": "Paranoid Android",
+      "length": 384000,
+      "video": false,
+      "isrcs": [
+       "GBAYE9701376",
+       "GBBKS1700108"
+      ],
+      "first-release-date": "1997-05-21"
+     },
+     "title": "Paranoid Android"
+    },
+    {
+     "title": "Subterranean Homesick Alien",
+     "length": 267706,
+     "recording": {
+      "isrcs": [
+       "GBAYE9701377",
+       "GBBKS1700109"
+      ],
+      "video": false,
+      "first-release-date": "1997-05-21",
+      "title": "Subterranean Homesick Alien",
+      "disambiguation": "",
+      "length": 267706,
+      "artist-credit": [
+       {
+        "name": "Radiohead",
+        "joinphrase": "",
+        "artist": {
+         "name": "Radiohead",
+         "sort-name": "Radiohead",
+         "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711"
+        }
+       }
+      ],
+      "id": "bd82738d-163c-4b1a-bfaf-7acffe30e68a"
+     },
+     "artist-credit": [
+      {
+       "name": "Radiohead",
+       "joinphrase": "",
+       "artist": {
+        "name": "Radiohead",
+        "id": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+        "sort-name": "Radiohead"
+       }
+      }
+     ],
+     "number": "3",
+     "position": 3,
+     "id": "10c973d8-3adf-3338-afc9-ebba924e77d4"
+    }
+   ],
+   "position": 1,
+   "track-count": 3,
+   "format": "CD"
+  }
+ ],
+ "status": "Official",
+ "id": "6a09041b-0f79-3278-88d9-0552dd28d37f",
+ "label-info": [
+  {
+   "catalog-number": "CDP 7243 8 55229 2 5",
+   "label": {
+    "id": "abea2d3e-eabf-4480-ab24-9382dd642c73",
+    "sort-name": "Capitol Records",
+    "label-code": 148,
+    "name": "Capitol Records"
+   }
+  }
+ ]
+}

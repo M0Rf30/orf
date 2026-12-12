@@ -99,6 +99,19 @@ impl From<orf_core::StoreError> for ApiError {
     }
 }
 
+impl From<orf_automation::Error> for ApiError {
+    fn from(error: orf_automation::Error) -> Self {
+        use orf_automation::Error as E;
+        let status = match &error {
+            E::NotFound(_) => StatusCode::NOT_FOUND,
+            E::Invalid(_) => StatusCode::BAD_REQUEST,
+            E::MusicBrainz(_) => StatusCode::BAD_GATEWAY,
+            E::Store(_) | E::Task(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        Self::new(status, error.to_string())
+    }
+}
+
 impl From<tokio::task::JoinError> for ApiError {
     fn from(error: tokio::task::JoinError) -> Self {
         Self::internal(format!("a background task failed: {error}"))

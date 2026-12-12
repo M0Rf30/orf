@@ -19,6 +19,7 @@ gui = ["dep:orf-ui"]
 [dependencies]
 orf-core.workspace = true
 orf-api.workspace = true
+orf-automation.workspace = true
 orf-ui = { workspace = true, optional = true }
 clap.workspace = true
 serde.workspace = true

@@ -12,6 +12,7 @@ use orf_core::{Config, Engine, Store, StoreError, StreamManager};
 use tokio::sync::{Notify, broadcast};
 
 use crate::auth::{Lockouts, Revocations};
+use crate::automation::DaemonHost;
 use crate::chat::Chat;
 use crate::error::ApiError;
 use crate::events::Bus;
@@ -48,6 +49,8 @@ pub struct Daemon {
     pub streams: StreamManager,
     pub subsonic: crate::subsonic::Cache,
     pub chat: Chat,
+    /// Turns wants into tagged files in the library, and runs the wishlist rounds.
+    pub automation: orf_automation::Automation,
     pub lockouts: Lockouts,
     /// Login tokens that were logged out.
     pub revoked: Revocations,
@@ -73,10 +76,17 @@ impl Daemon {
         logs: LogBuffer,
     ) -> Result<Arc<Self>, orf_core::Error> {
         let store = engine.store().await?;
-        let daemon = Arc::new(Self {
+        // The automation reaches the daemon through its host, which holds it weakly.
+        let daemon = Arc::new_cyclic(|this| Self {
             bus: Bus::new(store.clone()),
             streams: StreamManager::new(engine.clone()),
             subsonic: crate::subsonic::Cache::default(),
+            automation: orf_automation::Automation::start(
+                Arc::new(DaemonHost::new(this.clone())),
+                store.clone(),
+                engine.config().automation.clone(),
+                engine.config().download_dir.clone(),
+            ),
             engine,
             store,
             settings,

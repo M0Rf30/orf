@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Gianluca Boiano
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Streams and Automation: the shell and the empty state, until their milestones land.
+//! Streams.
 
 use crate::theme::px;
 use gpui::prelude::FluentBuilder as _;
@@ -17,35 +17,6 @@ use crate::widgets::{Badge, Button, EmptyState, Icon, TextExt, Tone};
 use orf_api::v1::StreamState;
 
 impl OrfApp {
-    fn later_screen(
-        &mut self,
-        title: String,
-        empty: EmptyState,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let t = cx.theme().clone();
-        let bar = toolbar(&t)
-            .child(
-                div()
-                    .serif()
-                    .text_size(px(size::LG))
-                    .text_color(t.fg)
-                    .child(title),
-            )
-            .child(Badge::new(t!("later-badge")).tone(Tone::Plain));
-        super::super::app::screen_root()
-            .child(bar)
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .child(empty),
-            )
-            .into_any_element()
-    }
-
     pub(crate) fn render_streams(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = cx.theme().clone();
         let bar = toolbar(&t).child(
@@ -88,20 +59,6 @@ impl OrfApp {
             .child(bar)
             .child(scroll_area("streams-scroll", cards))
             .into_any_element()
-    }
-
-    pub(crate) fn render_automation(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let empty = EmptyState::new(t!("automation-empty-title"))
-            .lyre()
-            .body(t!("automation-empty-body"))
-            .action(
-                Button::new("automation-wish", t!("nav-wishlist"))
-                    .icon(Icon::Star)
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.go(Screen::Wishlist, cx);
-                    })),
-            );
-        self.later_screen(t!("nav-automation"), empty, cx)
     }
 }
 

@@ -129,6 +129,36 @@ Priorities are numbers, lower first: prioritized buddies `100`, everybody else `
 
 See [streaming](../usage/streaming.md).
 
+### `[automation]`
+
+| Key | Default |
+|---|---|
+| `enabled` | `false` (wants are kept but nothing is searched or downloaded for them; the wishlist is searched either way) |
+| `library_dir` | `<download_dir>/library` |
+| `staging_dir` | `<download_dir>/.automation` (candidate folders are downloaded here before they are verified) |
+| `naming` | `$if2(%albumartist%,%artist%)/%album%$if(%date%, \($left(%date%,4)\))/$if($gt(%totaldiscs%,1),%discnumber%-,)$num(%tracknumber%,2) %title%` (Picard's naming script, without the extension) |
+| `on_conflict` | `rename` (or `overwrite`, `skip`) |
+| `queries` | `["%artist% %album%", "%album%"]` (tried in order; a query want searches its own text) |
+| `excluded_phrases` | `[]` (sent as `-word` with every automation search) |
+| `search_interval_secs` | `60` (at least 10 between two automation searches) |
+| `search_timeout_secs` | `15` |
+| `formats` | `["flac", "mp3", "opus", "ogg", "m4a"]` (best first; folders in other formats are rejected) |
+| `min_bitrate` | `192` (kbit/s, lossy files) |
+| `duration_tolerance_secs` | `3` |
+| `max_candidates` | `5` |
+| `stall_minutes` | `30` (a download without progress this long falls back to the next candidate) |
+| `retry_hours` | `24` (a failed want is tried again after this; `0` never) |
+| `verify_decode` | `true` |
+| `acoustid_key` | empty (no fingerprint check) |
+| `cover_art` | `true` (embedded, and `cover.jpg` in the album folder) |
+| `musicbrainz_url` | `https://musicbrainz.org` |
+| `artist_check_hours` | `24` |
+| `artist_release_types` | `["album", "ep"]` |
+| `[[automation.mpd]]` | `address` (`host:port` or a socket path), `password`, `music_dir` (the server's music directory as seen locally; the library when absent) |
+| `[[automation.opensubsonic]]` | `url`, `username`, `password` |
+
+The daemon's `GET /settings` shows the AcoustID key and the passwords as `*****`; sending `*****` back keeps them. See [automation](../usage/automation.md).
+
 ## Importing from Nicotine+
 
 ```

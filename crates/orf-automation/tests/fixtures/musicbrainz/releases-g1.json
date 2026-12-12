@@ -1,0 +1,102 @@
+{
+ "release-count": 4,
+ "release-offset": 0,
+ "releases": [
+  {
+   "id": "00000000-0000-4000-8000-000000000201",
+   "title": "Group 1 (US)",
+   "status": "Official",
+   "date": "2001-05-02",
+   "artist-credit": [
+    {
+     "name": "Foo",
+     "joinphrase": " & ",
+     "artist": {
+      "id": "x",
+      "name": "Foo"
+     }
+    },
+    {
+     "name": "Bar",
+     "joinphrase": "",
+     "artist": {
+      "id": "y",
+      "name": "Bar"
+     }
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000202",
+   "title": "Group 1 (undated)",
+   "status": "Official",
+   "date": "",
+   "artist-credit": [
+    {
+     "name": "Foo",
+     "joinphrase": " & ",
+     "artist": {
+      "id": "x",
+      "name": "Foo"
+     }
+    },
+    {
+     "name": "Bar",
+     "joinphrase": "",
+     "artist": {
+      "id": "y",
+      "name": "Bar"
+     }
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000203",
+   "title": "Group 1 (JP)",
+   "status": "Official",
+   "date": "2001-03",
+   "artist-credit": [
+    {
+     "name": "Foo",
+     "joinphrase": " & ",
+     "artist": {
+      "id": "x",
+      "name": "Foo"
+     }
+    },
+    {
+     "name": "Bar",
+     "joinphrase": "",
+     "artist": {
+      "id": "y",
+      "name": "Bar"
+     }
+    }
+   ]
+  },
+  {
+   "id": "00000000-0000-4000-8000-000000000204",
+   "title": "Group 1 (deluxe)",
+   "status": "Official",
+   "date": "2005",
+   "artist-credit": [
+    {
+     "name": "Foo",
+     "joinphrase": " & ",
+     "artist": {
+      "id": "x",
+      "name": "Foo"
+     }
+    },
+    {
+     "name": "Bar",
+     "joinphrase": "",
+     "artist": {
+      "id": "y",
+      "name": "Bar"
+     }
+    }
+   ]
+  }
+ ]
+}

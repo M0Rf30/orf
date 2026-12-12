@@ -4,6 +4,7 @@
 //! The native API, `/api/orf/v1`. `openapi.yaml` is its source of truth: a test holds the
 //! routes below and the spec to each other.
 
+mod automation;
 mod chat;
 mod search;
 mod session;
@@ -135,6 +136,42 @@ fn routes() -> RouteSet {
         )
         .add("get", "/recommendations", get(social::recommendations))
         .add("post", "/session/port-check", post(social::port_check))
+        .add("get", "/automation/status", get(automation::status))
+        .add("get", "/automation/wants", get(automation::wants))
+        .add("post", "/automation/wants", post(automation::add_want))
+        .add(
+            "patch",
+            "/automation/wants/{id}",
+            patch(automation::set_want),
+        )
+        .add(
+            "delete",
+            "/automation/wants/{id}",
+            delete(automation::remove_want),
+        )
+        .add("get", "/automation/jobs", get(automation::jobs))
+        .add("get", "/automation/jobs/{id}", get(automation::job))
+        .add(
+            "post",
+            "/automation/jobs/{id}/retry",
+            post(automation::retry),
+        )
+        .add(
+            "post",
+            "/automation/jobs/{id}/cancel",
+            post(automation::cancel),
+        )
+        .add("post", "/automation/jobs/{id}/skip", post(automation::skip))
+        .add(
+            "get",
+            "/automation/musicbrainz/releases",
+            get(automation::releases),
+        )
+        .add(
+            "get",
+            "/automation/musicbrainz/artists",
+            get(automation::artists),
+        )
         .add("get", "/settings", get(settings::show))
         .add("patch", "/settings", patch(settings::change))
         .add("get", "/events", get(settings::events))

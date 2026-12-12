@@ -28,6 +28,7 @@ pub fn shown(daemon: &Daemon) -> Result<Value, ApiError> {
             .unwrap_or_else(|| json!({}));
         map.insert("ui".to_owned(), ui);
     }
+    settings_file::redact_automation(&mut value);
     Ok(value)
 }
 
@@ -40,11 +41,12 @@ pub async fn show(State(daemon): State<Arc<Daemon>>) -> NativeResult<Json<Value>
 pub async fn change(
     State(daemon): State<Arc<Daemon>>,
     axum::Extension(identity): axum::Extension<Identity>,
-    Json(patch): Json<Value>,
+    Json(mut patch): Json<Value>,
 ) -> NativeResult<Json<Value>> {
     // Settings hold the credentials of the account: a login, not an API key.
     identity.require_login_admin()?;
     settings_file::edit(&daemon.paths.orf_toml, |table| {
+        settings_file::restore_automation_secrets(&mut patch, table);
         settings_file::merge(table, &patch).map_err(ApiError::bad_request)?;
         settings_file::validate(table).map_err(ApiError::bad_request)?;
         Ok(())
