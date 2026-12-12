@@ -28,7 +28,7 @@ soulseek-rs-lib = { git = "https://github.com/M0Rf30/soulseek-rs", branch = "orf
 rusqlite = { version = "0.43", features = ["bundled"] }
 
 # Audio properties of shared files (every format Symphonia reads). GPL-3.0-or-later, like orf.
-tagcore = { git = "https://github.com/M0Rf30/tagcore", tag = "v0.1.1" }
+tagcore = { git = "https://github.com/M0Rf30/tagcore", tag = "v0.1.4" }
 # Share directory watcher (the version aulos pins).
 notify = "9"
 regex = "1"

@@ -50,6 +50,7 @@ pub(crate) trait DynHost: Send + Sync + 'static {
         files: &'a [CandidateFile],
         dir: &'a Path,
     ) -> BoxFuture<'a, std::result::Result<Vec<i64>, String>>;
+    fn retry(&self, transfer_id: i64) -> BoxFuture<'_, std::result::Result<i64, String>>;
     fn cancel<'a>(&'a self, transfer_ids: &'a [i64]) -> BoxFuture<'a, ()>;
     fn wishlist_search<'a>(
         &'a self,
@@ -76,6 +77,10 @@ impl<H: Host> DynHost for H {
         dir: &'a Path,
     ) -> BoxFuture<'a, std::result::Result<Vec<i64>, String>> {
         Box::pin(Host::download(self, user, files, dir))
+    }
+
+    fn retry(&self, transfer_id: i64) -> BoxFuture<'_, std::result::Result<i64, String>> {
+        Box::pin(Host::retry(self, transfer_id))
     }
 
     fn cancel<'a>(&'a self, transfer_ids: &'a [i64]) -> BoxFuture<'a, ()> {
@@ -636,7 +641,7 @@ impl Automation {
     /// Adds a want. Release and artist targets are MBIDs or musicbrainz.org URLs, looked up on
     /// MusicBrainz for their title, artist and date (`Error::MusicBrainz` when that fails,
     /// `Error::Invalid` for a target that is not an MBID or an empty query). Adding one that
-    /// exists returns it unchanged. Emits [`Event::Want`](crate::Event::Want) and wakes the
+    /// exists returns it unchanged. Emits [`Event::Want`] and wakes the
     /// scheduler.
     pub async fn add_want(&self, kind: WantKind, target: &str) -> Result<WantRecord> {
         let core = self.core();

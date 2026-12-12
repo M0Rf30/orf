@@ -12,7 +12,7 @@
 //! 3. **download** the best folder, falling back to the next on failure or stall;
 //! 4. **verify** track count, durations, a full decode and AcoustID ([`verify`]);
 //! 5. **tag** the files from the MusicBrainz release, cover art included ([`tag`]);
-//! 6. **import** them under the library with a Picard naming script ([`naming`], [`import`]);
+//! 6. **import** them under the library with a Picard naming script ([`tagcore::naming`], [`import`]);
 //! 7. **notify** MPD/rmpd and OpenSubsonic servers ([`library`]).
 //!
 //! Every step is written to the store before it is taken, so a restart resumes jobs where
@@ -25,7 +25,6 @@ pub mod host;
 pub mod import;
 pub mod library;
 pub mod musicbrainz;
-pub mod naming;
 pub mod pipeline;
 pub mod rank;
 pub mod release;

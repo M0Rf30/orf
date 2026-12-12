@@ -322,14 +322,19 @@ async fn the_host_queues_a_folder_into_the_directory_it_is_given() {
         .db(move |store| Ok((store.transfer(ids[0])?, store.transfer(ids[1])?)))
         .await
         .expect("rows");
+    let (first, second) = (rows.0.expect("a row"), rows.1.expect("a row"));
     // The ids follow the order of the files.
+    assert_eq!(first.remote_path, "Music\\Album\\02 b.flac");
+    assert_eq!(second.remote_path, "Music\\Album\\01 a.flac");
+    // The folder is kept in the rows: the batch that chose it is gone after a restart, and a
+    // download resumed then has to land in the staging folder all the same.
     assert_eq!(
-        rows.0.expect("a row").remote_path,
-        "Music\\Album\\02 b.flac"
+        first.local_path.as_deref(),
+        Some(staging.join("02 b.flac").to_str().expect("utf-8"))
     );
     assert_eq!(
-        rows.1.expect("a row").remote_path,
-        "Music\\Album\\01 a.flac"
+        second.local_path.as_deref(),
+        Some(staging.join("01 a.flac").to_str().expect("utf-8"))
     );
 }
 

@@ -17,7 +17,7 @@
 //! | `history` | +3 per earlier delivery (at most +10), −5 per earlier failure (at most −15) |
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use orf_api::v1::{CandidateFile, CandidateState, ScorePoint};
 use orf_api::{SearchResponse, SharedFile};
@@ -72,6 +72,14 @@ const LOSSLESS: &[&str] = &["flac", "alac", "wav", "aiff", "aif", "ape", "wv"];
 /// listed first in `settings.formats`); the candidate keeps only the files in it, in path
 /// order with numbers compared as numbers (`2` before `10`). The reason a folder is rejected
 /// is the first criterion that rejects it, in the order above.
+///
+/// Multi-disc uploads: a user often shares one release as sibling folders, one per disc
+/// (`Album\CD1`, `Album\CD 2`, `Album\Disc 1 - Title`, `Album\Disk2`: `cd`, `disc` or `disk`
+/// in any case, a number, and optionally a title). When two or more such folders with
+/// different numbers share a parent, and `expected` has more than one disc or is an open want,
+/// they are also scored as one candidate whose `directory` is the parent and whose files go
+/// disc by disc, then in path order. The single disc folders stay candidates too, except those
+/// rejected for their track count, which only adds noise next to the whole set.
 #[must_use]
 pub fn rank(
     responses: &[SearchResponse],
@@ -112,15 +120,24 @@ pub fn rank(
                     free_slot: response.free_slot,
                     upload_speed: response.upload_speed,
                     files: Vec::new(),
+                    in_set: false,
                 })
                 .files
                 .push(file);
         }
     }
 
+    let several_discs = expected.is_open() || expected.tracks.iter().any(|track| track.disc > 1);
+    let sets = if several_discs {
+        disc_sets(&mut folders)
+    } else {
+        Vec::new()
+    };
     let mut scored: Vec<Scored> = folders
         .into_values()
+        .chain(sets)
         .map(|folder| score(folder, expected, settings, &formats, history))
+        .filter(|scored| !(scored.in_set && scored.count_mismatch))
         .collect();
     scored.sort_by(compare);
     scored.truncate(MAX_KEPT);
@@ -140,10 +157,90 @@ struct Folder<'a> {
     free_slot: bool,
     upload_speed: u32,
     files: Vec<&'a SharedFile>,
+    /// A disc folder that is part of a set also offered whole.
+    in_set: bool,
+}
+
+/// The sets of sibling disc folders in `folders` (same user, same parent, at least two
+/// different disc numbers) as one folder each, files disc by disc. The folders they are made
+/// of are marked `in_set`.
+fn disc_sets<'a>(folders: &mut BTreeMap<(&'a str, &'a str), Folder<'a>>) -> Vec<Folder<'a>> {
+    let mut parents: BTreeMap<(&'a str, &'a str), Vec<(u32, &'a str)>> = BTreeMap::new();
+    for &(user, directory) in folders.keys() {
+        if let Some((parent, name)) = directory.rsplit_once('\\')
+            && let Some(disc) = disc_number(name)
+        {
+            parents
+                .entry((user, parent))
+                .or_default()
+                .push((disc, directory));
+        }
+    }
+    let mut sets = Vec::new();
+    for ((user, parent), mut discs) in parents {
+        if discs
+            .iter()
+            .map(|(disc, _)| disc)
+            .collect::<BTreeSet<_>>()
+            .len()
+            < 2
+        {
+            continue;
+        }
+        discs.sort_unstable();
+        let mut set: Option<Folder<'a>> = None;
+        for (_, directory) in discs {
+            let Some(folder) = folders.get_mut(&(user, directory)) else {
+                continue;
+            };
+            folder.in_set = true;
+            match &mut set {
+                Some(set) => set.files.extend(folder.files.iter().copied()),
+                None => {
+                    set = Some(Folder {
+                        user,
+                        directory: parent,
+                        free_slot: folder.free_slot,
+                        upload_speed: folder.upload_speed,
+                        files: folder.files.clone(),
+                        in_set: false,
+                    });
+                }
+            }
+        }
+        sets.extend(set);
+    }
+    sets
+}
+
+/// The disc a folder name says it holds: `cd`, `disc` or `disk` in any case, optionally a
+/// space, `-`, `_`, `.` or `#`, a number of one or two digits, then nothing or a title that
+/// starts with something other than a letter or digit (`CD1`, `Disc 2`, `disk-03 (Bonus)`).
+pub(crate) fn disc_number(folder: &str) -> Option<u32> {
+    let lowered = folder.trim().to_ascii_lowercase();
+    let rest = ["cd", "disc", "disk"]
+        .iter()
+        .find_map(|word| lowered.strip_prefix(word))?
+        .trim_start_matches([' ', '-', '_', '.', '#']);
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    let after = rest.strip_prefix(digits.as_str())?;
+    if digits.is_empty() || digits.len() > 2 || after.starts_with(|c: char| c.is_alphanumeric()) {
+        return None;
+    }
+    digits.parse().ok().filter(|disc| *disc > 0)
+}
+
+/// The disc of the folder a file path is in; 0 when it is in none.
+fn disc_of_path(path: &str) -> u32 {
+    path.rsplit('\\').nth(1).and_then(disc_number).unwrap_or(0)
 }
 
 struct Scored {
     record: CandidateRecord,
+    /// Part of a set of disc folders that is also a candidate.
+    in_set: bool,
+    /// Its audio files are not as many as the release's tracks.
+    count_mismatch: bool,
     free_slot: bool,
     upload_speed: u32,
 }
@@ -195,9 +292,13 @@ fn score(
     folder
         .files
         .retain(|file| extension(&file.path).as_deref() == Some(main.as_str()));
-    folder
-        .files
-        .sort_by(|a, b| natural_cmp(&a.path, &b.path).then_with(|| a.path.cmp(&b.path)));
+    // Disc by disc, then in the order a person reads the names.
+    folder.files.sort_by(|a, b| {
+        disc_of_path(&a.path)
+            .cmp(&disc_of_path(&b.path))
+            .then_with(|| natural_cmp(&a.path, &b.path))
+            .then_with(|| a.path.cmp(&b.path))
+    });
     folder.files.dedup_by(|a, b| a.path == b.path);
     let files = &folder.files;
 
@@ -270,6 +371,7 @@ fn score(
 
     // Track count.
     let count = files.len();
+    let count_mismatch = !expected.is_open() && count != expected.tracks.len();
     if expected.is_open() {
         let detail = if count == 1 {
             "1 track".to_owned()
@@ -363,6 +465,8 @@ fn score(
 
     let candidate_files = files.iter().map(|file| candidate_file(file)).collect();
     Scored {
+        in_set: folder.in_set,
+        count_mismatch,
         free_slot: folder.free_slot,
         upload_speed: folder.upload_speed,
         record: CandidateRecord {
@@ -526,6 +630,32 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    /// A release of discs with the given track counts; track `n` of any disc lasts `180 + n`.
+    fn discs(counts: &[usize]) -> Expected {
+        let mut expected = release(0);
+        for (disc, count) in (1..).zip(counts) {
+            expected.tracks.extend((1..=*count).map(|n| ExpectedTrack {
+                title: format!("D{disc} T{n}"),
+                number: u32::try_from(n).unwrap(),
+                disc,
+                length: Some(Duration::from_secs(180 + n as u64)),
+                recording_id: None,
+            }));
+        }
+        expected
+    }
+
+    /// One user's folders, each `(directory, tracks)`, in one response.
+    fn shelf(user: &str, folders: &[(&str, usize)]) -> SearchResponse {
+        let mut response = folder(user, "unused", "flac", 0);
+        for (dir, count) in folders {
+            response
+                .files
+                .extend(folder(user, dir, "flac", *count).files);
+        }
+        response
     }
 
     fn no_history(_: &str) -> Delivery {
@@ -795,6 +925,138 @@ mod tests {
         let ranked = rank(&[response], &release(3), &settings(), &no_history);
         assert_eq!(ranked[0].files.len(), 3);
         assert!(ranked[0].rejected.is_none());
+    }
+
+    #[test]
+    fn sibling_disc_folders_are_one_candidate() {
+        let response = shelf("u", &[("m\\Album\\CD 2", 4), ("m\\Album\\CD1", 5)]);
+        let ranked = rank(&[response], &discs(&[5, 4]), &settings(), &no_history);
+        // The two halves alone cannot be the 9-track release, so only the whole is offered.
+        assert_eq!(ranked.len(), 1);
+        let whole = &ranked[0];
+        assert!(whole.rejected.is_none(), "{:?}", whole.rejected);
+        assert_eq!(whole.directory, "m\\Album");
+        assert_eq!(whole.files.len(), 9);
+        let order: Vec<_> = whole.files.iter().map(|f| f.path.as_str()).collect();
+        assert!(
+            order[..5].iter().all(|path| path.contains("CD1")),
+            "{order:?}"
+        );
+        assert!(
+            order[5..].iter().all(|path| path.contains("CD 2")),
+            "{order:?}"
+        );
+        assert_eq!(criterion(whole, "tracks").detail, "9 of 9 tracks");
+        assert_eq!(criterion(whole, "durations").detail, "9 of 9 within 3 s");
+    }
+
+    #[test]
+    fn disc_folders_go_by_disc_number_not_by_name() {
+        let response = shelf(
+            "u",
+            &[
+                ("a\\Disc 10 - Rarities", 1),
+                ("a\\Disc 2", 1),
+                ("a\\disk1", 1),
+            ],
+        );
+        let ranked = rank(&[response], &Expected::default(), &settings(), &no_history);
+        let whole = ranked.iter().find(|c| c.directory == "a").unwrap();
+        let folders: Vec<_> = whole
+            .files
+            .iter()
+            .map(|f| f.path.rsplit('\\').nth(1).unwrap())
+            .collect();
+        assert_eq!(folders, ["disk1", "Disc 2", "Disc 10 - Rarities"]);
+        // An open want keeps each disc as a candidate too: none is rejected for its count.
+        assert_eq!(ranked.len(), 4);
+    }
+
+    #[test]
+    fn folders_that_are_not_discs_are_not_merged() {
+        let not_discs = shelf(
+            "u",
+            &[
+                ("m\\Album\\Bonus", 3),
+                ("m\\Album\\Extras", 3),
+                ("m\\Album\\Discography", 3),
+                ("m\\Album\\CD", 3),
+            ],
+        );
+        let ranked = rank(&[not_discs], &Expected::default(), &settings(), &no_history);
+        assert_eq!(ranked.len(), 4);
+        assert!(ranked.iter().all(|c| c.files.len() == 3));
+
+        // One disc folder is not a set; neither are discs of different parents or users.
+        let lone = shelf("u", &[("m\\Album\\CD1", 3)]);
+        let apart = shelf("v", &[("m\\One\\CD1", 3), ("m\\Two\\CD2", 3)]);
+        let other_user = shelf("w", &[("m\\Album\\CD2", 3)]);
+        let ranked = rank(
+            &[lone, apart, other_user],
+            &Expected::default(),
+            &settings(),
+            &no_history,
+        );
+        assert_eq!(ranked.len(), 4);
+        assert!(ranked.iter().all(|c| c.files.len() == 3));
+
+        // The same disc number twice does not make two discs.
+        let twice = shelf("u", &[("m\\Album\\CD1", 3), ("m\\Album\\CD 1 (again)", 3)]);
+        let ranked = rank(&[twice], &Expected::default(), &settings(), &no_history);
+        assert_eq!(ranked.len(), 2);
+    }
+
+    #[test]
+    fn a_one_disc_release_does_not_merge_disc_folders() {
+        let response = shelf("u", &[("m\\Album\\CD1", 3), ("m\\Album\\CD2", 3)]);
+        let ranked = rank(&[response], &release(3), &settings(), &no_history);
+        assert_eq!(ranked.len(), 2);
+        assert!(ranked.iter().all(|c| c.rejected.is_none()));
+        assert!(ranked.iter().all(|c| c.files.len() == 3));
+    }
+
+    #[test]
+    fn a_set_with_the_wrong_total_is_rejected_and_the_halves_that_fit_stay() {
+        // 3 + 3 against a release of 3 + 4 tracks: the whole is short, and so is CD2; CD1 is
+        // not a candidate for a 7-track release either.
+        let response = shelf("u", &[("m\\Album\\CD1", 3), ("m\\Album\\CD2", 3)]);
+        let ranked = rank(&[response], &discs(&[3, 4]), &settings(), &no_history);
+        assert_eq!(ranked.len(), 1);
+        assert_eq!(ranked[0].directory, "m\\Album");
+        assert_eq!(ranked[0].rejected.as_deref(), Some("6 ≠ 7 tracks"));
+    }
+
+    #[test]
+    fn disc_folder_names() {
+        for (name, disc) in [
+            ("CD1", 1),
+            ("cd 2", 2),
+            ("CD-03", 3),
+            ("Disc 1", 1),
+            ("DISC_2", 2),
+            ("Disk2", 2),
+            ("disk 10", 10),
+            ("Disc 1 - Title", 1),
+            ("CD2 (Bonus)", 2),
+            ("  CD 1  ", 1),
+        ] {
+            assert_eq!(disc_number(name), Some(disc), "{name}");
+        }
+        for name in [
+            "CD",
+            "Disc",
+            "Discography",
+            "Discovery 1",
+            "CD1a",
+            "CD123",
+            "CD0",
+            "Album CD1",
+            "1",
+            "",
+            "Disc One",
+        ] {
+            assert_eq!(disc_number(name), None, "{name}");
+        }
     }
 
     #[test]

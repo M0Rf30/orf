@@ -370,11 +370,87 @@ pub fn front_cover(release: &Release) -> Option<CoverImage> {
     }
 }
 
+/// A fake of tagcore's global HTTP transport for the tests of this crate that reach
+/// AcoustID or the Cover Art Archive. tagcore's transport and server settings are
+/// process-wide, so everything that touches them takes [`lock`] first.
+#[cfg(test)]
+pub(crate) mod testing {
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
+    use super::*;
+
+    static TAGCORE: Mutex<()> = Mutex::new(());
+
+    /// Holds tagcore's global state for one test.
+    pub(crate) fn lock() -> MutexGuard<'static, ()> {
+        TAGCORE.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Answers a request: the URL, and the form of a POST.
+    type Handler = dyn Fn(&str, Option<&[(&str, &str)]>) -> tagcore::Result<Response> + Send + Sync;
+
+    struct Fake(Box<Handler>);
+
+    impl Transport for Fake {
+        fn get(&self, url: &str, _headers: Headers<'_>) -> tagcore::Result<Response> {
+            (self.0)(url, None)
+        }
+
+        fn post_form(&self, url: &str, form: &[(&str, &str)]) -> tagcore::Result<Response> {
+            (self.0)(url, Some(form))
+        }
+    }
+
+    /// A 200 answer.
+    pub(crate) fn ok(content_type: &str, body: impl Into<Vec<u8>>) -> tagcore::Result<Response> {
+        Ok(Response {
+            status: 200,
+            content_type: content_type.to_owned(),
+            body: body.into(),
+        })
+    }
+
+    /// An answer with another status.
+    pub(crate) fn status(status: u16) -> tagcore::Result<Response> {
+        Ok(Response {
+            status,
+            content_type: "text/plain".to_owned(),
+            body: Vec::new(),
+        })
+    }
+
+    /// While alive, tagcore's requests go to the handler; the real transport comes back when
+    /// it is dropped.
+    pub(crate) struct Installed {
+        _guard: MutexGuard<'static, ()>,
+    }
+
+    impl Drop for Installed {
+        fn drop(&mut self) {
+            http::set_transport(Arc::new(ReqwestTransport));
+        }
+    }
+
+    /// Takes the lock and installs `handler` as tagcore's transport. [`configure`] has run by
+    /// then, so a later call to it by another test does not replace the fake.
+    pub(crate) fn install(
+        handler: impl Fn(&str, Option<&[(&str, &str)]>) -> tagcore::Result<Response>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Installed {
+        let guard = lock();
+        configure(&AutomationSettings::default());
+        http::set_transport(Arc::new(Fake(Box::new(handler))));
+        Installed { _guard: guard }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::{Read, Write};
     use std::net::TcpListener;
-    use std::sync::{Mutex, MutexGuard, PoisonError};
+    use std::sync::{Mutex, MutexGuard};
 
     use super::*;
 
@@ -388,10 +464,6 @@ mod tests {
     const RELEASES_G3: &str = include_str!("../tests/fixtures/musicbrainz/releases-g3.json");
     const RELEASES_G5: &str = include_str!("../tests/fixtures/musicbrainz/releases-g5.json");
 
-    /// tagcore's transport and server are process-wide, so tests that talk to a fake server
-    /// run one at a time.
-    static SERIAL: Mutex<()> = Mutex::new(());
-
     /// A MusicBrainz that answers from a table of (request path fragment, body) and logs the
     /// requests it gets.
     struct Fake {
@@ -401,7 +473,7 @@ mod tests {
 
     impl Fake {
         fn start(routes: Vec<(&'static str, &'static str)>) -> Self {
-            let guard = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+            let guard = testing::lock();
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let port = listener.local_addr().unwrap().port();
             let requests = Arc::new(Mutex::new(Vec::new()));
@@ -680,5 +752,82 @@ mod tests {
         let fake = Fake::start(artist_routes());
         assert!(artist_releases("A", &[]).unwrap().is_empty());
         assert!(fake.targets().is_empty());
+    }
+
+    const COVER: &[u8] = include_bytes!("../tests/fixtures/audio/cover.jpg");
+
+    fn mapped_release() -> Release {
+        let json = serde_json::from_str(RELEASE).unwrap();
+        mb::map_release(&json, &MetadataSettings::default()).unwrap()
+    }
+
+    /// A Cover Art Archive that answers `answer(variant)` and logs the URLs it is asked for.
+    fn archive(
+        id: &str,
+        answer: impl Fn(&str) -> tagcore::Result<Response> + Send + Sync + 'static,
+    ) -> (testing::Installed, Arc<Mutex<Vec<String>>>) {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&asked);
+        let prefix = format!("https://coverartarchive.org/release/{id}/");
+        let installed = testing::install(move |url, form| {
+            log.lock().unwrap().push(url.to_owned());
+            match url.strip_prefix(&prefix) {
+                Some(variant) if form.is_none() => answer(variant),
+                _ => testing::status(404),
+            }
+        });
+        (installed, asked)
+    }
+
+    #[test]
+    fn the_front_cover_is_the_archives_500px_image() {
+        let release = mapped_release();
+        let (_fake, asked) = archive(&release.id.id, |variant| match variant {
+            "front-500" => testing::ok("image/jpeg", COVER),
+            _ => testing::status(404),
+        });
+        let cover = front_cover(&release).unwrap();
+        assert_eq!(&*cover.data, COVER);
+        assert_eq!(cover.mime, "image/jpeg");
+        assert_eq!(cover.kind, tagcore::ImageType::Front);
+        assert_eq!(asked.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_original_cover_is_the_fallback_and_no_cover_is_none() {
+        let release = mapped_release();
+        let (fake, asked) = archive(&release.id.id, |variant| match variant {
+            "front" => testing::ok("image/jpeg", COVER),
+            _ => testing::status(404),
+        });
+        assert_eq!(&*front_cover(&release).unwrap().data, COVER);
+        let variants: Vec<_> = asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|url| url.rsplit('/').next().map(str::to_owned))
+            .collect();
+        assert_eq!(variants, ["front-500", "front"]);
+        drop(fake);
+
+        let (_fake, _) = archive(&release.id.id, |_| testing::status(404));
+        assert!(front_cover(&release).is_none());
+    }
+
+    #[test]
+    fn a_cover_that_cannot_be_fetched_is_none() {
+        let release = mapped_release();
+        // The network fails.
+        let (fake, _) = archive(&release.id.id, |_| {
+            Err(tagcore::Error::Http("connection refused".to_owned()))
+        });
+        assert!(front_cover(&release).is_none());
+        drop(fake);
+
+        // The archive answers with a page instead of an image.
+        let (_fake, _) = archive(&release.id.id, |_| {
+            testing::ok("text/html", "<html>oops</html>")
+        });
+        assert!(front_cover(&release).is_none());
     }
 }

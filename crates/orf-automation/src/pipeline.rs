@@ -9,13 +9,23 @@
 //!   No usable candidate: the job fails ("nothing found").
 //! - `ranking`: the candidates are stored ([`Store::set_candidates`]).
 //! - `downloading`: the best pending candidate is downloaded into
-//!   `<staging>/<job id>/<rank>` through [`Host::download`]; its transfer rows are polled
-//!   until every file succeeded, one failed, or none moved for `stall_minutes`. A failed
-//!   candidate is cancelled, its staged files deleted, marked `failed` with the reason, and
+//!   `<staging>/<job id>/<rank>` through [`Host::download`] (a candidate of several remote
+//!   folders, like a release shared as `CD1` and `CD2`, one call per folder into a
+//!   subfolder of that name, so files with the same name on different discs do not
+//!   collide); its transfer rows, all folders' together, are polled
+//!   until every file succeeded, one failed for good, or none moved for `stall_minutes`.
+//!   A file that fails in a way that may pass (the connection dropped, the peer went
+//!   offline, the daemon restarted) is not the end of the candidate: after a pause, and once
+//!   the engine is logged in, [`Host::retry`] continues it from its partial file, up to
+//!   [`MAX_RETRIES`] times per file; the files that succeeded are never downloaded again.
+//!   A refusal by the peer (not shared, too many files or megabytes, banned) or a transfer
+//!   we cancelled fails the candidate at once, and so does a file that still fails after its
+//!   last retry. The retries are counted in memory, so a restart gives each file its full
+//!   number again. A failed candidate is cancelled, its staged files deleted, marked `failed` with the reason, and
 //!   the next is tried, up to `max_candidates` tries.
 //! - `verifying`, `tagging`, `importing`, `notifying`: [`verify`](crate::verify::verify) (a
 //!   failure fails the candidate and goes back to `downloading`), [`tag`](crate::tag::tag),
-//!   [`import`](crate::import::import), [`library::notify`](crate::library::notify)
+//!   [`import`](crate::import::import), [`library::notify`]
 //!   (failures are logged on the job, not fatal); then `done`, the want fulfilled and the
 //!   staging folder removed.
 //!
@@ -23,22 +33,24 @@
 //!
 //! A job found in the store at any stage carries on from there: `downloading` with its
 //! transfers keeps following them; `verifying`, `tagging` and `importing` start over from the
-//! files in the staging folder (tagging and importing are safe to repeat); `notifying` goes
+//! files in the staging folder and its subfolders (tagging and importing are safe to repeat); `notifying` goes
 //! on from the imported folder. A cancel is honoured until the files start moving into the
 //! library; from `importing` on the job runs to its end.
 //!
 //! [`Host::search`]: crate::Host::search
 //! [`Host::download`]: crate::Host::download
+//! [`Host::retry`]: crate::Host::retry
 //! [`Store::set_candidates`]: orf_core::Store::set_candidates
 
+use std::collections::HashMap;
 use std::io;
 use std::mem;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use orf_api::SearchResponse;
-use orf_api::v1::{CandidateState, JobStage, WantKind};
+use orf_api::v1::{CandidateFile, CandidateState, JobStage, WantKind};
 use orf_core::settings::AutomationSettings;
 use orf_core::store::{
     CandidateRecord, JobRecord, StoreError, StoreResult, TransferRecord, TransferStates,
@@ -48,17 +60,22 @@ use tagcore::{CoverImage, Metadata, Release};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-use crate::naming::Script;
 use crate::runner::Core;
 use crate::verify::Checked;
 use crate::{
     Error, Event, Expected, Result, convert, import, library, musicbrainz, rank, tag, verify,
 };
+use tagcore::naming::Script;
 
 /// How often a downloading job reads its transfers.
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 /// How often a job that needs the server checks whether it is logged in again.
 const CONNECT_POLL: Duration = Duration::from_secs(1);
+/// How many times one file of a candidate is started again after a failure that may pass,
+/// before the candidate is given up.
+pub(crate) const MAX_RETRIES: u32 = 4;
+/// How long a failed file waits before it is started again.
+const RETRY_BACKOFF: Duration = Duration::from_secs(15);
 
 /// Runs `work` on the blocking pool: the store, MusicBrainz, the file work.
 pub(crate) async fn blocking<T, F>(work: F) -> Result<T>
@@ -186,6 +203,8 @@ struct Run {
     shown: Option<(u64, u64)>,
     /// A skip is being carried out and its caller waits for it.
     skip_pending: bool,
+    /// How many times each transfer of the current candidate was started again.
+    retries: HashMap<i64, u32>,
 }
 
 /// Runs the job `job_id` from its stored stage until it is over, cancelled, or its want is
@@ -238,6 +257,7 @@ impl Run {
             cover: None,
             shown: None,
             skip_pending: false,
+            retries: HashMap::new(),
         }
     }
 
@@ -576,14 +596,19 @@ impl Run {
         }
     }
 
-    /// Queues the candidate's files with the host, into a clean folder of its own.
+    /// Queues the candidate's files with the host, into a clean folder of its own: one host
+    /// call for a candidate that is one remote folder, one call per remote folder, each into a
+    /// subfolder named like it, for a set of disc folders.
     async fn start_download(&mut self, candidate: &CandidateRecord) -> Step<()> {
         let dir = self.job_dir().join(candidate.rank.to_string());
+        let parts = by_folder(&candidate.files, &dir);
         let prepared = {
+            let dirs: Vec<PathBuf> = parts.iter().map(|part| part.dir.clone()).collect();
             let dir = dir.clone();
             blocking(move || -> io::Result<()> {
                 remove_dir(&dir)?;
-                std::fs::create_dir_all(&dir)
+                std::fs::create_dir_all(&dir)?;
+                dirs.iter().try_for_each(std::fs::create_dir_all)
             })
             .await?
         };
@@ -596,27 +621,34 @@ impl Run {
         self.job.candidate = Some(candidate.rank);
         self.job.staging_dir = Some(dir.clone());
         self.job.transfer_ids.clear();
+        self.retries.clear();
         self.mark(candidate.rank, CandidateState::Downloading, None)
             .await?;
         self.save().await?;
         self.connected().await?;
-        // Not cancellable: the host has queued the transfers by the time it answers, and
-        // their ids are the only way to cancel them.
-        let queued = self
-            .core
-            .host
-            .download(&candidate.username, &candidate.files, &dir)
-            .await;
-        match queued {
-            Ok(ids) if !ids.is_empty() => {
-                self.job.transfer_ids = ids;
-                self.save().await
+        for part in &parts {
+            // Not cancellable: the host has queued the transfers by the time it answers, and
+            // their ids are the only way to cancel them. Kept as they come, so a folder that
+            // fails to queue still has the ones before it cancelled with the candidate.
+            let queued = self
+                .core
+                .host
+                .download(&candidate.username, &part.files, &part.dir)
+                .await;
+            match queued {
+                Ok(ids) if !ids.is_empty() => {
+                    self.job.transfer_ids.extend(ids);
+                    self.save().await?;
+                }
+                Ok(_) => return Err(Stop::Candidate("the host queued no files".to_owned())),
+                Err(error) => {
+                    return Err(Stop::Candidate(format!(
+                        "the download could not start: {error}"
+                    )));
+                }
             }
-            Ok(_) => Err(Stop::Candidate("the host queued no files".to_owned())),
-            Err(error) => Err(Stop::Candidate(format!(
-                "the download could not start: {error}"
-            ))),
         }
+        Ok(())
     }
 
     /// Follows the candidate's transfers until they all succeed (`Ok(Ok)`), one fails or they
@@ -634,6 +666,15 @@ impl Run {
             match judge(&rows) {
                 Judgement::Succeeded => return Ok(Ok(())),
                 Judgement::Failed(reason) => return Ok(Err(reason)),
+                Judgement::Retry(failures) => {
+                    if let Some(reason) = self.retry_failed(&failures, &mut skips).await? {
+                        return Ok(Err(reason));
+                    }
+                    // The rows are read again after the usual pause, once the host has
+                    // written them; the files that went on meanwhile count as moving.
+                    last_move = Instant::now();
+                    seen = None;
+                }
                 Judgement::Waiting {
                     bytes,
                     total,
@@ -673,6 +714,73 @@ impl Run {
                 () = tokio::time::sleep(POLL_INTERVAL) => {}
             }
         }
+    }
+
+    /// Starts the files in `failures` (their position in the job's transfers and why each
+    /// failed) again, after a pause. Returns the reason to give the candidate up instead: a
+    /// file that is out of retries, a host that cannot restart one, or a skip asked for during
+    /// the pause.
+    async fn retry_failed(
+        &mut self,
+        failures: &[(usize, String)],
+        skips: &mut watch::Receiver<u32>,
+    ) -> Step<Option<String>> {
+        for (index, reason) in failures {
+            let used = self
+                .job
+                .transfer_ids
+                .get(*index)
+                .and_then(|id| self.retries.get(id))
+                .copied()
+                .unwrap_or(0);
+            if used >= MAX_RETRIES {
+                return Ok(Some(format!(
+                    "{reason} (failed again after {used} retries)"
+                )));
+            }
+        }
+        tracing::info!(
+            job = self.job.id,
+            files = failures.len(),
+            "automation download retried"
+        );
+        tokio::select! {
+            biased;
+            () = self.control.cancelled() => return Err(Stop::Cancelled),
+            skipped = skips.changed() => {
+                if skipped.is_ok() {
+                    self.skip_pending = true;
+                    return Ok(Some("skipped".to_owned()));
+                }
+            }
+            () = tokio::time::sleep(RETRY_BACKOFF) => {}
+        }
+        self.connected().await?;
+        let mut moved = false;
+        for (index, reason) in failures {
+            let Some(id) = self.job.transfer_ids.get(*index).copied() else {
+                continue;
+            };
+            let used = self.retries.remove(&id).unwrap_or(0);
+            match self.core.host.retry(id).await {
+                Ok(new_id) => {
+                    self.retries.insert(new_id, used + 1);
+                    if new_id != id
+                        && let Some(slot) = self.job.transfer_ids.get_mut(*index)
+                    {
+                        *slot = new_id;
+                        moved = true;
+                    }
+                }
+                Err(error) => {
+                    return Ok(Some(format!("{reason} (it could not be retried: {error})")));
+                }
+            }
+        }
+        if moved {
+            self.save().await?;
+        }
+        Ok(None)
     }
 
     /// The job's transfer rows, in the order of its files; `None` for one that is gone.
@@ -760,7 +868,8 @@ impl Run {
 
     // ---- verifying, tagging, importing, notifying ----
 
-    /// The files the candidate's transfers left in the staging folder, in file order.
+    /// The files the candidate's transfers left in the staging folder and its subfolders, in
+    /// file order.
     async fn staged_files(&self) -> Step<Vec<PathBuf>> {
         let core = self.core.clone();
         let ids = self.job.transfer_ids.clone();
@@ -781,7 +890,7 @@ impl Run {
                 return Ok(paths);
             }
             // The host forgot the transfers: what is in the folder is what was downloaded.
-            Ok(dir.map(|dir| files_in(&dir)).unwrap_or_default())
+            Ok(dir.map(|dir| files_below(&dir)).unwrap_or_default())
         })
         .await??)
     }
@@ -925,17 +1034,72 @@ fn remove_dir(dir: &Path) -> io::Result<()> {
     }
 }
 
-/// The files directly in `dir`, by path.
-fn files_in(dir: &Path) -> Vec<PathBuf> {
-    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
-        .map(|entry| entry.path())
-        .collect();
+/// The files in `dir` and the folders below it, by path.
+fn files_below(dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(folder) = pending.pop() {
+        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => pending.push(entry.path()),
+                Ok(kind) if kind.is_file() => files.push(entry.path()),
+                _ => {}
+            }
+        }
+    }
     files.sort();
     files
+}
+
+/// Some of a candidate's files and where they are downloaded.
+struct Part {
+    files: Vec<CandidateFile>,
+    dir: PathBuf,
+}
+
+/// A candidate's files by remote folder, in the order they first appear. One folder goes
+/// straight into `dir`; several each go into a subfolder of `dir` named like the remote
+/// folder (`CD1`), or `folder N` when that name is not one plain folder name or repeats.
+fn by_folder(files: &[CandidateFile], dir: &Path) -> Vec<Part> {
+    let mut folders: Vec<(&str, Vec<CandidateFile>)> = Vec::new();
+    for file in files {
+        let folder = file.path.rsplit_once('\\').map_or("", |(folder, _)| folder);
+        match folders.iter_mut().find(|(known, _)| *known == folder) {
+            Some((_, group)) => group.push(file.clone()),
+            None => folders.push((folder, vec![file.clone()])),
+        }
+    }
+    if folders.len() <= 1 {
+        return vec![Part {
+            files: files.to_vec(),
+            dir: dir.to_path_buf(),
+        }];
+    }
+    let mut used: Vec<String> = Vec::new();
+    folders
+        .into_iter()
+        .enumerate()
+        .map(|(index, (folder, files))| {
+            let name = folder.rsplit('\\').next().unwrap_or(folder);
+            let plain = {
+                let mut components = Path::new(name).components();
+                matches!(
+                    (components.next(), components.next()),
+                    (Some(Component::Normal(_)), None)
+                )
+            };
+            let name = if plain && !used.contains(&name.to_lowercase()) {
+                name.to_owned()
+            } else {
+                format!("folder {}", index + 1)
+            };
+            used.push(name.to_lowercase());
+            Part {
+                files,
+                dir: dir.join(name),
+            }
+        })
+        .collect()
 }
 
 /// The search texts of a job, in the order they are tried: a query want's own text, or each
@@ -991,8 +1155,10 @@ pub(crate) fn queries(
 #[derive(Debug, PartialEq, Eq)]
 enum Judgement {
     Succeeded,
-    /// A file failed, or its transfer is gone (why).
+    /// A file was refused or cancelled, or its transfer is gone (why).
     Failed(String),
+    /// Files failed in a way that may pass: their positions among the rows, and why.
+    Retry(Vec<(usize, String)>),
     Waiting {
         bytes: u64,
         total: u64,
@@ -1009,12 +1175,16 @@ fn judge(rows: &[Option<TransferRecord>]) -> Judgement {
     let mut total = 0u64;
     let mut succeeded = 0usize;
     let mut signature = Vec::with_capacity(rows.len());
-    for row in rows {
+    let mut failures = Vec::new();
+    for (index, row) in rows.iter().enumerate() {
         let Some(row) = row else {
             return Judgement::Failed("a transfer was removed before it finished".to_owned());
         };
         if row.state.is_failed() {
-            return Judgement::Failed(describe_failure(row));
+            if is_permanent(row) {
+                return Judgement::Failed(describe_failure(row));
+            }
+            failures.push((index, describe_failure(row)));
         }
         if row.state.is_succeeded() {
             succeeded += 1;
@@ -1023,7 +1193,9 @@ fn judge(rows: &[Option<TransferRecord>]) -> Judgement {
         total = total.saturating_add(row.size);
         signature.push((row.bytes_transferred, row.state.0));
     }
-    if succeeded == rows.len() {
+    if !failures.is_empty() {
+        Judgement::Retry(failures)
+    } else if succeeded == rows.len() {
         Judgement::Succeeded
     } else {
         Judgement::Waiting {
@@ -1032,6 +1204,31 @@ fn judge(rows: &[Option<TransferRecord>]) -> Judgement {
             signature,
         }
     }
+}
+
+/// What a peer says when it refuses a file for good; asking again gets the same answer.
+const REFUSALS: [&str; 8] = [
+    "not shared",
+    "too many files",
+    "too many megabytes",
+    "banned",
+    "rejected",
+    "denied",
+    "forbidden",
+    "cancelled",
+];
+
+/// Whether the failed transfer `row` is over for good: the peer refused the file or we
+/// cancelled it. Anything else (a dropped connection, a peer gone offline, a timeout) may pass.
+fn is_permanent(row: &TransferRecord) -> bool {
+    if row.state.contains(TransferStates::REJECTED) || row.state.contains(TransferStates::CANCELLED)
+    {
+        return true;
+    }
+    row.exception.as_deref().is_some_and(|reason| {
+        let reason = reason.to_ascii_lowercase();
+        REFUSALS.iter().any(|word| reason.contains(word))
+    })
 }
 
 fn describe_failure(row: &TransferRecord) -> String {
@@ -1126,15 +1323,65 @@ mod tests {
         let failed = TransferStates::COMPLETED | TransferStates::ERRORED;
         let mut broken = row(failed, 0, 10).unwrap();
         broken.exception = Some("connection reset".into());
+        // A failure that may pass is retried, not final; the position says which file.
         assert_eq!(
             judge(&[row(TransferStates::QUEUED, 0, 10), Some(broken)]),
-            Judgement::Failed("01 One.flac: connection reset".into())
+            Judgement::Retry(vec![(1, "01 One.flac: connection reset".into())])
         );
         assert!(matches!(
             judge(&[row(done, 1, 1), None]),
             Judgement::Failed(_)
         ));
         assert!(matches!(judge(&[]), Judgement::Failed(_)));
+    }
+
+    #[test]
+    fn a_refusal_by_the_peer_or_by_us_is_final_even_beside_a_failure_that_may_pass() {
+        let failed = TransferStates::COMPLETED | TransferStates::ERRORED;
+        let with = |state, reason: Option<&str>| {
+            let mut broken = row(state, 0, 10).unwrap();
+            broken.exception = reason.map(str::to_owned);
+            Some(broken)
+        };
+        let dropped = with(
+            failed,
+            Some("session lost: the connection to the server dropped"),
+        );
+        assert!(matches!(
+            judge(std::slice::from_ref(&dropped)),
+            Judgement::Retry(_)
+        ));
+        for reason in [
+            "File not shared.",
+            "Too many files",
+            "Too many megabytes",
+            "Banned",
+            "transfer cancelled",
+        ] {
+            assert!(
+                matches!(
+                    judge(&[dropped.clone(), with(failed, Some(reason))]),
+                    Judgement::Failed(_)
+                ),
+                "{reason}"
+            );
+        }
+        for state in [TransferStates::REJECTED, TransferStates::CANCELLED] {
+            assert!(
+                matches!(
+                    judge(&[with(TransferStates::COMPLETED | state, None)]),
+                    Judgement::Failed(_)
+                ),
+                "{state:?}"
+            );
+        }
+        assert!(matches!(
+            judge(&[with(
+                TransferStates::COMPLETED | TransferStates::TIMED_OUT,
+                None
+            )]),
+            Judgement::Retry(_)
+        ));
     }
 
     #[test]
@@ -1153,6 +1400,97 @@ mod tests {
             row(TransferStates::COMPLETED | TransferStates::CANCELLED, 0, 1).unwrap();
         cancelled.exception = None;
         assert_eq!(describe_failure(&cancelled), "01 One.flac: cancelled");
+    }
+
+    fn remote(path: &str) -> CandidateFile {
+        CandidateFile {
+            path: path.to_owned(),
+            size: 1,
+            bitrate: None,
+            duration: None,
+            sample_rate: None,
+            bit_depth: None,
+        }
+    }
+
+    fn parts(paths: &[&str]) -> Vec<(PathBuf, Vec<String>)> {
+        let files: Vec<_> = paths.iter().map(|path| remote(path)).collect();
+        by_folder(&files, Path::new("/stage/1"))
+            .into_iter()
+            .map(|part| {
+                let names = part.files.into_iter().map(|file| file.path).collect();
+                (part.dir, names)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn one_remote_folder_is_downloaded_flat() {
+        let found = parts(&["@@u\\Album\\01.flac", "@@u\\Album\\02.flac"]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, Path::new("/stage/1"));
+        assert_eq!(found[0].1.len(), 2);
+    }
+
+    #[test]
+    fn several_remote_folders_get_a_subfolder_each_in_file_order() {
+        let found = parts(&[
+            "@@u\\Album\\CD1\\01.flac",
+            "@@u\\Album\\CD1\\02.flac",
+            "@@u\\Album\\CD 2\\01.flac",
+        ]);
+        let dirs: Vec<_> = found.iter().map(|(dir, _)| dir.clone()).collect();
+        assert_eq!(
+            dirs,
+            [Path::new("/stage/1/CD1"), Path::new("/stage/1/CD 2")]
+        );
+        assert_eq!(
+            found[0].1,
+            ["@@u\\Album\\CD1\\01.flac", "@@u\\Album\\CD1\\02.flac"]
+        );
+        assert_eq!(found[1].1, ["@@u\\Album\\CD 2\\01.flac"]);
+    }
+
+    #[test]
+    fn subfolders_never_leave_the_candidate_folder_or_repeat() {
+        let found = parts(&[
+            "@@u\\a\\..\\01.flac",
+            "@@u\\b\\CD1\\01.flac",
+            "@@u\\c\\cd1\\01.flac",
+            "@@u\\d\\x/y\\01.flac",
+        ]);
+        let dirs: Vec<_> = found.iter().map(|(dir, _)| dir.clone()).collect();
+        assert_eq!(
+            dirs,
+            [
+                Path::new("/stage/1/folder 1"),
+                Path::new("/stage/1/CD1"),
+                Path::new("/stage/1/folder 3"),
+                Path::new("/stage/1/folder 4"),
+            ]
+        );
+    }
+
+    #[test]
+    fn staged_files_are_found_in_subfolders() {
+        let dir = tempfile::tempdir().unwrap();
+        for path in ["CD1/01.flac", "CD2/01.flac", "top.flac"] {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"x").unwrap();
+        }
+        let found: Vec<_> = files_below(dir.path())
+            .iter()
+            .map(|path| path.strip_prefix(dir.path()).unwrap().to_owned())
+            .collect();
+        assert_eq!(
+            found,
+            [
+                Path::new("CD1/01.flac"),
+                Path::new("CD2/01.flac"),
+                Path::new("top.flac")
+            ]
+        );
     }
 
     #[test]

@@ -13,6 +13,7 @@ use tagcore::acoustid::LookupResult;
 use tagcore::metadata::split_position;
 
 use crate::Expected;
+use crate::rank::disc_number;
 
 /// The PCM rate a DSD file is decimated to for the decode check, as tagcore does.
 const DSD_PCM_RATE: u32 = 44_100;
@@ -30,11 +31,13 @@ pub struct Checked {
     pub duration: Option<Duration>,
 }
 
-/// Checks the downloaded `files` (audio only, in remote path order) against `expected`:
+/// Checks the downloaded `files` (audio only, from one folder or from one folder per disc)
+/// against `expected`:
 /// - every file loads with `tagcore::file::load`;
 /// - the count matches `expected.tracks` (an open want takes any count above zero);
 /// - each duration is within `settings.duration_tolerance_secs` of its track, files sorted
-///   by disc and track number from their tags, else by path;
+///   by disc and track number from their tags (a file without a disc tag is on the disc its
+///   folder is named for), else by the disc of their folder (`CD1`, `Disc 2`), then by path;
 /// - with `settings.verify_decode`, each file decodes to the end with playcore's
 ///   `SymphoniaDecoder` without an error and without `truncated()`;
 /// - with an `acoustid_key` and recording ids in `expected`, each file's fingerprint is
@@ -116,22 +119,40 @@ fn clock(duration: Duration) -> String {
     format!("{}:{:02}", secs / 60, secs % 60)
 }
 
-/// Disc and track number from a file's tags.
-fn position(metadata: &Metadata) -> Option<(u32, u32)> {
-    let number = |key: &str| metadata.get(key).and_then(|value| split_position(value).0);
-    Some((number("discnumber").unwrap_or(1), number("tracknumber")?))
+/// The disc a file's folder is named for (`CD2`, `Disc 1 - Title`).
+fn folder_disc(path: &Path) -> Option<u32> {
+    path.parent()
+        .and_then(Path::file_name)
+        .and_then(|name| disc_number(&name.to_string_lossy()))
 }
 
-/// By disc and track number when every file has one, else by path.
+/// Disc and track number from a file's tags; a file without a disc tag is on the disc its
+/// folder is named for, else on disc 1.
+fn position(file: &Checked) -> Option<(u32, u32)> {
+    let number = |key: &str| {
+        file.metadata
+            .get(key)
+            .and_then(|value| split_position(value).0)
+    };
+    let disc = number("discnumber").or_else(|| folder_disc(&file.path));
+    Some((disc.unwrap_or(1), number("tracknumber")?))
+}
+
+/// By disc and track number when every file has one, else by the disc its folder is named
+/// for (`CD1`, `CD2`), then by path.
 fn sort_in_track_order(files: &mut [Checked]) {
-    if files.iter().all(|file| position(&file.metadata).is_some()) {
+    if files.iter().all(|file| position(file).is_some()) {
         files.sort_by(|a, b| {
-            position(&a.metadata)
-                .cmp(&position(&b.metadata))
+            position(a)
+                .cmp(&position(b))
                 .then_with(|| a.path.cmp(&b.path))
         });
     } else {
-        files.sort_by(|a, b| a.path.cmp(&b.path));
+        files.sort_by(|a, b| {
+            folder_disc(&a.path)
+                .cmp(&folder_disc(&b.path))
+                .then_with(|| a.path.cmp(&b.path))
+        });
     }
 }
 
@@ -223,8 +244,12 @@ mod tests {
     use tagcore::acoustid::Recording;
     use tagcore::file::WriteOptions;
 
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+
     use super::*;
     use crate::ExpectedTrack;
+    use crate::musicbrainz::testing;
 
     const FLAC: &[u8] = include_bytes!("../tests/fixtures/audio/silence.flac");
     const MP3: &[u8] = include_bytes!("../tests/fixtures/audio/silence.mp3");
@@ -459,6 +484,190 @@ mod tests {
         assert!(is_majority(2, 3));
         assert!(!is_majority(1, 2));
         assert!(!is_majority(0, 1));
+    }
+
+    // ---- AcoustID, against a fake transport ----
+
+    fn recording_of(n: usize) -> String {
+        format!("b0000000-0000-4000-8000-00000000000{n}")
+    }
+
+    /// Three tracks with recordings, and three files for them, in a folder.
+    fn album(dir: &Path) -> (Vec<PathBuf>, Expected) {
+        let files = (1..=3)
+            .map(|n| put(dir, &format!("0{n} Song.flac"), FLAC))
+            .collect();
+        let mut expected = expected(&[None, None, None]);
+        for (n, track) in expected.tracks.iter_mut().enumerate() {
+            track.recording_id = Some(recording_of(n + 1));
+        }
+        (files, expected)
+    }
+
+    fn with_acoustid() -> AutomationSettings {
+        AutomationSettings {
+            acoustid_key: "secret".to_owned(),
+            ..quick()
+        }
+    }
+
+    /// AcoustID's answer naming `recording` with `score`.
+    fn names(recording: &str, score: f32) -> String {
+        format!(
+            r#"{{"status":"ok","results":[{{"id":"fp","score":{score},"recordings":[{{"id":"{recording}"}}]}}]}}"#
+        )
+    }
+
+    /// The forms of the lookups seen so far.
+    type Forms = Arc<Mutex<Vec<Vec<(String, String)>>>>;
+
+    /// The lookups answer one after the other from `answers` (`None`: the network fails); the
+    /// forms of the requests are logged.
+    fn acoustid(answers: Vec<Option<String>>) -> (testing::Installed, Forms) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&seen);
+        let next = AtomicUsize::new(0);
+        let installed = testing::install(move |url, form| {
+            assert_eq!(url, "https://api.acoustid.org/v2/lookup");
+            let form = form.unwrap();
+            log.lock().unwrap().push(
+                form.iter()
+                    .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                    .collect(),
+            );
+            match answers.get(next.fetch_add(1, Ordering::SeqCst)) {
+                Some(Some(body)) => testing::ok("application/json", body.as_str()),
+                _ => Err(tagcore::Error::Http("connection refused".to_owned())),
+            }
+        });
+        (installed, seen)
+    }
+
+    #[test]
+    fn a_majority_of_acoustid_matches_passes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (files, expected) = album(dir.path());
+        let (_fake, seen) = acoustid(vec![
+            Some(names(&recording_of(1), 0.95)),
+            Some(names("someone-else", 0.95)),
+            // Its recording id is the track's in another case.
+            Some(names(&recording_of(3).to_uppercase(), 0.8)),
+        ]);
+        let checked = verify(&files, &expected, &with_acoustid()).unwrap();
+        assert_eq!(checked.len(), 3);
+        let forms = seen.lock().unwrap();
+        assert_eq!(forms.len(), 3);
+        let form = forms.first().unwrap();
+        assert!(form.contains(&("client".to_owned(), "secret".to_owned())));
+        assert!(
+            form.iter()
+                .any(|(key, value)| key == "fingerprint" && !value.is_empty())
+        );
+    }
+
+    #[test]
+    fn files_acoustid_does_not_recognise_fail_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let (files, expected) = album(dir.path());
+        let (_fake, _) = acoustid(vec![
+            Some(names("someone-else", 0.95)),
+            Some(names(&recording_of(2), 0.95)),
+            // Right recording, but not sure enough.
+            Some(names(&recording_of(3), 0.2)),
+        ]);
+        let error = verify(&files, &expected, &with_acoustid()).unwrap_err();
+        assert_eq!(
+            error,
+            "AcoustID recognises only 1 of 3 files as the release's recordings"
+        );
+    }
+
+    #[test]
+    fn acoustid_that_cannot_be_reached_is_skipped_not_held_against_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let (files, expected) = album(dir.path());
+
+        // Every lookup fails on the network, or with an error of AcoustID's own.
+        let refused = r#"{"status":"error","error":{"message":"invalid API key"}}"#;
+        let (fake, seen) = acoustid(vec![None, Some(refused.to_owned()), None]);
+        assert!(verify(&files, &expected, &with_acoustid()).is_ok());
+        assert_eq!(seen.lock().unwrap().len(), 3);
+        drop(fake);
+
+        // The lookups that worked still count, the ones that failed do not.
+        let (fake, _) = acoustid(vec![
+            None,
+            Some(names(&recording_of(2), 0.9)),
+            Some(names(&recording_of(3), 0.9)),
+        ]);
+        assert!(verify(&files, &expected, &with_acoustid()).is_ok());
+        drop(fake);
+        let (_fake, _) = acoustid(vec![
+            None,
+            Some(names(&recording_of(2), 0.9)),
+            Some(names("x", 0.9)),
+        ]);
+        let error = verify(&files, &expected, &with_acoustid()).unwrap_err();
+        assert_eq!(
+            error,
+            "AcoustID recognises only 1 of 2 files as the release's recordings"
+        );
+    }
+
+    #[test]
+    fn tracks_without_a_recording_are_not_looked_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let (files, mut expected) = album(dir.path());
+        for track in expected.tracks.iter_mut().skip(1) {
+            track.recording_id = None;
+        }
+        let (fake, seen) = acoustid(vec![Some(names(&recording_of(1), 0.9))]);
+        assert!(verify(&files, &expected, &with_acoustid()).is_ok());
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        drop(fake);
+
+        // Without a key nothing is looked up at all.
+        let (_fake, seen) = acoustid(Vec::new());
+        assert!(verify(&files, &expected, &quick()).is_ok());
+        assert!(seen.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn disc_folders_without_tags_are_returned_disc_by_disc() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut files = Vec::new();
+        for folder in ["Disc 10", "CD2", "CD1"] {
+            std::fs::create_dir(dir.path().join(folder)).unwrap();
+            for track in ["01.flac", "02.flac"] {
+                files.push(put(&dir.path().join(folder), track, FLAC));
+            }
+        }
+        let order = |files: &[PathBuf]| -> Vec<String> {
+            verify(files, &Expected::default(), &quick())
+                .unwrap()
+                .iter()
+                .map(|file| {
+                    let folder = file.path.parent().unwrap().file_name().unwrap();
+                    format!("{}/{}", folder.to_string_lossy(), name(&file.path))
+                })
+                .collect()
+        };
+        let expected = [
+            "CD1/01.flac",
+            "CD1/02.flac",
+            "CD2/01.flac",
+            "CD2/02.flac",
+            "Disc 10/01.flac",
+            "Disc 10/02.flac",
+        ];
+        assert_eq!(order(&files), expected);
+
+        // Tracks numbered within each disc, without a disc tag, still go by their folder.
+        for file in &files {
+            let number = name(file)[..2].trim_start_matches('0').to_owned();
+            tag_track(file, None, &number);
+        }
+        assert_eq!(order(&files), expected);
     }
 
     #[test]

@@ -1999,6 +1999,27 @@ impl orf_automation::Host for LocalHost {
         Ok(ids)
     }
 
+    async fn retry(&self, transfer_id: i64) -> Result<i64, String> {
+        let key = format!("d{transfer_id}");
+        let Some(transfer) = self.0.find(&key) else {
+            return Err("the transfer is gone".to_owned());
+        };
+        if !transfer.state.is_retryable() {
+            return Err("the transfer is not over".to_owned());
+        }
+        // The download that just ended drops its control entry a moment after its last
+        // update; a restart before that would lose its own.
+        for _ in 0..100 {
+            if !lock(&self.0.state).control.contains_key(&key) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        // The row is started over in place, from its partial file and into its folder.
+        self.0.restart_transfer(&key, XferState::is_retryable);
+        Ok(transfer_id)
+    }
+
     async fn cancel(&self, transfer_ids: &[i64]) {
         let keys: Vec<String> = transfer_ids.iter().map(|id| format!("d{id}")).collect();
         for key in &keys {

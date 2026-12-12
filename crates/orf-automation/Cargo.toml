@@ -12,7 +12,7 @@ orf-api.workspace = true
 orf-core.workspace = true
 tagcore.workspace = true
 # Full decodes of downloaded files (the version tagcore pins).
-playcore = { git = "https://github.com/M0Rf30/playcore", tag = "v0.2.0" }
+playcore = { git = "https://github.com/M0Rf30/playcore", tag = "v0.3.0" }
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "net", "io-util", "fs"] }
 regex.workspace = true
 serde.workspace = true

@@ -44,7 +44,7 @@ The name is a pet form of *Orfeo* (Orpheus), the musician who went down to the u
 
 ## Status
 
-orf is early; the 0.1 releases are on [GitHub](https://github.com/M0Rf30/orf/releases) (Linux tarballs, Flatpak bundles and the `ghcr.io/m0rf30/orf` image). The engine (`orf-core`), the desktop window, the `orfd` daemon and a command line exist, with `orf login`, `orf search <query>`, `orf get <user> <path>`, `orf browse <user>`, `orf share add|remove|list|rescan`, `orf serve`, and `orf buddy add|remove|list|note|trust`, `orf ban|unban|ignore|unignore` and `orf ip-block add|remove|list` for the social lists; the rest of the feature list is still ahead. The [roadmap](docs/development/roadmap.md) has the milestones and the risks; the interface design is in [`design/`](design/system/orf/DESIGN.md).
+orf is early; the 0.1 releases are on [GitHub](https://github.com/M0Rf30/orf/releases) (Linux tarballs, Flatpak bundles and the `ghcr.io/m0rf30/orf` image). The engine (`orf-core`), the desktop window, the `orfd` daemon and a command line exist, with `orf login`, `orf search <query>`, `orf get <user> <path>`, `orf browse <user>`, `orf share add|remove|list|rescan`, `orf serve`, and `orf buddy add|remove|list|note|trust`, `orf ban|unban|ignore|unignore` and `orf ip-block add|remove|list` for the social lists; `orf want add|list|rm|enable|disable|jobs|search-release|search-artist` for [automation](docs/usage/automation.md#from-the-command-line); the rest of the feature list is still ahead. The [roadmap](docs/development/roadmap.md) has the milestones and the risks; the interface design is in [`design/`](design/system/orf/DESIGN.md).
 
 ```sh
 export ORF_USERNAME=me ORF_PASSWORD=secret   # or orf.toml in the XDG config directory

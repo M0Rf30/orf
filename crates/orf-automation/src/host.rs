@@ -34,6 +34,16 @@ pub trait Host: Send + Sync + 'static {
         dir: &Path,
     ) -> impl Future<Output = Result<Vec<i64>, String>> + Send;
 
+    /// Starts the failed transfer `transfer_id` again, from the partial file it left (what
+    /// arrived is not downloaded again), into the same folder, and returns the id of the row
+    /// that now follows it: the same row for a host that restarts it in place. An error says
+    /// why it could not (the transfer is gone, it is not over).
+    ///
+    /// Automation calls it for a transfer that failed in a way that may pass (the connection
+    /// dropped, the peer went offline), a few times per file with a pause between, before it
+    /// gives the candidate up. It does not call it for a peer's refusal.
+    fn retry(&self, transfer_id: i64) -> impl Future<Output = Result<i64, String>> + Send;
+
     /// Cancels and forgets those transfers; ids that are gone already are skipped.
     fn cancel(&self, transfer_ids: &[i64]) -> impl Future<Output = ()> + Send;
 

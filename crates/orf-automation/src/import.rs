@@ -8,9 +8,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use orf_core::settings::Conflict;
+use tagcore::naming::Script;
 use tagcore::{CoverImage, Metadata};
-
-use crate::naming::Script;
 
 /// Where an import put the files.
 #[derive(Debug, Clone, PartialEq, Eq)]

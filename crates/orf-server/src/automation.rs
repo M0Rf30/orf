@@ -114,6 +114,16 @@ impl Host for DaemonHost {
         Ok(ids)
     }
 
+    async fn retry(&self, transfer_id: i64) -> Result<i64, String> {
+        let daemon = self.daemon()?;
+        // The row is started over in place, keeping its folder and its partial file.
+        match daemon.retry_transfer(transfer_id).await {
+            Ok(Some(record)) => Ok(record.id),
+            Ok(None) => Err("the transfer is gone".to_owned()),
+            Err(error) => Err(error.message),
+        }
+    }
+
     async fn cancel(&self, transfer_ids: &[i64]) {
         let Ok(daemon) = self.daemon() else {
             return;

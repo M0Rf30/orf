@@ -5,7 +5,7 @@
 //! follows the engine and keeps the row and the listeners up to date.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -110,6 +110,24 @@ pub(crate) fn local_directory(
     }
 }
 
+/// Where the download of `record` is put: the folder its row says when it was placed already,
+/// else the one the batch asks for, else one named after the remote folder.
+fn directory_of(
+    download_dir: &Path,
+    record: &TransferRecord,
+    destination: Option<&str>,
+) -> PathBuf {
+    record
+        .local_path
+        .as_deref()
+        .and_then(|file| Path::new(file).parent())
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map_or_else(
+            || local_directory(download_dir, &record.remote_path, destination),
+            Path::to_path_buf,
+        )
+}
+
 /// How a failure reads as a state: the peer refusing is `Rejected`.
 fn failure_states(reason: Option<&str>) -> TransferStates {
     let rejected = reason.is_some_and(|reason| {
@@ -151,6 +169,7 @@ impl Daemon {
         let existing = self
             .db(|store| store.transfers(Direction::Download, None))
             .await?;
+        let destination = self.destination_of(batch_id.as_deref());
         let mut out = Enqueued::default();
         let mut seen = HashSet::new();
         for file in files {
@@ -183,6 +202,10 @@ impl Daemon {
                 NewTransfer::new(Direction::Download, user, &path, file.size.unwrap_or(0));
             new.state = TransferStates::QUEUED | TransferStates::LOCALLY;
             new.batch_id.clone_from(&batch_id);
+            // Where it goes outlives the batch, which a restart forgets: the row is how a
+            // resumed download finds its folder again.
+            let dir = local_directory(&self.config().download_dir, &path, destination.as_deref());
+            new.local_path = Some(dir.join(last_segment(&path)).to_string_lossy().into_owned());
             let id = self.db(move |store| store.insert_transfer(&new)).await?;
             let Some(record) = self.db(move |store| store.transfer(id)).await? else {
                 continue;
@@ -207,18 +230,18 @@ impl Daemon {
         }
     }
 
+    /// The folder a batch puts its files in, instead of one named after the remote folder.
+    fn destination_of(&self, batch_id: Option<&str>) -> Option<String> {
+        let batches = locked(&self.transfers.batches);
+        batch_id
+            .and_then(|id| batches.get(id))
+            .and_then(|batch| batch.destination.clone())
+    }
+
     /// Where the download of `record` is put.
     fn target_directory(&self, record: &TransferRecord) -> PathBuf {
-        let destination = record.batch_id.as_ref().and_then(|id| {
-            locked(&self.transfers.batches)
-                .get(id)
-                .and_then(|batch| batch.destination.clone())
-        });
-        local_directory(
-            &self.config().download_dir,
-            &record.remote_path,
-            destination.as_deref(),
-        )
+        let destination = self.destination_of(record.batch_id.as_deref());
+        directory_of(&self.config().download_dir, record, destination.as_deref())
     }
 
     /// Records a batch, so its destination is used and it can be asked for.
@@ -823,7 +846,51 @@ impl Daemon {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
+    use orf_core::store::FileAttributes;
+
+    fn record(remote_path: &str, local_path: Option<&str>) -> TransferRecord {
+        TransferRecord {
+            id: 1,
+            direction: Direction::Download,
+            username: "bob".to_owned(),
+            remote_path: remote_path.to_owned(),
+            local_path: local_path.map(str::to_owned),
+            size: 0,
+            start_offset: 0,
+            bytes_transferred: 0,
+            state: TransferStates::QUEUED | TransferStates::LOCALLY,
+            queue_position: None,
+            average_speed: 0,
+            exception: None,
+            batch_id: None,
+            attributes: FileAttributes::default(),
+            requested_at: 0,
+            enqueued_at: None,
+            started_at: None,
+            ended_at: None,
+        }
+    }
+
+    #[test]
+    fn a_placed_download_is_resumed_in_its_own_folder_when_its_batch_is_forgotten() {
+        let downloads = Path::new("/srv/downloads");
+        let placed = record("Music\\Album\\01.flac", Some("/tmp/staging/job/1/01.flac"));
+        // A restart forgets the batch that chose the folder; the row still says where it is.
+        assert_eq!(
+            directory_of(downloads, &placed, None),
+            Path::new("/tmp/staging/job/1")
+        );
+        // A row that was never placed follows its batch, or the folder of the remote one.
+        let unplaced = record("Music\\Album\\01.flac", None);
+        assert_eq!(
+            directory_of(downloads, &unplaced, Some("mine")),
+            Path::new("/srv/downloads/mine")
+        );
+        assert_eq!(
+            directory_of(downloads, &unplaced, None),
+            Path::new("/srv/downloads/Album")
+        );
+    }
 
     #[test]
     fn a_destination_is_below_the_download_directory_unless_it_is_absolute() {

@@ -32,9 +32,14 @@ use tempfile::TempDir;
 
 const FLAC: &[u8] = include_bytes!("fixtures/pipeline/silence.flac");
 const RELEASE: &str = include_str!("fixtures/pipeline/release.json");
+/// "Double Album": three tracks on disc 1, two on disc 2.
+const DISC_RELEASE: &str = include_str!("fixtures/pipeline/release-2disc.json");
+const DISC_RELEASE_ID: &str = "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f";
 const RELEASE_ID: &str = "0f1d2c3b-4a59-4687-b6a5-948372615040";
 const ARTIST_ID: &str = "3f2c0a62-6c41-4b0b-8a0e-0d7a2f1c9e11";
 const GROUP_ID: &str = "5e6f7a8b-9c0d-4e1f-a2b3-c4d5e6f70819";
+/// What a transfer says when the connection to the server drops under it.
+const DROPPED: &str = "session lost: the connection to the server dropped";
 const TRACKS: [&str; 3] = ["01 One.flac", "02 Two.flac", "03 Three.flac"];
 
 // ---------------------------------------------------------------------------------------------
@@ -78,6 +83,8 @@ fn serve_musicbrainz(mut stream: TcpStream) {
     );
     let body = if target.starts_with(&format!("/ws/2/release/{RELEASE_ID}")) {
         Some(RELEASE.to_owned())
+    } else if target.starts_with(&format!("/ws/2/release/{DISC_RELEASE_ID}")) {
+        Some(DISC_RELEASE.to_owned())
     } else if target.starts_with(&format!("/ws/2/artist/{ARTIST_ID}")) {
         Some(artist)
     } else if target.starts_with("/ws/2/release-group?") && target.contains(ARTIST_ID) {
@@ -150,8 +157,11 @@ impl Mpd {
 enum Behaviour {
     /// The files arrive at once.
     Succeed,
-    /// The transfers end in an error.
+    /// The transfers end in an error that may pass: the peer went offline, and still is when
+    /// they are retried.
     Fail,
+    /// The peer refuses the files.
+    Refuse,
     /// The transfers run until the test lets them finish.
     Hold,
 }
@@ -164,13 +174,51 @@ struct FakeHost {
     wishlist_interval: Duration,
     searches: Mutex<Vec<String>>,
     downloads: Mutex<Vec<String>>,
+    /// The folder of every `download` call.
+    download_dirs: Mutex<Vec<PathBuf>>,
     held: Mutex<Vec<(i64, PathBuf)>>,
     cancelled: Mutex<Vec<i64>>,
     wishes: Mutex<Vec<String>>,
     events: Mutex<Vec<Event>>,
+    /// File names that fail this many more times (with a dropped connection) before they
+    /// arrive.
+    flaky: Mutex<HashMap<String, u32>>,
+    /// The transfer ids `retry` was asked for.
+    retries: Mutex<Vec<i64>>,
+    /// Every file that arrived, by name, once per time it was downloaded.
+    fetched: Mutex<Vec<String>>,
+    /// A retry starts a new row instead of restarting the failed one.
+    retry_in_new_row: AtomicBool,
 }
 
 impl FakeHost {
+    /// `name` fails `times` times before it arrives.
+    fn flake(&self, name: &str, times: u32) {
+        self.flaky.lock().unwrap().insert(name.to_owned(), times);
+    }
+
+    fn retries(&self) -> Vec<i64> {
+        self.retries.lock().unwrap().clone()
+    }
+
+    fn fetched(&self) -> Vec<String> {
+        let mut names = self.fetched.lock().unwrap().clone();
+        names.sort();
+        names
+    }
+
+    /// Whether `name` has a failure left to give, which it uses up.
+    fn flakes(&self, name: &str) -> bool {
+        let mut flaky = self.flaky.lock().unwrap();
+        match flaky.get_mut(name) {
+            Some(left) if *left > 0 => {
+                *left -= 1;
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn behave(&self, user: &str, behaviour: Behaviour) {
         self.behaviours
             .lock()
@@ -211,6 +259,10 @@ impl FakeHost {
         self.downloads.lock().unwrap().clone()
     }
 
+    fn download_dirs(&self) -> Vec<PathBuf> {
+        self.download_dirs.lock().unwrap().clone()
+    }
+
     fn cancelled(&self) -> Vec<i64> {
         self.cancelled.lock().unwrap().clone()
     }
@@ -233,6 +285,7 @@ impl Host for FakeHost {
         dir: &Path,
     ) -> Result<Vec<i64>, String> {
         self.downloads.lock().unwrap().push(user.to_owned());
+        self.download_dirs.lock().unwrap().push(dir.to_path_buf());
         let behaviour = self
             .behaviours
             .lock()
@@ -247,8 +300,18 @@ impl Host for FakeHost {
             let target = dir.join(name);
             let mut new = NewTransfer::new(Direction::Download, user, &file.path, file.size);
             let id = match behaviour {
+                Behaviour::Succeed if self.flakes(name) => {
+                    new.local_path = Some(target.to_string_lossy().into_owned());
+                    new.state = TransferStates::COMPLETED | TransferStates::ERRORED;
+                    let id = self.store.insert_transfer(&new).unwrap();
+                    self.store
+                        .set_transfer_state(id, new.state, Some(DROPPED), now())
+                        .unwrap();
+                    id
+                }
                 Behaviour::Succeed => {
                     std::fs::write(&target, FLAC).map_err(|error| error.to_string())?;
+                    self.fetched.lock().unwrap().push(name.to_owned());
                     new.local_path = Some(target.to_string_lossy().into_owned());
                     new.state = TransferStates::COMPLETED | TransferStates::SUCCEEDED;
                     let id = self.store.insert_transfer(&new).unwrap();
@@ -257,11 +320,17 @@ impl Host for FakeHost {
                         .unwrap();
                     id
                 }
-                Behaviour::Fail => {
+                Behaviour::Fail | Behaviour::Refuse => {
+                    new.local_path = Some(target.to_string_lossy().into_owned());
                     new.state = TransferStates::COMPLETED | TransferStates::ERRORED;
+                    let reason = if behaviour == Behaviour::Fail {
+                        "peer went offline"
+                    } else {
+                        "File not shared."
+                    };
                     let id = self.store.insert_transfer(&new).unwrap();
                     self.store
-                        .set_transfer_state(id, new.state, Some("peer went offline"), now())
+                        .set_transfer_state(id, new.state, Some(reason), now())
                         .unwrap();
                     id
                 }
@@ -275,6 +344,59 @@ impl Host for FakeHost {
             ids.push(id);
         }
         Ok(ids)
+    }
+
+    async fn retry(&self, transfer_id: i64) -> Result<i64, String> {
+        self.retries.lock().unwrap().push(transfer_id);
+        let row = self
+            .store
+            .transfer(transfer_id)
+            .unwrap()
+            .ok_or("the transfer is gone")?;
+        let name = row
+            .remote_path
+            .rsplit('\\')
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+        let behaviour = self
+            .behaviours
+            .lock()
+            .unwrap()
+            .get(&row.username)
+            .copied()
+            .unwrap_or(Behaviour::Succeed);
+        if behaviour != Behaviour::Succeed || self.flakes(&name) {
+            // Still failing, as the row says.
+            return Ok(transfer_id);
+        }
+        let path = PathBuf::from(row.local_path.clone().ok_or("the row has no folder")?);
+        std::fs::write(&path, FLAC).map_err(|error| error.to_string())?;
+        self.fetched.lock().unwrap().push(name);
+        let id = if self.retry_in_new_row.load(Ordering::SeqCst) {
+            let mut new = NewTransfer::new(
+                Direction::Download,
+                &row.username,
+                &row.remote_path,
+                row.size,
+            );
+            new.local_path = row.local_path.clone();
+            self.store.insert_transfer(&new).unwrap()
+        } else {
+            transfer_id
+        };
+        self.store
+            .set_transfer_progress(id, row.size, 0, None)
+            .unwrap();
+        self.store
+            .set_transfer_state(
+                id,
+                TransferStates::COMPLETED | TransferStates::SUCCEEDED,
+                None,
+                now(),
+            )
+            .unwrap();
+        Ok(id)
     }
 
     async fn cancel(&self, transfer_ids: &[i64]) {
@@ -381,10 +503,15 @@ impl Env {
             wishlist_interval: Duration::from_secs(60),
             searches: Mutex::new(Vec::new()),
             downloads: Mutex::new(Vec::new()),
+            download_dirs: Mutex::new(Vec::new()),
             held: Mutex::new(Vec::new()),
             cancelled: Mutex::new(Vec::new()),
             wishes: Mutex::new(Vec::new()),
             events: Mutex::new(Vec::new()),
+            flaky: Mutex::new(HashMap::new()),
+            retries: Mutex::new(Vec::new()),
+            fetched: Mutex::new(Vec::new()),
+            retry_in_new_row: AtomicBool::new(false),
         });
         Self {
             dir,
@@ -544,8 +671,232 @@ async fn a_wanted_release_is_downloaded_tagged_imported_and_announced() {
     assert!(status.next_search_at.is_some());
 }
 
+/// What `user` shares of "Double Album": each `(folder, tracks)` holds files named `01.flac`,
+/// `02.flac`…, the same names on every disc.
+fn discs(user: &str, folders: &[(&str, usize)]) -> SearchResponse {
+    SearchResponse {
+        user: user.to_owned(),
+        free_slot: true,
+        upload_speed: 2_000_000,
+        locked_files: Vec::new(),
+        files: folders
+            .iter()
+            .flat_map(|(folder, count)| {
+                (1..=*count).map(move |n| SharedFile {
+                    path: format!(
+                        "@@{user}\\Music\\Test Artist\\Double Album\\{folder}\\{n:02}.flac"
+                    ),
+                    size: FLAC.len() as u64,
+                    bitrate: None,
+                    duration: Some(1),
+                    sample_rate: Some(44_100),
+                    bit_depth: Some(16),
+                })
+            })
+            .collect(),
+    }
+}
+
+#[tokio::test]
+async fn a_release_shared_as_disc_folders_is_fetched_folder_by_folder_and_imported_as_one() {
+    // Both discs call their files 01, 02…, and the peer lists CD 2 before CD1.
+    let env = Env::new(vec![discs("alice", &[("CD 2", 2), ("CD1", 3)])]);
+    let automation = env.start();
+    let want = automation
+        .add_want(WantKind::Release, DISC_RELEASE_ID)
+        .await
+        .unwrap();
+
+    let job = env.finished(want.id).await;
+    assert_eq!(job.stage, JobStage::Done, "{:?}", job.error);
+
+    // One candidate, the two folders together; each was fetched into its own subfolder.
+    let candidates = env.store.candidates(job.id).unwrap();
+    assert_eq!(candidates.len(), 1);
+    assert!(candidates[0].directory.ends_with("Double Album"));
+    assert_eq!(candidates[0].state, CandidateState::Chosen);
+    let files: Vec<_> = candidates[0]
+        .files
+        .iter()
+        .map(|file| file.path.rsplit('\\').take(2).collect::<Vec<_>>().join("/"))
+        .collect();
+    assert_eq!(
+        files,
+        [
+            "01.flac/CD1",
+            "02.flac/CD1",
+            "03.flac/CD1",
+            "01.flac/CD 2",
+            "02.flac/CD 2"
+        ]
+    );
+    let rank_dir = env.staging_of(&job).join("1");
+    assert_eq!(
+        env.host.download_dirs(),
+        [rank_dir.join("CD1"), rank_dir.join("CD 2")]
+    );
+    assert_eq!(job.transfer_ids.len(), 5);
+
+    // Nothing was lost to the equal names: five files, numbered by disc as the release has it.
+    let album = env
+        .library()
+        .join("Test Artist")
+        .join("Double Album (2001)");
+    assert_eq!(job.library_dir.as_deref(), Some(album.as_path()));
+    let mut names: Vec<_> = std::fs::read_dir(&album)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "1-01 Alpha.flac",
+            "1-02 Beta.flac",
+            "1-03 Gamma.flac",
+            "2-01 Delta.flac",
+            "2-02 Epsilon.flac"
+        ]
+    );
+    let delta = tagcore::file::load(&album.join("2-01 Delta.flac")).unwrap();
+    assert_eq!(delta.metadata.get("title"), Some("Delta"));
+    assert_eq!(delta.metadata.get("album"), Some("Double Album"));
+    assert!(!env.staging_of(&job).exists());
+    assert_eq!(
+        env.mpd.commands(),
+        [r#"update "Test Artist/Double Album (2001)""#]
+    );
+}
+
+#[tokio::test]
+async fn a_failed_disc_folder_fails_the_whole_candidate_and_cancels_the_other_discs() {
+    let env = Env::new(vec![discs("alice", &[("CD1", 3), ("CD2", 2)])]);
+    env.host.behave("alice", Behaviour::Hold);
+    let automation = env.start();
+    let want = automation
+        .add_want(WantKind::Release, DISC_RELEASE_ID)
+        .await
+        .unwrap();
+    let job = env.downloading(want.id).await;
+    assert_eq!(job.transfer_ids.len(), 5);
+
+    // The second disc's files stop; the first disc's are still going.
+    for id in &job.transfer_ids[3..] {
+        env.store
+            .set_transfer_state(
+                *id,
+                TransferStates::COMPLETED | TransferStates::ERRORED,
+                Some("File not shared."),
+                now(),
+            )
+            .unwrap();
+    }
+    let job = env.finished(want.id).await;
+    assert_eq!(job.stage, JobStage::Failed);
+    let candidates = env.store.candidates(job.id).unwrap();
+    assert_eq!(candidates[0].state, CandidateState::Failed);
+    assert!(
+        candidates[0]
+            .failure
+            .as_deref()
+            .unwrap()
+            .contains("File not shared.")
+    );
+    // What was still running was cancelled and nothing is left staged.
+    assert_eq!(env.host.cancelled().len(), 3);
+    assert!(!env.staging_of(&job).exists());
+}
+
 #[tokio::test]
 async fn a_failed_download_falls_back_to_the_next_candidate() {
+    let bob = folder("bob", false, 100_000, "Test Artist\\Test Album", &[]);
+    let env = Env::new(vec![alice(), bob]);
+    env.host.behave("alice", Behaviour::Refuse);
+    let automation = env.start();
+
+    let want = automation
+        .add_want(WantKind::Release, RELEASE_ID)
+        .await
+        .unwrap();
+    let job = env.finished(want.id).await;
+    assert_eq!(job.stage, JobStage::Done, "{:?}", job.error);
+
+    // A refusal is final: nothing was retried.
+    assert!(env.host.retries().is_empty());
+    assert_eq!(env.host.downloads(), ["alice", "bob"]);
+    let candidates = env.store.candidates(job.id).unwrap();
+    assert_eq!(candidates[0].username, "alice");
+    assert_eq!(candidates[0].state, CandidateState::Failed);
+    assert!(
+        candidates[0]
+            .failure
+            .as_deref()
+            .is_some_and(|failure| failure.contains("File not shared.")),
+        "{:?}",
+        candidates[0].failure
+    );
+    assert_eq!(candidates[1].username, "bob");
+    assert_eq!(candidates[1].state, CandidateState::Chosen);
+    let album = env.library().join("Test Artist").join("Test Album (2001)");
+    assert!(album.join("01 One.flac").is_file());
+    // alice's failed attempt left nothing behind.
+    assert!(!env.staging_of(&job).exists());
+}
+
+/// A file that fails once on a dropped connection is started again; the candidate carries on
+/// and the other files are not fetched twice. Time is paused so the pause before the retry
+/// passes at once.
+#[tokio::test(start_paused = true)]
+async fn a_file_that_fails_on_a_dropped_connection_is_retried_and_the_candidate_kept() {
+    let bob = folder("bob", false, 100_000, "Test Artist\\Test Album", &[]);
+    let env = Env::new(vec![alice(), bob]);
+    env.host.flake("02 Two.flac", 1);
+    let automation = env.start();
+
+    let want = automation
+        .add_want(WantKind::Release, RELEASE_ID)
+        .await
+        .unwrap();
+    let job = env.finished(want.id).await;
+    assert_eq!(job.stage, JobStage::Done, "{:?}", job.error);
+
+    // No fallback: one candidate, one download call, one retry, every file fetched once.
+    assert_eq!(env.host.downloads(), ["alice"]);
+    assert_eq!(env.host.retries().len(), 1);
+    assert_eq!(
+        env.host.fetched(),
+        ["01 One.flac", "02 Two.flac", "03 Three.flac"]
+    );
+    let candidates = env.store.candidates(job.id).unwrap();
+    assert_eq!(candidates[0].state, CandidateState::Chosen);
+    assert_eq!(candidates[1].state, CandidateState::Pending);
+    let album = env.library().join("Test Artist").join("Test Album (2001)");
+    for track in TRACKS {
+        assert!(album.join(track).is_file(), "{track}");
+    }
+}
+
+/// A host that continues a failed file in a row of its own is followed to the new row.
+#[tokio::test(start_paused = true)]
+async fn a_retry_that_starts_a_new_row_is_followed_to_it() {
+    let env = Env::new(vec![alice()]);
+    env.host.retry_in_new_row.store(true, Ordering::SeqCst);
+    env.host.flake("01 One.flac", 1);
+    let automation = env.start();
+
+    let want = automation
+        .add_want(WantKind::Release, RELEASE_ID)
+        .await
+        .unwrap();
+    let job = env.finished(want.id).await;
+    assert_eq!(job.stage, JobStage::Done, "{:?}", job.error);
+    assert_eq!(env.host.retries().len(), 1);
+    assert_eq!(env.host.downloads(), ["alice"]);
+}
+
+/// A file that keeps failing is retried a few times, then the candidate falls back.
+#[tokio::test(start_paused = true)]
+async fn a_file_that_keeps_failing_is_given_up_on_after_its_retries() {
     let bob = folder("bob", false, 100_000, "Test Artist\\Test Album", &[]);
     let env = Env::new(vec![alice(), bob]);
     env.host.behave("alice", Behaviour::Fail);
@@ -559,23 +910,21 @@ async fn a_failed_download_falls_back_to_the_next_candidate() {
     assert_eq!(job.stage, JobStage::Done, "{:?}", job.error);
 
     assert_eq!(env.host.downloads(), ["alice", "bob"]);
+    // Three files, four retries each.
+    assert_eq!(env.host.retries().len(), 12);
     let candidates = env.store.candidates(job.id).unwrap();
-    assert_eq!(candidates[0].username, "alice");
     assert_eq!(candidates[0].state, CandidateState::Failed);
     assert!(
         candidates[0]
             .failure
             .as_deref()
-            .is_some_and(|failure| failure.contains("peer went offline")),
+            .is_some_and(
+                |failure| failure.contains("peer went offline") && failure.contains("4 retries")
+            ),
         "{:?}",
         candidates[0].failure
     );
-    assert_eq!(candidates[1].username, "bob");
     assert_eq!(candidates[1].state, CandidateState::Chosen);
-    let album = env.library().join("Test Artist").join("Test Album (2001)");
-    assert!(album.join("01 One.flac").is_file());
-    // alice's failed attempt left nothing behind.
-    assert!(!env.staging_of(&job).exists());
 }
 
 /// Time is paused, so the minute of silence passes at once.
