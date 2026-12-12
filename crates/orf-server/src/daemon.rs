@@ -51,6 +51,8 @@ pub struct Daemon {
     pub chat: Chat,
     /// Turns wants into tagged files in the library, and runs the wishlist rounds.
     pub automation: orf_automation::Automation,
+    /// The user's scripts, which react to what the engine and automation report.
+    pub scripts: orf_script::Scripts,
     pub lockouts: Lockouts,
     /// Login tokens that were logged out.
     pub revoked: Revocations,
@@ -65,6 +67,8 @@ pub struct Daemon {
     pub restart: AtomicBool,
     /// Whether a setting changed that only a restart applies.
     pub pending_restart: AtomicBool,
+    /// slskd's relay: the controller's hub and the agent's link to its controller.
+    pub relay: crate::relay::Relay,
 }
 
 impl Daemon {
@@ -77,6 +81,11 @@ impl Daemon {
     ) -> Result<Arc<Self>, orf_core::Error> {
         let store = engine.store().await?;
         // The automation reaches the daemon through its host, which holds it weakly.
+        let scripts_dir = engine
+            .config()
+            .scripts
+            .dir(paths.orf_toml.parent().unwrap_or(&paths.app_dir));
+        let events = engine.subscribe();
         let daemon = Arc::new_cyclic(|this| Self {
             bus: Bus::new(store.clone()),
             streams: StreamManager::new(engine.clone()),
@@ -86,6 +95,11 @@ impl Daemon {
                 store.clone(),
                 engine.config().automation.clone(),
                 engine.config().download_dir.clone(),
+            ),
+            scripts: orf_script::Scripts::new(
+                Arc::new(crate::scripts::DaemonScriptHost::new(this.clone())),
+                &engine.config().scripts,
+                scripts_dir,
             ),
             engine,
             store,
@@ -104,11 +118,13 @@ impl Daemon {
             stop: Notify::new(),
             restart: AtomicBool::new(false),
             pending_restart: AtomicBool::new(false),
+            relay: crate::relay::Relay::default(),
         });
         daemon.load_searches().await;
         crate::chat::spawn_tracker(&daemon);
         crate::hooks::spawn(&daemon);
         daemon.resume_downloads().await;
+        daemon.scripts.start(events).await;
         Ok(daemon)
     }
 

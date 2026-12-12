@@ -61,7 +61,7 @@ What other users see in your user info.
 
 ### `[retention]`
 
-How long history is kept, in days; `0` keeps it for ever. Keys: `searches_days`, `transfers_days` (finished ones), `messages_days`, `events_days`.
+How long history is kept, in days; `0` keeps it for ever. Keys: `searches_days`, `transfers_days` (finished ones), `messages_days`, `events_days`, `jobs_days` (finished [automation](../usage/automation.md#job-history) jobs; the latest job of each want is kept).
 
 ### `[rooms]`
 
@@ -116,8 +116,9 @@ Priorities are numbers, lower first: prioritized buddies `100`, everybody else `
 | `nat_pmp` | `true` (the fallback when UPnP finds no router) |
 | `port_check` | `false` (ask an outside web service whether the port is open) |
 | `port_check_url` | `http://www.slsknet.org/porttest.php?port={port}` (plain HTTP only; the answer must say `<port>/tcp open` or `closed`) |
+| `accept_children` | `true` (take distributed children, firewalled ones included, and relay searches to them; at most 10, fewer on a slow connection, and only while orf has a parent itself) |
 
-`ORF_UPNP` and `ORF_PORT_CHECK` override `upnp` and `port_check`. The port check is off by default because the service sees your address.
+`ORF_UPNP`, `ORF_PORT_CHECK` and `ORF_ACCEPT_CHILDREN` override `upnp`, `port_check` and `accept_children`. The port check is off by default because the service sees your address.
 
 ### `[streaming]`
 
@@ -136,7 +137,7 @@ See [streaming](../usage/streaming.md).
 | `enabled` | `false` (wants are kept but nothing is searched or downloaded for them; the wishlist is searched either way) |
 | `library_dir` | `<download_dir>/library` |
 | `staging_dir` | `<download_dir>/.automation` (candidate folders are downloaded here before they are verified) |
-| `naming` | `$if2(%albumartist%,%artist%)/%album%$if(%date%, \($left(%date%,4)\))/$if($gt(%totaldiscs%,1),%discnumber%-,)$num(%tracknumber%,2) %title%` (Picard's naming script, without the extension) |
+| `naming` | `$if2(%albumartist%,%artist%)/%album%$if(%date%, \($left(%date%,4)\))/$if($gt(%totaldiscs%,1),%discnumber%-,)$num(%tracknumber%,2) %title%` (Picard's naming script, without the extension; the Automation preferences offer Picard's presets and others, listed in [Automation](../usage/automation.md#naming-presets)) |
 | `on_conflict` | `rename` (or `overwrite`, `skip`) |
 | `queries` | `["%artist% %album%", "%album%"]` (tried in order; a query want searches its own text) |
 | `excluded_phrases` | `[]` (sent as `-word` with every automation search) |
@@ -149,15 +150,33 @@ See [streaming](../usage/streaming.md).
 | `stall_minutes` | `30` (a download without progress this long falls back to the next candidate) |
 | `retry_hours` | `24` (a failed want is tried again after this; `0` never) |
 | `verify_decode` | `true` |
+| `verify_spectrum` | `true` (rejects a folder of lossless files whose spectrum has the sharp ceiling of lossy audio; it decodes the files even with `verify_decode = false`) |
 | `acoustid_key` | empty (no fingerprint check) |
 | `cover_art` | `true` (embedded, and `cover.jpg` in the album folder) |
 | `musicbrainz_url` | `https://musicbrainz.org` |
 | `artist_check_hours` | `24` |
 | `artist_release_types` | `["album", "ep"]` |
+| `loved_check_hours` | `24` (how often a followed ListenBrainz or Last.fm user is checked; `0` once) |
+| `loved_limit` | `100` (newest loved tracks read per check) |
+| `listenbrainz_url` | `https://api.listenbrainz.org` |
+| `lastfm_url` | `https://ws.audioscrobbler.com/2.0/` |
+| `lastfm_api_key` | empty (needed to follow a Last.fm user) |
 | `[[automation.mpd]]` | `address` (`host:port` or a socket path), `password`, `music_dir` (the server's music directory as seen locally; the library when absent) |
 | `[[automation.opensubsonic]]` | `url`, `username`, `password` |
 
-The daemon's `GET /settings` shows the AcoustID key and the passwords as `*****`; sending `*****` back keeps them. See [automation](../usage/automation.md).
+The daemon's `GET /settings` shows the AcoustID key, the Last.fm key and the passwords as `*****`; sending `*****` back keeps them. See [automation](../usage/automation.md).
+
+### `[scripts]`
+
+| Key | Default |
+|---|---|
+| `enabled` | `[]` (the file names, such as `auto-reply.rhai`, of the scripts that run; a script that is not listed never runs) |
+| `dir` | `scripts` next to `orf.toml` |
+| `timeout_ms` | `1000` (10 to 60000; what one call of a script may take, and the time it has to load) |
+| `memory_limit_mb` | `32` (1 to 1024; per script) |
+| `actions_per_minute` | `60` (what one script may ask of orf: messages, searches, downloads; `0` allows none) |
+
+Switching a script on or off in the app or with `PATCH /api/orf/v1/scripts/{name}` updates `enabled` and applies at once; the limits apply at the next start. See [scripts](../usage/scripts.md).
 
 ## Importing from Nicotine+
 
@@ -226,6 +245,6 @@ The `SLSKD_*` variables of the environment are applied over the file, as slskd d
 | `retention.search`, `transfers`, `logs` (minutes, minutes, days) | `[retention] searches_days`, `transfers_days` (the longest of them), `events_days` |
 | `transfers.db` | the transfer history, without the rows slskd marked removed |
 
-Not imported: the web, relay, authentication and integration settings, which have no counterpart in orf, and the daily and weekly upload limits.
+Not imported: the web, authentication and integration settings, which have no counterpart in the engine's configuration (`orfd` reads them itself, see [the daemon](../usage/daemon.md)), and the `relay` section, which only `orfd` uses and reads from `slskd.yml`, the `[daemon]` table and `SLSKD_RELAY_*` (see [the relay](../usage/daemon.md#relay)), and the daily and weekly upload limits.
 
 Back to the [documentation index](../README.md).

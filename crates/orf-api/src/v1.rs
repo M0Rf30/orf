@@ -553,8 +553,19 @@ pub struct SimilarUser {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecommendationsInfo {
     pub recommended: Vec<ScoredItem>,
+    /// Items the server would steer us away from, given our dislikes.
+    #[serde(default)]
+    pub unrecommended: Vec<ScoredItem>,
     pub global: Vec<ScoredItem>,
     pub similar_users: Vec<SimilarUser>,
+}
+
+/// `GET /recommendations/{item}`: items related to one item and the users who like it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemRelatedInfo {
+    pub item: String,
+    pub recommendations: Vec<ScoredItem>,
+    pub users: Vec<String>,
 }
 
 /// `POST /session/port-check`: whether peers can reach the listening port.
@@ -671,6 +682,10 @@ pub enum ServerEvent {
     AutomationJob {
         job: JobInfo,
     },
+    /// An automation job was deleted from the history.
+    AutomationJobRemoved {
+        id: i64,
+    },
     /// A job's candidates were ranked again, or one of them changed state.
     AutomationCandidates {
         job_id: i64,
@@ -688,6 +703,12 @@ pub enum WantKind {
     Artist,
     /// Free text, searched as it is.
     Query,
+    /// A followed ListenBrainz user: each loved track becomes a query want.
+    #[serde(rename = "listenbrainz")]
+    ListenBrainz,
+    /// A followed Last.fm user: each loved track becomes a query want.
+    #[serde(rename = "lastfm")]
+    LastFm,
 }
 
 impl WantKind {
@@ -697,7 +718,16 @@ impl WantKind {
             Self::Release => "release",
             Self::Artist => "artist",
             Self::Query => "query",
+            Self::ListenBrainz => "listenbrainz",
+            Self::LastFm => "lastfm",
         }
+    }
+
+    /// Whether the want is followed, not fetched: it gets no job of its own, only checked now
+    /// and then for new wants.
+    #[must_use]
+    pub fn is_feed(self) -> bool {
+        matches!(self, Self::Artist | Self::ListenBrainz | Self::LastFm)
     }
 
     #[must_use]
@@ -706,6 +736,8 @@ impl WantKind {
             "release" => Self::Release,
             "artist" => Self::Artist,
             "query" => Self::Query,
+            "listenbrainz" => Self::ListenBrainz,
+            "lastfm" => Self::LastFm,
             _ => return None,
         })
     }
@@ -716,28 +748,31 @@ impl WantKind {
 pub struct WantInfo {
     pub id: i64,
     pub kind: WantKind,
-    /// The release or artist MBID; the text of a query want.
+    /// The release or artist MBID; the text of a query want; the user name of a ListenBrainz
+    /// or Last.fm feed.
     pub target: String,
-    /// The release title or the artist's name, as MusicBrainz has it.
+    /// The release title or the artist's name, as MusicBrainz has it; the user name of a feed.
     pub title: String,
     pub artist: String,
     /// The release date (`YYYY`, `YYYY-MM` or `YYYY-MM-DD`); empty when unknown.
     pub date: String,
     pub enabled: bool,
-    /// The artist want that added this release.
+    /// The artist or feed want that added this one.
     pub parent_id: Option<i64>,
     pub added_at: i64,
-    /// When a followed artist was last checked for new releases.
+    /// When a followed artist or feed was last checked for new releases or loved tracks.
     pub checked_at: Option<i64>,
     /// When a job brought the release into the library.
     pub fulfilled_at: Option<i64>,
 }
 
-/// `POST /automation/wants`. The daemon fills in the title, artist and date from MusicBrainz.
+/// `POST /automation/wants`. The daemon fills in the title, artist and date from MusicBrainz
+/// (a feed's target is the user name on ListenBrainz or Last.fm).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AddWant {
     pub kind: WantKind,
-    /// A release or artist MBID (or its musicbrainz.org URL); the text of a query want.
+    /// A release or artist MBID (or its musicbrainz.org URL); the text of a query want; the
+    /// user name of a ListenBrainz or Last.fm feed.
     pub target: String,
 }
 
@@ -949,3 +984,66 @@ pub struct MusicBrainzHit {
 
 /// A browse result: everything a peer shares.
 pub type Browse = SharedListing;
+
+/// How a script of the script runtime stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScriptState {
+    /// Found in the scripts folder, but switched off.
+    Disabled,
+    /// Loaded; its handlers run on the events it subscribed to.
+    Running,
+    /// Switched on, but it could not be loaded; `error` says why.
+    Failed,
+    /// A state a newer daemon added.
+    #[serde(other)]
+    Unknown,
+}
+
+/// `GET /scripts`: one `*.rhai` file of the scripts folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScriptInfo {
+    /// The file name, which also identifies the script (`auto-reply.rhai`).
+    pub name: String,
+    /// Whether it is switched on in `[scripts] enabled`.
+    pub enabled: bool,
+    pub state: ScriptState,
+    /// Why it could not be loaded, or what its latest handler failed with.
+    pub error: Option<String>,
+    /// The events its handlers subscribed to (`privateMessage`, …).
+    pub events: Vec<String>,
+    /// How many events its handlers ran for since it was loaded.
+    pub handled: u64,
+    /// How many handler runs threw, ran out of time or were dropped since it was loaded.
+    pub errors: u64,
+    /// The latest lines it logged, oldest first.
+    pub log: Vec<String>,
+}
+
+/// `PATCH /scripts/{name}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScriptPatch {
+    pub enabled: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The name of a kind on the wire is the one the database and the CLI use.
+    #[test]
+    fn a_want_kind_is_named_the_same_in_json_and_in_text() {
+        for kind in [
+            WantKind::Release,
+            WantKind::Artist,
+            WantKind::Query,
+            WantKind::ListenBrainz,
+            WantKind::LastFm,
+        ] {
+            let json = serde_json::to_string(&kind).unwrap();
+            assert_eq!(json, format!("\"{}\"", kind.as_str()));
+            assert_eq!(serde_json::from_str::<WantKind>(&json).unwrap(), kind);
+            assert_eq!(WantKind::parse(kind.as_str()), Some(kind));
+        }
+    }
+}

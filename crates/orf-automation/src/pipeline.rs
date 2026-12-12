@@ -412,6 +412,7 @@ impl Run {
             self.job.kind,
             &self.job.title,
             &self.job.artist,
+            &self.job.date,
             &self.core.settings,
         );
         if queries.is_empty() {
@@ -1103,14 +1104,19 @@ fn by_folder(files: &[CandidateFile], dir: &Path) -> Vec<Part> {
 }
 
 /// The search texts of a job, in the order they are tried: a query want's own text, or each
-/// template of the settings with the release's artist and title, and the excluded phrases as
-/// `-word`.
+/// template of the settings with the release's artist, title and year (`%year%`, empty when
+/// the date is unknown), and the excluded phrases as `-word`.
 pub(crate) fn queries(
     kind: WantKind,
     title: &str,
     artist: &str,
+    date: &str,
     settings: &AutomationSettings,
 ) -> Vec<String> {
+    let year = date
+        .get(..4)
+        .filter(|year| year.bytes().all(|byte| byte.is_ascii_digit()))
+        .unwrap_or_default();
     let squeeze = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let texts: Vec<String> = match kind {
         WantKind::Query => vec![squeeze(title)],
@@ -1121,11 +1127,12 @@ pub(crate) fn queries(
                 squeeze(
                     &template
                         .replace("%artist%", artist)
-                        .replace("%album%", title),
+                        .replace("%album%", title)
+                        .replace("%year%", year),
                 )
             })
             .collect(),
-        WantKind::Artist => Vec::new(),
+        WantKind::Artist | WantKind::ListenBrainz | WantKind::LastFm => Vec::new(),
     };
     // A phrase of several words cannot be one exclusion; the ranking drops those folders.
     let exclusions: Vec<String> = settings
@@ -1288,8 +1295,31 @@ mod tests {
         let mut settings = settings();
         settings.excluded_phrases = vec!["live".into(), "  ".into(), "best of".into()];
         assert_eq!(
-            queries(WantKind::Release, "OK  Computer", "Radiohead", &settings),
+            queries(
+                WantKind::Release,
+                "OK  Computer",
+                "Radiohead",
+                "1997-05-21",
+                &settings
+            ),
             ["Radiohead OK Computer -live", "OK Computer -live"]
+        );
+        settings.excluded_phrases.clear();
+        settings.queries = vec!["%artist% %album% %year%".into()];
+        assert_eq!(
+            queries(
+                WantKind::Release,
+                "OK Computer",
+                "Radiohead",
+                "1997",
+                &settings
+            ),
+            ["Radiohead OK Computer 1997"]
+        );
+        // No year to fill in leaves no stray gap.
+        assert_eq!(
+            queries(WantKind::Release, "OK Computer", "Radiohead", "", &settings),
+            ["Radiohead OK Computer"]
         );
     }
 
@@ -1298,15 +1328,17 @@ mod tests {
         let mut settings = settings();
         settings.queries = vec!["%album%".into(), "%album%".into()];
         assert_eq!(
-            queries(WantKind::Query, " some  text ", "", &settings),
+            queries(WantKind::Query, " some  text ", "", "", &settings),
             ["some text"]
         );
         // Templates that come out the same are one search.
         assert_eq!(
-            queries(WantKind::Release, "Album", "", &settings),
+            queries(WantKind::Release, "Album", "", "", &settings),
             ["Album"]
         );
-        assert!(queries(WantKind::Artist, "Someone", "", &settings).is_empty());
+        for feed in [WantKind::Artist, WantKind::ListenBrainz, WantKind::LastFm] {
+            assert!(queries(feed, "Someone", "", "", &settings).is_empty());
+        }
     }
 
     #[test]

@@ -509,3 +509,75 @@ async fn only_an_administrator_changes_what_is_shared() {
         StatusCode::FORBIDDEN
     );
 }
+
+#[tokio::test]
+async fn scripts_are_listed_and_switched_on_by_a_login_and_kept_in_orf_toml() {
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir(dir.path().join("scripts")).expect("a folder");
+    std::fs::write(
+        dir.path().join("scripts/hello.rhai"),
+        r#"on("connected", || log("hello"));"#,
+    )
+    .expect("a script");
+    std::fs::write(dir.path().join("scripts/broken.rhai"), "on(").expect("a script");
+    let app = orf_server::server::app(&daemon(dir.path()).await);
+
+    let (status, body) = call(&app, "GET", "/api/orf/v1/scripts", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let scripts: Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(scripts[0]["name"], "broken.rhai");
+    assert_eq!(scripts[1]["name"], "hello.rhai");
+    assert_eq!(scripts[1]["state"], "disabled");
+
+    // Scripts act as the account: an API key may look but not switch.
+    let (status, _) = call(
+        &app,
+        "PATCH",
+        "/api/orf/v1/scripts/hello.rhai",
+        Some(json!({"enabled": true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let token = login(&app).await;
+    let patch = |name: &str, enabled: bool| {
+        Request::builder()
+            .method("PATCH")
+            .uri(format!("/api/orf/v1/scripts/{name}"))
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({ "enabled": enabled }).to_string()))
+            .expect("a request")
+    };
+    let send = |request: Request<Body>| {
+        let app = app.clone();
+        async move {
+            let response = app.oneshot(request).await.expect("a response");
+            let status = response.status();
+            let bytes = response.into_body().collect().await.expect("a body");
+            let body: Value = serde_json::from_slice(&bytes.to_bytes()).unwrap_or(Value::Null);
+            (status, body)
+        }
+    };
+
+    let (status, script) = send(patch("hello.rhai", true)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(script["state"], "running");
+    assert_eq!(script["events"], json!(["connected"]));
+    let kept = std::fs::read_to_string(dir.path().join("orf.toml")).expect("orf.toml");
+    assert!(kept.contains("hello.rhai"), "{kept}");
+
+    let (status, script) = send(patch("broken.rhai", true)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(script["state"], "failed");
+    assert!(script["error"].is_string());
+
+    let (status, _) = send(patch("missing.rhai", true)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, script) = send(patch("hello.rhai", false)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(script["state"], "disabled");
+    let kept = std::fs::read_to_string(dir.path().join("orf.toml")).expect("orf.toml");
+    assert!(!kept.contains("hello.rhai"), "{kept}");
+}

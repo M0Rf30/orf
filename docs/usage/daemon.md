@@ -45,6 +45,55 @@ The daemon sees the address of the TCP peer. Behind a reverse proxy that is the 
 
 A page served from another origin, such as the [GitHub Pages build](desktop-and-web.md#in-the-browser), can only call the daemon when it lists that origin: `web.cors.allowedOrigins` in `slskd.yml` (or `SLSKD_CORS_ALLOWED_ORIGINS`, comma separated), for example `https://m0rf30.github.io`. Nothing is allowed by default. An origin that is listed may send credentials; `*` allows every origin but never credentials, so a page from an unlisted origin uses an API key or a bearer token. The daemon also answers Chrome's private-network preflight (`Access-Control-Allow-Private-Network`) for an origin on that list, so an HTTPS page can reach a daemon on the local network. A page served by `orfd` itself needs none of this. A cross-origin page signs in with an API key or an account's password (a bearer token), not with the session cookie.
 
+## Relay
+
+slskd's relay splits one instance in two: a *controller* is logged in to Soulseek, and *agents* are other instances that hold the disks (a NAS, a server in another room) and need no Soulseek connection of their own. The controller shares what its agents share, and fetches a file from an agent when a peer asks for it. `orfd` is both, and the protocol is slskd's: an `orfd` controller takes slskd agents, and an `orfd` agent connects to an slskd controller.
+
+On the controller (`slskd.yml`, the `[daemon]` table of `orf.toml`, or the environment):
+
+```yaml
+relay:
+  enabled: true
+  mode: controller
+  agents:
+    nas:                       # the key is free; instance_name is what counts
+      instance_name: nas
+      secret: a-long-shared-secret-1
+      cidr: 192.168.1.0/24     # optional; any address by default
+web:
+  authentication:
+    api_keys:
+      relay:
+        key: an-api-key-of-at-least-16-characters
+        role: readwrite
+```
+
+On the agent:
+
+```yaml
+instance_name: nas             # as the controller knows it
+relay:
+  enabled: true
+  mode: agent
+  controller:
+    address: http://controller.lan:5030
+    api_key: an-api-key-of-at-least-16-characters
+    secret: a-long-shared-secret-1
+    downloads: false           # also take the files the controller downloads
+    ignore_certificate_errors: false
+shares:
+  directories:
+    - /music
+```
+
+The environment has `SLSKD_RELAY`, `SLSKD_RELAY_MODE` and `SLSKD_RELAY_CONTROLLER_ADDRESS`, `_IGNORE_CERTIFICATE_ERRORS`, `_API_KEY`, `_SECRET` and `_DOWNLOADS`. `mode: debug` is controller and agent in one process, for testing. The settings are checked at start (the address, keys and secrets of 16 to 255 characters, an `instance_name` that is not `local`), and `GET /api/v0/options` shows them with the secrets hidden.
+
+- **Connection.** The agent opens a SignalR WebSocket to `/hub/relay` on the controller's HTTP port, with the API key (a `readwrite` key); the controller sends a one-time challenge and the agent answers with `HMAC-SHA256(PBKDF2(secret, instance_name), challenge)`, so the secret never travels. A connection that fails or drops is tried again after 1, 3, 10, 30 and then every 60 seconds. `GET /api/v0/application` has the state (`relay.controller.state` on an agent, `relay.agents` on a controller), and `PUT` or `DELETE /api/v0/relay/agent` connects or disconnects an agent (administrator login, not an API key).
+- **Shares.** On connecting, and again when its shares change, the agent scans them and uploads its share database (an SQLite file in slskd's schema) and a summary. The controller then searches, browses and lists folders for the agent's files beside its own, and `GET /api/v0/application` lists the agent under `shares.hosts`. Folder names are unique across hosts: a folder name an agent has in common with the controller's own is not shared twice. An agent shares only what is at the *public* level; folders reserved for buddies or trusted users stay unshared. The files of an agent that disconnects are not offered any more.
+- **Files.** When a peer's upload of an agent's file is due, the controller asks the agent for it over the hub, the agent sends it to `POST /api/v0/relay/controller/files/{token}`, and the controller copies it to `relay/spool` in its app directory and uploads from there; the copy is deleted when the upload ends. The peer's slot is taken only once the copy is there, and a peer's upload fails with a clear reason if the agent does not answer in 30 seconds or does not have the file. With `downloads: true` an agent also takes the files the controller downloads, into its own download directory.
+- **Security.** The relay routes take API keys only, and a token is good for one request (a download token for ten minutes) and only for the agent it was given to. Paths with `.` or `..` in them are refused on both sides. The controller has no HTTPS listener: for an agent beyond your LAN, put a reverse proxy with TLS in front (and set `ignore_certificate_errors` only for a certificate you made yourself).
+- **Not supported.** An orf agent connects the WebSocket directly, without SignalR's negotiate request, so one cannot sit behind a proxy that rewrites that request; the controller does answer `negotiate` for slskd agents.
+
 ## Events, webhooks and scripts
 
 Webhooks and scripts fire on slskd's event types:
@@ -53,7 +102,9 @@ Webhooks and scripts fire on slskd's event types:
 - `PrivateMessageReceived`, `RoomMessageReceived`;
 - client connected and disconnected.
 
-orf adds events for streams and [automation](automation.md): `WantAdded`, `AutomationJobUpdated` (each stage change), `AutomationJobCompleted` and `AutomationJobFailed`. The same events go out on the WebSocket stream of `/api/orf/v1`.
+orf adds events for streams and [automation](automation.md): `WantAdded`, `AutomationJobUpdated` (each stage change), `AutomationJobCompleted`, `AutomationJobFailed` and `AutomationJobCancelled`. The same events go out on the WebSocket stream of `/api/orf/v1`.
+
+These scripts are slskd's: an external program the daemon starts with the event as an argument. orf also runs Rhai scripts inside the process, which can answer the event themselves; see [scripts](scripts.md).
 
 ## Deployment
 
@@ -75,5 +126,5 @@ ORF_USERNAME=me ORF_PASSWORD=secret orfd      # HTTP on :5030, peers on :50300
 - **Settings.** The Soulseek settings come from `orf.toml` if it exists, otherwise from `slskd.yml` and the `SLSKD_*` variables (the slskd importer). The daemon's own settings (`web`: port, url base, authentication, CORS, webhooks, scripts) layer as defaults, `slskd.yml`, the `[daemon]` table of `orf.toml`, then `SLSKD_*`.
 - **APIs.** `/api/orf/v1` is the native REST and WebSocket API; its spec is `crates/orf-server/openapi.yaml`, served at `/api/orf/v1/openapi.yaml`, and `orf-api` is the typed client (it builds for wasm32). `/api/v0` is the slskd-compatible API (phases 1 and 2: session, application, options, server, searches, transfers, users, rooms, conversations, shares, files, telemetry), checked end to end with `slskd-api` 0.2.4 running Soularr's call sequence (`ORF_E2E=1 just e2e`). `/metrics` is Prometheus text.
 - **Authentication.** API keys (`X-API-Key`), JWT (`POST /api/v0/session` or `/api/orf/v1/session/login`), and a session cookie with a CSRF header. Five failed logins from one address lock it out for 15 minutes. With no password set, a random one is generated and printed once on the daemon's standard error (not in the log the API serves). The default role of an API key is not administrator; set `role: administrator` where one is needed.
-- **Differences from slskd.** No HTTPS listener (use a reverse proxy), no relay, no default `slskd`/`slskd` credentials, `queueLength` is 0, `/users/{u}/endpoint` and share-scan cancel are unsupported, search batches are kept in memory, the reported version is a compatibility constant, and `/options` returns a reduced subset.
+- **Differences from slskd.** No HTTPS listener (use a reverse proxy), no default `slskd`/`slskd` credentials, `queueLength` is 0, `/users/{u}/endpoint` and share-scan cancel are unsupported, search batches are kept in memory, the reported version is a compatibility constant, and `/options` returns a reduced subset.
 - **Packaging.** `packaging/Dockerfile.release` (the published image: distroless, UID 65532, ports 5030, 5031 and 50300, data in `/app`), `Dockerfile` (the same layout built from source: static musl on scratch, UID 1000), `resources/systemd/orfd.service` (system, with `resources/sysusers.d/orfd.conf`) and `orfd.user.service` (user). Releases are bare semver tags; the workflow publishes Linux x86_64 and aarch64 tarballs with `.sha256` files, Flatpak bundles and `ghcr.io/m0rf30/orf`.

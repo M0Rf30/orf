@@ -18,6 +18,7 @@ use crate::download::{self, Download, DownloadRequest, Partial};
 use crate::error::{Error, Result};
 use crate::event::EngineEvent;
 use crate::nat::{PortMapper, PortStatus, check_port};
+use crate::relay::RelayGate;
 use crate::search::{self, SearchStream};
 use crate::shares::{ScanReport, Shares};
 use crate::sharing::Sharing;
@@ -427,6 +428,15 @@ impl Engine {
             .map_err(join_error)?
     }
 
+    /// The relay's side of the engine: where agents' files are registered. Like [`Engine::shares`],
+    /// it works without a session.
+    pub async fn relay(&self) -> Result<Arc<RelayGate>> {
+        let inner = self.inner.clone();
+        tokio::task::spawn_blocking(move || Ok(inner.sharing()?.gate.clone()))
+            .await
+            .map_err(join_error)?
+    }
+
     /// Scans the shared folders for changes and tells the server how many files there are now.
     pub async fn rescan_shares(&self) -> Result<ScanReport> {
         let inner = self.inner.clone();
@@ -532,6 +542,13 @@ impl Inner {
                 },
             )?;
         }
+        // The server's count of our files changes with the agents' too.
+        let engine = Arc::downgrade(self);
+        sharing.gate.on_change(move || {
+            if let Some(engine) = engine.upgrade() {
+                engine.announce_current_shares();
+            }
+        });
         *slot = Some(sharing.clone());
         Ok(sharing)
     }
@@ -581,6 +598,24 @@ impl Inner {
         for (name, group) in groups {
             client.set_upload_group(&name, group);
         }
+        if let Some(sharing) = lock(&self.sharing).clone() {
+            sharing.gate.refresh_groups(client);
+        }
+    }
+
+    /// The group the upload policy answers with under this name, as it should be enforced now.
+    fn upload_group(&self, name: &str) -> soulseek_rs::UploadGroup {
+        let uploads = &self.config.uploads;
+        let groups = if self.uploads_paused.load(Ordering::Acquire) {
+            uploads.held_groups()
+        } else {
+            uploads.enforced_groups()
+        };
+        groups
+            .into_iter()
+            .find(|(known, _)| known == name)
+            .map(|(_, group)| group)
+            .unwrap_or_default()
     }
 
     fn apply_speed_limits(&self, client: &Client) {
@@ -641,7 +676,7 @@ impl Inner {
             listen_port: self.config.listen_port,
             // The share index replaces this list once the session is up.
             shared_directories: Vec::new(),
-            accept_children: false,
+            accept_children: self.config.network.accept_children,
             version: CLIENT_VERSION,
             search_limits: self.config.search.limits(),
             own_profile: self.own_profile(),
@@ -670,7 +705,7 @@ impl Inner {
             });
             client.set_upload_queue_order(uploads.strategy.order());
             self.apply_upload_groups(&client);
-            client.set_upload_policy(sharing.policy.clone());
+            client.set_upload_policy(sharing.gate.clone());
             // Announces how much we share, so it needs the session to be up.
             client.set_share_index(sharing.shares.clone())?;
         }
@@ -687,13 +722,25 @@ impl Inner {
         if let Some(sharing) = sharing {
             let _ = self.shared.filter.set(sharing.filter.clone());
         }
-        let bridge = Bridge::new(
+        let mut bridge = Bridge::new(
             self.shared.clone(),
             Arc::downgrade(&client),
             sharing.map(|sharing| sharing.policy.clone()),
             generation,
             self.lost.clone(),
         );
+        if let Some(sharing) = sharing {
+            let this = Arc::downgrade(self);
+            sharing.gate.attach(
+                &client,
+                Arc::new(move |name| {
+                    this.upgrade()
+                        .map(|inner| inner.upload_group(name))
+                        .unwrap_or_default()
+                }),
+            );
+            bridge = bridge.with_gate(sharing.gate.clone());
+        }
         // The session is in place before its first event can be handled, because the loss of it
         // is looked up here.
         *self.session.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(Session {
@@ -918,6 +965,23 @@ async fn recover(weak: &Weak<Inner>, loss: SessionLoss) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_client_takes_distributed_children_unless_the_config_says_no() {
+        let credentials = || Credentials {
+            username: "me".into(),
+            password: "pw".into(),
+        };
+        let settings = |config: Config| {
+            Engine::new(config)
+                .inner
+                .client_settings(credentials(), "localhost".into(), 2242)
+        };
+        assert!(settings(Config::default()).accept_children);
+        let mut config = Config::default();
+        config.network.accept_children = false;
+        assert!(!settings(config).accept_children);
+    }
 
     #[test]
     fn a_file_whose_name_matches_a_download_filter_is_refused_before_anything_is_asked() {

@@ -16,11 +16,12 @@ use serde::de::DeserializeOwned;
 use crate::v1::{
     API_PREFIX, AddInterest, AddListEntry, AddShareRoot, AddWant, AddWish, ApiErrorBody,
     AutomationStatus, BuddyPatch, Conversation, DirectoryRequest, EnqueueRequest, EnqueueResult,
-    EventInfo, InterestsInfo, JobDetail, JobInfo, JoinedRoom, ListEntryInfo, LoginRequest,
-    MusicBrainzHit, PortCheck, PrivateMessage, RecommendationsInfo, RemoteDirectory, RoomMessage,
-    RoomSummary, SearchInfo, SearchRequest, ServerEvent, SessionInfo, ShareRootInfo, ShareStatus,
-    StreamInfo, StreamRequest, TextBody, TokenResponse, TransferInfo, UserEndpoint, UserProfile,
-    UserStatus, WantInfo, WantKind, WantPatch, WishInfo, WishPatch,
+    EventInfo, InterestsInfo, ItemRelatedInfo, JobDetail, JobInfo, JoinedRoom, ListEntryInfo,
+    LoginRequest, MusicBrainzHit, PortCheck, PrivateMessage, RecommendationsInfo, RemoteDirectory,
+    RoomMessage, RoomSummary, ScriptInfo, ScriptPatch, SearchInfo, SearchRequest, ServerEvent,
+    SessionInfo, ShareRootInfo, ShareStatus, StreamInfo, StreamRequest, TextBody, TokenResponse,
+    TransferInfo, UserEndpoint, UserProfile, UserStatus, WantInfo, WantKind, WantPatch, WishInfo,
+    WishPatch,
 };
 use crate::{SearchResponse, SharedListing};
 
@@ -580,6 +581,11 @@ impl Client {
         Self::json(self.request(Method::POST, &format!("/automation/jobs/{id}/retry"))).await
     }
 
+    /// Deletes a finished job from the history.
+    pub async fn remove_job(&self, id: i64) -> Result<()> {
+        self.delete(&format!("/automation/jobs/{id}")).await
+    }
+
     pub async fn cancel_job(&self, id: i64) -> Result<JobInfo> {
         Self::json(self.request(Method::POST, &format!("/automation/jobs/{id}/cancel"))).await
     }
@@ -602,6 +608,26 @@ impl Client {
     pub async fn musicbrainz_artists(&self, query: &str) -> Result<Vec<MusicBrainzHit>> {
         self.get(&format!("/automation/musicbrainz/artists?q={}", enc(query)))
             .await
+    }
+
+    // Scripts
+
+    pub async fn scripts(&self) -> Result<Vec<ScriptInfo>> {
+        self.get("/scripts").await
+    }
+
+    /// Switches a script on or off, and returns how it stands.
+    pub async fn set_script_enabled(&self, name: &str, enabled: bool) -> Result<ScriptInfo> {
+        Self::json(
+            self.request(Method::PATCH, &format!("/scripts/{}", enc(name)))
+                .json(&ScriptPatch { enabled }),
+        )
+        .await
+    }
+
+    /// Reads the scripts folder again and restarts the scripts that are on.
+    pub async fn reload_scripts(&self) -> Result<Vec<ScriptInfo>> {
+        Self::json(self.request(Method::POST, "/scripts/reload")).await
     }
 
     // Interests
@@ -629,6 +655,11 @@ impl Client {
     /// What the server recommends for our taste; it takes a few seconds.
     pub async fn recommendations(&self) -> Result<RecommendationsInfo> {
         self.get("/recommendations").await
+    }
+
+    /// Items related to `item` and the users who like it; it takes a few seconds.
+    pub async fn item_related(&self, item: &str) -> Result<ItemRelatedInfo> {
+        self.get(&format!("/recommendations/{}", enc(item))).await
     }
 
     /// Whether peers can reach the listening port.

@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use crate::config::Config;
 use crate::error::{ConfigError, Error, Result};
+use crate::relay::RelayGate;
 use crate::shares::{BuddyAccess, ScanReport, ShareWatcher, Shares, TagcoreProbe};
 use crate::store::Store;
 use crate::uploads::{NetworkFilter, StandardUploadPolicy, UploadLedger, geoblock_from_settings};
@@ -20,6 +21,8 @@ pub(crate) struct Sharing {
     pub filter: Arc<NetworkFilter>,
     pub shares: Arc<Shares>,
     pub policy: Arc<StandardUploadPolicy>,
+    /// The policy as installed: `policy`, with the files of relay agents held back until copied.
+    pub gate: Arc<RelayGate>,
     /// Whether the scan the settings ask for at startup is still to be done.
     startup_scan: AtomicBool,
     watcher: Mutex<Option<ShareWatcher>>,
@@ -59,12 +62,22 @@ impl Sharing {
             )
             .with_geoblock(geoblock),
         );
+        // How many of the agents' files may sit copied or being copied while peers wait for slots.
+        let window = match config.uploads.slots {
+            0 => 16,
+            slots => usize::try_from(slots)
+                .unwrap_or(16)
+                .saturating_mul(2)
+                .clamp(4, 16),
+        };
+        let gate = RelayGate::new(policy.clone(), shares.clone(), window);
         Ok(Self {
             store,
             access,
             filter,
             shares,
             policy,
+            gate,
             startup_scan: AtomicBool::new(config.shares.scan_on_startup),
             watcher: Mutex::new(None),
         })

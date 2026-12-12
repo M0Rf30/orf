@@ -237,6 +237,28 @@ fn routes() -> RouteSet {
             "/rooms/joined/{room}/users",
             get(messaging::room_users),
         )
+        // relay
+        .add("put", "/relay/agent", put(crate::relay::connect_agent))
+        .add(
+            "delete",
+            "/relay/agent",
+            delete(crate::relay::disconnect_agent),
+        )
+        .add(
+            "get",
+            "/relay/controller/downloads/{token}",
+            get(crate::relay::download_file),
+        )
+        .add(
+            "post",
+            "/relay/controller/files/{token}",
+            post(crate::relay::upload_file),
+        )
+        .add(
+            "post",
+            "/relay/controller/shares/{token}",
+            post(crate::relay::upload_shares),
+        )
         // shares
         .add("get", "/shares", get(shares::list))
         .add("put", "/shares", put(shares::rescan))

@@ -379,15 +379,22 @@ impl ShareTable {
     /// case-insensitive match, as peers sometimes lowercase paths.
     #[must_use]
     pub fn resolve(&self, virtual_path: &str, level: PermissionLevel) -> Option<ResolvedFile> {
-        let id = self
-            .by_path
-            .get(virtual_path)
-            .or_else(|| self.by_lower_path.get(virtual_path.to_lowercase().as_str()))?;
-        let file = self.file(*id)?;
+        let file = self.get(virtual_path)?;
         (file.level <= level).then(|| ResolvedFile {
             real_path: file.real_path.clone(),
             size: file.size,
         })
+    }
+
+    /// The file under this virtual path, matching case-insensitively when the exact name is
+    /// unknown.
+    #[must_use]
+    pub fn get(&self, virtual_path: &str) -> Option<&TableFile> {
+        let id = self
+            .by_path
+            .get(virtual_path)
+            .or_else(|| self.by_lower_path.get(virtual_path.to_lowercase().as_str()))?;
+        self.file(*id)
     }
 
     /// Every file, in insertion order.

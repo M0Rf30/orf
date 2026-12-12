@@ -9,7 +9,9 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand};
 use orf_api::v1::{JobInfo, JobStage, MusicBrainzHit, WantInfo, WantKind};
 use orf_automation::convert::{job_info, progress, want_info};
+use orf_automation::loved::{self, Service};
 use orf_automation::musicbrainz;
+use orf_core::settings::AutomationSettings;
 use orf_core::store::{NewWant, Store, StoreError, WantRecord, now};
 use orf_core::{Config, Error};
 use serde::Serialize;
@@ -19,9 +21,10 @@ use crate::exit::{Exit, Failure};
 
 #[derive(Debug, Subcommand)]
 pub enum Want {
-    /// Want a release, follow an artist or search for some text. A release or artist is looked up
-    /// on MusicBrainz for its title, artist and date; one that is already wanted is printed as it
-    /// is. Prints the want like `list` does.
+    /// Want a release, follow an artist, follow a ListenBrainz or Last.fm user's loved tracks or
+    /// search for some text. A release or artist is looked up on MusicBrainz for its title,
+    /// artist and date, a user on the service they are on; one that is already wanted is printed
+    /// as it is. Prints the want like `list` does.
     Add {
         #[command(flatten)]
         what: What,
@@ -39,6 +42,9 @@ pub enum Want {
     /// Remove a want with its jobs. A job that is running in the desktop app or `orfd` is not
     /// stopped; cancel it there first.
     Rm { id: i64 },
+    /// Delete a finished job from the history. A job that is still running, or the last try of a
+    /// want that is still pending and enabled, stays: cancel it, or disable the want, first.
+    RmJob { id: i64 },
     /// Let automation work on a want again.
     Enable { id: i64 },
     /// Keep automation from starting jobs for a want. A job that is running in the desktop app or
@@ -80,6 +86,13 @@ pub struct What {
     /// releases becomes a release want.
     #[arg(long, value_name = "MBID|URL")]
     artist: Option<String>,
+    /// A ListenBrainz user to follow: each track they love becomes a query want.
+    #[arg(long, value_name = "USER")]
+    listenbrainz: Option<String>,
+    /// A Last.fm user to follow: each track they love becomes a query want. Needs
+    /// `lastfm_api_key` in `[automation]`.
+    #[arg(long, value_name = "USER")]
+    lastfm: Option<String>,
     /// Free text, searched as it is.
     #[arg(long, value_name = "TEXT")]
     query: Option<String>,
@@ -110,11 +123,20 @@ pub fn run(settings: Option<PathBuf>, action: Want) -> Result<(), Failure> {
     let store = Store::open(&path).map_err(store_failure)?;
     musicbrainz::configure(&config.automation);
     match action {
-        Want::Add { what, json } => add(&store, what, json),
+        Want::Add { what, json } => add(&store, &config.automation, what, json),
         Want::List { json } => list(&store, json),
         Want::Rm { id } => {
             let removed = store.remove_want(id).map_err(store_failure)?;
             changed(removed, id, "removed")
+        }
+        Want::RmJob { id } => {
+            orf_automation::delete_job(&store, id).map_err(|error| match error {
+                orf_automation::Error::NotFound(message)
+                | orf_automation::Error::Invalid(message) => Failure::new(Exit::Usage, message),
+                error => Failure::new(Exit::Failure, error.to_string()),
+            })?;
+            emit(&format!("job {id} removed"));
+            Ok(())
         }
         Want::Enable { id } => {
             let changed_row = store.set_want_enabled(id, true).map_err(store_failure)?;
@@ -158,7 +180,30 @@ fn changed(changed: bool, id: i64, done: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-fn add(store: &Store, what: What, json: bool) -> Result<(), Failure> {
+/// Asks the service whether it knows `user` (and `settings` hold what it needs), so that a feed
+/// is not followed for nothing.
+fn check_user(settings: &AutomationSettings, kind: WantKind, user: &str) -> Result<(), Failure> {
+    let service = if kind == WantKind::ListenBrainz {
+        Service::ListenBrainz(&settings.listenbrainz_url)
+    } else {
+        Service::LastFm {
+            url: &settings.lastfm_url,
+            key: &settings.lastfm_api_key,
+        }
+    };
+    // This runs on a thread that may block, so the runtime that started it can be waited on.
+    tokio::runtime::Handle::current()
+        .block_on(loved::fetch(service, user, 1))
+        .map(drop)
+        .map_err(|message| Failure::new(Exit::Failure, message))
+}
+
+fn add(
+    store: &Store,
+    settings: &AutomationSettings,
+    what: What,
+    json: bool,
+) -> Result<(), Failure> {
     let (kind, input) = match what {
         What {
             release: Some(input),
@@ -168,6 +213,14 @@ fn add(store: &Store, what: What, json: bool) -> Result<(), Failure> {
             artist: Some(input),
             ..
         } => (WantKind::Artist, input),
+        What {
+            listenbrainz: Some(input),
+            ..
+        } => (WantKind::ListenBrainz, input),
+        What {
+            lastfm: Some(input),
+            ..
+        } => (WantKind::LastFm, input),
         What {
             query: Some(input), ..
         } => (WantKind::Query, input),
@@ -180,6 +233,13 @@ fn add(store: &Store, what: What, json: bool) -> Result<(), Failure> {
                 return Err(Failure::new(Exit::Usage, "a query want needs some text"));
             }
             text
+        }
+        WantKind::ListenBrainz | WantKind::LastFm => {
+            let user = input.trim();
+            if user.is_empty() {
+                return Err(Failure::new(Exit::Usage, "a feed needs a user name"));
+            }
+            user.to_owned()
         }
         WantKind::Release | WantKind::Artist => {
             musicbrainz::parse_mbid(&input).ok_or_else(|| {
@@ -208,6 +268,15 @@ fn add(store: &Store, what: What, json: bool) -> Result<(), Failure> {
                     let name =
                         musicbrainz::artist_name(&target).map_err(|e| musicbrainz_failure(&e))?;
                     (name.clone(), name, String::new())
+                }
+                WantKind::ListenBrainz | WantKind::LastFm => {
+                    check_user(settings, kind, &target)?;
+                    let service = if kind == WantKind::ListenBrainz {
+                        "ListenBrainz"
+                    } else {
+                        "Last.fm"
+                    };
+                    (target.clone(), service.to_owned(), String::new())
                 }
             };
             let new = NewWant {

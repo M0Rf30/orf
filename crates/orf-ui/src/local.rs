@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
@@ -27,10 +27,10 @@ use tokio::task::AbortHandle;
 use crate::backend::Backend;
 use crate::log::{LogHub, now_ms};
 use crate::model::{
-    AutomationPrefs, Buddy, Clear, Command, Conn, Dir, Event, ImportSource, Interests, Level,
-    Lists, LogLine, Notice, NoticeKind, Player, Presence, PrivateMessage, Profile, Recommendations,
-    RoomChange, RoomEntry, Scored, Settings, ShareRoot, Statistics, StreamRow, Transfer, Wish,
-    XferState,
+    AutomationPrefs, Buddy, Clear, Command, Conn, Dir, Event, ImportSource, Interests, ItemInsight,
+    Level, Lists, LogLine, Notice, NoticeKind, Player, Presence, PrivateMessage, Profile,
+    Recommendations, RoomChange, RoomEntry, Scored, Settings, ShareRoot, Statistics, StreamRow,
+    Transfer, Wish, XferState,
 };
 
 const SEARCH_WINDOW: Duration = Duration::from_secs(25);
@@ -74,6 +74,8 @@ struct Inner {
     state: Mutex<State>,
     /// The running automation; replaced with the engine.
     automation: Mutex<Option<Automation>>,
+    /// The user's scripts. They outlive the engine: each new one is pointed at.
+    scripts: orf_script::Scripts,
 }
 
 /// The streaming side of the engine, made when the first stream is asked for.
@@ -127,8 +129,15 @@ impl LocalBackend {
     ) -> Self {
         let engine = Arc::new(Engine::new(config.clone()));
         let (writer, writes) = tokio_mpsc::unbounded_channel();
-        let inner = Arc::new(Inner {
-            handle,
+        let scripts_dir = config.scripts.dir(
+            config_path
+                .as_deref()
+                .and_then(Path::parent)
+                .unwrap_or_else(|| Path::new(".")),
+        );
+        let scripts_settings = config.scripts.clone();
+        let inner = Arc::new_cyclic(|this| Inner {
+            handle: handle.clone(),
             writer,
             config_path,
             log,
@@ -140,8 +149,24 @@ impl LocalBackend {
                 ..State::default()
             }),
             automation: Mutex::new(None),
+            scripts: orf_script::Scripts::new(
+                Arc::new(LocalScriptHost(this.clone())),
+                &scripts_settings,
+                scripts_dir,
+            ),
         });
-        inner.spawn_pump(engine);
+        inner.spawn_pump(engine.clone());
+        {
+            // Pointed at the engine now, so that a replacement right after cannot be overtaken
+            // by the load of the scripts.
+            let _runtime = handle.enter();
+            inner.scripts.attach(engine.subscribe());
+        }
+        let task = inner.clone();
+        inner.handle.spawn(async move {
+            let scripts = task.scripts.reload().await;
+            task.emit(Event::Scripts(Ok(scripts)));
+        });
         // One pump for every subscriber: each line goes out once, however many windows listen.
         let (_, mut live) = inner.log.subscribe();
         let pump = inner.clone();
@@ -341,6 +366,7 @@ impl Inner {
         };
         let _ = tx.unbounded_send(Event::Conn(conn));
         let _ = tx.unbounded_send(Event::Settings(Box::new(settings)));
+        let _ = tx.unbounded_send(Event::Scripts(Ok(self.scripts.list())));
         let _ = tx.unbounded_send(Event::Transfers(transfers));
         let _ = tx.unbounded_send(Event::UploadsPaused(paused));
         let _ = tx.unbounded_send(Event::Streams(lock(&self.state).stream_rows.clone()));
@@ -1201,6 +1227,7 @@ impl Inner {
                     .await
                     .map(|r| Recommendations {
                         recommended: scored(r.recommended),
+                        unrecommended: scored(r.unrecommended),
                         global: scored(r.global),
                         similar_users: r
                             .similar_users
@@ -1210,6 +1237,17 @@ impl Inner {
                     })
                     .map_err(|e| e.to_string());
                 self.emit(Event::Recommendations(result));
+            }
+            Command::ItemInsight { item } => {
+                let result = engine
+                    .item_insight(&item, PROFILE_TIMEOUT)
+                    .await
+                    .map(|r| ItemInsight {
+                        recommendations: scored(r.recommendations),
+                        users: r.users,
+                    })
+                    .map_err(|e| e.to_string());
+                self.emit(Event::ItemInsight { item, result });
             }
             Command::AddWish { query } => {
                 self.with_store(|store| store.add_wish(&query).map(|_| ()))
@@ -1260,9 +1298,24 @@ impl Inner {
             | Command::RemoveWant { .. }
             | Command::RetryJob { .. }
             | Command::CancelJob { .. }
+            | Command::RemoveJob { .. }
             | Command::SkipCandidate { .. }
             | Command::LoadJob { .. }
             | Command::SearchMusicBrainz { .. }) => self.automation_command(command).await,
+            Command::SetScriptEnabled { name, enabled } => {
+                match self.scripts.set_enabled(&name, enabled).await {
+                    Ok(_) => self.keep_scripts(),
+                    Err(error) => {
+                        self.notice(NoticeKind::Error, "Script not changed", error.to_string())
+                    }
+                }
+                self.emit(Event::Scripts(Ok(self.scripts.list())));
+            }
+            Command::ReloadScripts => {
+                let scripts = self.scripts.reload().await;
+                self.emit(Event::Scripts(Ok(scripts)));
+            }
+            Command::RefreshScripts => self.emit(Event::Scripts(Ok(self.scripts.list()))),
             Command::Resync => {
                 let (tx, mut rx) = unbounded();
                 self.snapshot(&tx);
@@ -1280,6 +1333,20 @@ impl Inner {
 
     fn automation(&self) -> Option<Automation> {
         lock(&self.automation).clone()
+    }
+
+    /// Writes which scripts are on to `orf.toml`, so the next start runs the same ones.
+    fn keep_scripts(&self) {
+        let mut config = lock(&self.state).config.clone();
+        config.scripts.enabled = self.scripts.enabled();
+        let saved = match &self.config_path {
+            Some(path) => import::write_config(path, &config).map_err(|e| e.to_string()),
+            None => Err("there is no place to save the settings".to_owned()),
+        };
+        match saved {
+            Ok(()) => lock(&self.state).config.scripts.enabled = config.scripts.enabled,
+            Err(error) => self.notice(NoticeKind::Error, "Scripts not saved", error),
+        }
     }
 
     /// Starts automation on the engine in place and the settings now in force: the wishlist
@@ -1384,6 +1451,11 @@ impl Inner {
             Command::RetryJob { id } => match automation.retry_job(id).await {
                 Ok(job) => self.emit(Event::Job(convert::job_info(&job, 0, 0))),
                 Err(error) => failed("Could not retry the job", error),
+            },
+            Command::RemoveJob { id } => match automation.remove_job(id).await {
+                // The host announces the removal.
+                Ok(()) => {}
+                Err(error) => failed("Could not remove the job", error),
             },
             Command::CancelJob { id } => match automation.cancel_job(id).await {
                 Ok(job) => self.emit(Event::Job(convert::job_info(&job, 0, 0))),
@@ -1553,6 +1625,10 @@ impl Inner {
             state.stream_rows.clear();
         }
         self.emit(Event::Streams(Vec::new()));
+        {
+            let _runtime = self.handle.enter();
+            self.scripts.attach(engine.subscribe());
+        }
         self.spawn_pump(engine);
         // Automation works through the engine and its store: the new one gets its own.
         if let Some(old) = lock(&self.automation).take() {
@@ -1951,6 +2027,83 @@ fn automation_snapshot(store: &store::Store) -> Vec<Event> {
     vec![Event::Wants(wants), Event::Jobs(jobs)]
 }
 
+/// This process's backend as the [`Host`](orf_script::Host) of the scripts: what they ask for
+/// is done as if the user had asked in the interface.
+struct LocalScriptHost(Weak<Inner>);
+
+impl LocalScriptHost {
+    /// The backend, when it is up and the session is.
+    fn online(&self) -> Result<Arc<Inner>, String> {
+        let inner = self.0.upgrade().ok_or("the application is closing")?;
+        if lock(&inner.state).conn.is_online() {
+            Ok(inner)
+        } else {
+            Err("not connected to Soulseek".to_owned())
+        }
+    }
+
+    fn run(inner: Arc<Inner>, command: Command) {
+        let handle = inner.handle.clone();
+        handle.spawn(async move { inner.run(command).await });
+    }
+}
+
+impl orf_script::Host for LocalScriptHost {
+    fn username(&self) -> Option<String> {
+        let inner = self.0.upgrade()?;
+        lock(&inner.state).config.username.clone()
+    }
+
+    fn send_private_message(&self, user: &str, text: &str) -> Result<(), String> {
+        let inner = self.online()?;
+        if text.trim().is_empty() {
+            return Err("the message must not be blank".to_owned());
+        }
+        let command = Command::SendPrivate {
+            user: user.to_owned(),
+            text: text.to_owned(),
+        };
+        Self::run(inner, command);
+        Ok(())
+    }
+
+    fn say_in_room(&self, room: &str, text: &str) -> Result<(), String> {
+        let inner = self.online()?;
+        inner
+            .engine()
+            .say_in_room(room, text)
+            .map_err(|error| error.to_string())
+    }
+
+    fn search(&self, query: &str) -> Result<(), String> {
+        let inner = self.online()?;
+        if query.trim().is_empty() {
+            return Err("the search text must not be blank".to_owned());
+        }
+        Self::run(
+            inner,
+            Command::Search {
+                query: query.to_owned(),
+            },
+        );
+        Ok(())
+    }
+
+    fn download(&self, user: &str, path: &str, size: u64) -> Result<(), String> {
+        let inner = self.online()?;
+        if path.trim().is_empty() {
+            return Err("the file name must not be blank".to_owned());
+        }
+        let command = Command::Download {
+            user: user.to_owned(),
+            path: path.to_owned(),
+            size,
+        };
+        Self::run(inner, command);
+        Ok(())
+    }
+}
+
 /// This process's engine, as automation sees it: its searches and its transfer list.
 struct LocalHost(Arc<Inner>);
 
@@ -2051,6 +2204,7 @@ impl orf_automation::Host for LocalHost {
         let event = match event {
             Change::Want(want) => Event::Want(convert::want_info(&want)),
             Change::WantRemoved(id) => Event::WantRemoved(id),
+            Change::JobRemoved(id) => Event::JobRemoved(id),
             Change::Job { job, bytes, total } => {
                 let stage = job.stage;
                 let info = convert::job_info(&job, bytes, total);

@@ -8,6 +8,7 @@ Back to the [project README](../README.md).
 - [Daemon and slskd replacement](usage/daemon.md): `orfd`, its APIs, slskd compatibility, auth, integrations and Docker.
 - [Streaming](usage/streaming.md): playing Soulseek files in aulos, rmpd and Subsonic apps.
 - [Automation](usage/automation.md): from a wanted list to a tagged, scanned library.
+- [Scripts](usage/scripts.md): Rhai scripts that react to events, in a sandbox.
 
 ## Configuration
 

@@ -28,6 +28,8 @@ web-time = "1"
 orf-core.workspace = true
 # The pipeline the local engine runs: wants, ranking, verifying, tagging, importing.
 orf-automation.workspace = true
+# The scripts the local engine runs.
+orf-script.workspace = true
 gpui_platform.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros"] }
 dirs.workspace = true

@@ -360,6 +360,18 @@ impl Store {
             > 0)
     }
 
+    /// Deletes the finished jobs that ended before `before`, except the latest job of each
+    /// want (it tells when a failed want is due another try). Returns how many went.
+    pub fn prune_jobs(&self, before: i64) -> StoreResult<usize> {
+        Ok(self.lock().execute(
+            "DELETE FROM automation_jobs \
+             WHERE stage IN ('done', 'failed', 'cancelled') \
+               AND COALESCE(finished_at, updated_at) < ?1 \
+               AND id NOT IN (SELECT MAX(id) FROM automation_jobs GROUP BY want_id)",
+            [before],
+        )?)
+    }
+
     /// Replaces a job's candidates.
     pub fn set_candidates(&self, job_id: i64, candidates: &[CandidateRecord]) -> StoreResult<()> {
         let mut conn = self.lock();
@@ -512,6 +524,37 @@ mod tests {
         assert!(!want.enabled);
         assert_eq!(want.fulfilled_at, Some(20));
         assert_eq!(store.wants().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn old_finished_jobs_go_but_the_latest_of_a_want_and_active_ones_stay() {
+        let store = Store::open_in_memory().unwrap();
+        let one = store
+            .add_want(&new_want(WantKind::Release, "one"))
+            .unwrap()
+            .unwrap();
+        let two = store
+            .add_want(&new_want(WantKind::Release, "two"))
+            .unwrap()
+            .unwrap();
+        let finish = |want: i64, stage: JobStage, at: i64| {
+            let id = store.insert_job(want, at).unwrap();
+            let mut job = store.job(id).unwrap().unwrap();
+            job.stage = stage;
+            job.finished_at = stage.is_final().then_some(at);
+            job.updated_at = at;
+            store.save_job(&job).unwrap();
+            id
+        };
+        let old_failed = finish(one, JobStage::Failed, 100);
+        let latest_of_one = finish(one, JobStage::Failed, 200);
+        let old_done = finish(two, JobStage::Done, 100);
+        let running = finish(two, JobStage::Downloading, 150);
+        assert_eq!(store.prune_jobs(1_000).unwrap(), 2);
+        assert!(store.job(old_failed).unwrap().is_none());
+        assert!(store.job(old_done).unwrap().is_none());
+        assert!(store.job(latest_of_one).unwrap().is_some());
+        assert!(store.job(running).unwrap().is_some());
     }
 
     #[test]

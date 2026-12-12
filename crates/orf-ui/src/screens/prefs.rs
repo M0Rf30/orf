@@ -39,10 +39,11 @@ pub enum Section {
     Daemon,
     Integrations,
     Automation,
+    Scripts,
 }
 
 /// The pages in the order of the list at the left.
-const SECTIONS: [Section; 15] = [
+const SECTIONS: [Section; 16] = [
     Section::Network,
     Section::Shares,
     Section::Downloads,
@@ -58,6 +59,7 @@ const SECTIONS: [Section; 15] = [
     Section::Daemon,
     Section::Integrations,
     Section::Automation,
+    Section::Scripts,
 ];
 
 impl Section {
@@ -78,6 +80,7 @@ impl Section {
             Self::Daemon => t!("pref-daemon"),
             Self::Integrations => t!("pref-integrations"),
             Self::Automation => t!("pref-automation"),
+            Self::Scripts => t!("pref-scripts"),
         }
     }
 
@@ -98,6 +101,7 @@ impl Section {
             Self::Daemon => Icon::Cloud,
             Self::Integrations => Icon::Plug,
             Self::Automation => Icon::Auto,
+            Self::Scripts => Icon::FileText,
         }
     }
 
@@ -105,7 +109,7 @@ impl Section {
     fn groups() -> [(String, &'static [Section]); 3] {
         use Section::{
             Automation, Chats, Daemon, Downloads, Helpers, Ignore, Integrations, Logging, Network,
-            NowPlaying, Profile, Searches, Shares, Ui, Uploads,
+            NowPlaying, Profile, Scripts, Searches, Shares, Ui, Uploads,
         };
         [
             (
@@ -116,7 +120,10 @@ impl Section {
                 ],
             ),
             (t!("pref-group-interface"), &[Ui, Logging, Helpers]),
-            ("orf".to_owned(), &[Daemon, Integrations, Automation]),
+            (
+                "orf".to_owned(),
+                &[Daemon, Integrations, Automation, Scripts],
+            ),
         ]
     }
 }
@@ -149,6 +156,7 @@ pub struct PrefsScreen {
     remote_url: InputField,
     remote_key: SecretField,
     pub(super) automation: AutomationForm,
+    pub(crate) scripts: super::scripts_prefs::ScriptsView,
     /// What the last save answered.
     saved: Option<Result<(), String>>,
 }
@@ -188,6 +196,7 @@ impl PrefsScreen {
             remote_url: InputField::new(cx),
             remote_key: SecretField::new(cx),
             automation: AutomationForm::new(cx),
+            scripts: super::scripts_prefs::ScriptsView::default(),
             saved: None,
         }
     }
@@ -443,6 +452,9 @@ impl OrfApp {
                         .on_click(cx.listener(move |app, _, _, cx| {
                             app.prefs_view.section = section;
                             app.prefs_view.detail = true;
+                            if section == Section::Scripts {
+                                app.send(Command::RefreshScripts);
+                            }
                             cx.notify();
                         })),
                 );
@@ -462,6 +474,7 @@ impl OrfApp {
             Section::Logging => self.pref_logging(&t, cx),
             Section::Daemon => self.pref_daemon(&t, cx),
             Section::Automation => self.pref_automation(&t, cx),
+            Section::Scripts => self.pref_scripts(&t, cx),
             Section::NowPlaying | Section::Helpers | Section::Integrations => {
                 self.pref_later(section, &t)
             }

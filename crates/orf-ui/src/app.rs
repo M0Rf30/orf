@@ -639,6 +639,7 @@ impl OrfApp {
                     self.notify(notice, cx);
                 }
             }
+            Event::JobRemoved(id) => self.automation.remove_job(id),
             Event::JobDetail(detail) => self.automation.set_detail(detail),
             Event::Candidates { job_id, candidates } => {
                 self.automation.set_candidates(job_id, candidates);
@@ -650,8 +651,10 @@ impl OrfApp {
             } => self.automation.set_hits(kind, &query, result),
             Event::AutomationStatus(status) => self.automation.status = Some(status),
             Event::AutomationError(error) => self.automation.set_error(error),
+            Event::Scripts(result) => self.prefs_view.scripts.set(result),
             Event::Interests(interests) => self.interests.on_interests(interests),
             Event::Recommendations(result) => self.interests.on_recommendations(result),
+            Event::ItemInsight { item, result } => self.interests.on_item_insight(item, result),
             Event::Settings(settings) => {
                 if !self.scale_pinned && settings.ui_scale != self.scale {
                     self.scale = settings.ui_scale;

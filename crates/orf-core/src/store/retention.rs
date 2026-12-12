@@ -14,7 +14,7 @@ fn cutoff(now: i64, days: u32) -> Option<i64> {
 }
 
 impl Store {
-    /// Deletes searches, finished transfers, messages and events older than `settings` keep, as
+    /// Deletes searches, finished transfers, messages, events and finished automation jobs older than `settings` keep, as
     /// of `now`. A setting of 0 keeps that kind forever. Returns how many rows went.
     pub fn sweep_retention(&self, settings: &RetentionSettings, now: i64) -> StoreResult<usize> {
         let mut removed = 0;
@@ -35,6 +35,9 @@ impl Store {
         }
         if let Some(before) = cutoff(now, settings.events_days) {
             removed += self.prune_events(Some(before), None)?;
+        }
+        if let Some(before) = cutoff(now, settings.jobs_days) {
+            removed += self.prune_jobs(before)?;
         }
         Ok(removed)
     }
@@ -58,6 +61,7 @@ mod tests {
             transfers_days: 0,
             messages_days: 0,
             events_days: 0,
+            jobs_days: 0,
         };
         assert_eq!(store.sweep_retention(&none, now).unwrap(), 0);
         let events = RetentionSettings {

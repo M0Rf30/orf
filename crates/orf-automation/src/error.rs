@@ -15,6 +15,9 @@ pub enum Error {
     /// MusicBrainz could not be asked, or did not know the release or artist.
     #[error("MusicBrainz: {0}")]
     MusicBrainz(String),
+    /// ListenBrainz or Last.fm could not be asked, or did not know the user.
+    #[error("{0}")]
+    Service(String),
     #[error(transparent)]
     Store(#[from] StoreError),
     /// A blocking task died.

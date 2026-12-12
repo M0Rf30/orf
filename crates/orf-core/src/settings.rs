@@ -122,6 +122,8 @@ pub struct RetentionSettings {
     pub transfers_days: u32,
     pub messages_days: u32,
     pub events_days: u32,
+    /// Finished automation jobs (the latest job of each want is kept).
+    pub jobs_days: u32,
 }
 
 /// Chat rooms (`[rooms]`).
@@ -189,6 +191,10 @@ pub struct AutomationSettings {
     pub retry_hours: u64,
     /// Decodes every downloaded file to the end, to catch truncated or corrupt ones.
     pub verify_decode: bool,
+    /// Looks at the spectrum of every lossless file (FLAC, WAV, …) for the sharp cut-off a
+    /// lossy encoder leaves, and fails a folder whose files are lossy audio in a lossless
+    /// container. Needs the decode, which it then does whatever `verify_decode` says.
+    pub verify_spectrum: bool,
     /// AcoustID application key; empty skips the fingerprint check.
     pub acoustid_key: String,
     /// Embeds the release's front cover in the files and writes `cover.jpg` next to them.
@@ -200,6 +206,17 @@ pub struct AutomationSettings {
     /// The primary types of a followed artist's release groups that become wants
     /// (MusicBrainz names, lowercase: `album`, `ep`, `single`, …).
     pub artist_release_types: Vec<String>,
+    /// Hours between two checks of a followed ListenBrainz or Last.fm user for new loved
+    /// tracks.
+    pub loved_check_hours: u64,
+    /// How many of a followed user's newest loved tracks each check looks at.
+    pub loved_limit: u32,
+    /// `scheme://host[:port]` of the ListenBrainz API.
+    pub listenbrainz_url: String,
+    /// The address of the Last.fm API (`…/2.0/`).
+    pub lastfm_url: String,
+    /// A Last.fm API key; without one a followed Last.fm user cannot be checked.
+    pub lastfm_api_key: String,
     /// MPD or rmpd servers told `update <dir>` after an import.
     pub mpd: Vec<MpdTarget>,
     /// OpenSubsonic servers (Navidrome, …) told `startScan` after an import.
@@ -209,6 +226,49 @@ pub struct AutomationSettings {
 /// The default naming script: `Artist/Album (Year)/01 Title`, with the disc in front of the
 /// track number on releases with more than one disc.
 pub const DEFAULT_NAMING: &str = "$if2(%albumartist%,%artist%)/%album%$if(%date%, \\($left(%date%,4)\\))/$if($gt(%totaldiscs%,1),%discnumber%-,)$num(%tracknumber%,2) %title%";
+
+/// A ready-made naming script the Automation preferences offer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NamingPreset {
+    /// What the picker shows.
+    pub name: &'static str,
+    /// The script, in tagcore's Picard syntax, on one line.
+    pub script: &'static str,
+}
+
+/// The built-in naming scripts: Picard's three presets (as Picard saves them, with their line
+/// breaks left out, which Picard ignores) and common layouts of other tools. `%_multiartist%`
+/// is set on releases whose tracks have different artists.
+pub const NAMING_PRESETS: &[NamingPreset] = &[
+    NamingPreset {
+        name: "Picard Preset 1",
+        script: "$if2(%albumartist%,%artist%)/$if(%albumartist%,%album%/,)$if($gt(%totaldiscs%,1),$if($gt(%totaldiscs%,9),$num(%discnumber%,2),%discnumber%)-,)$if($and(%albumartist%,%tracknumber%),$num(%tracknumber%,2) ,)$if(%_multiartist%,%artist% - ,)%title%",
+    },
+    NamingPreset {
+        name: "Picard Preset 2",
+        script: "%albumartist%/%album%/%tracknumber%. %title%",
+    },
+    NamingPreset {
+        name: "Picard Preset 3",
+        script: "$if2(%albumartist%,%artist%)/$if(%albumartist%,%album%/,)$if($gt(%totaldiscs%,1),%discnumber%-,)$if($and(%albumartist%,%tracknumber%),$num(%tracknumber%,2) ,)$if(%_multiartist%,%artist% - ,)%title%",
+    },
+    NamingPreset {
+        name: "Artist/Album (Year)/[Disc-]NN Title (orf default)",
+        script: DEFAULT_NAMING,
+    },
+    NamingPreset {
+        name: "Artist/Year - Album/[Disc-]NN - Title",
+        script: "$if2(%albumartist%,%artist%)/$if(%date%,$left(%date%,4) - ,)%album%/$if($gt(%totaldiscs%,1),%discnumber%-,)$num(%tracknumber%,2) - %title%",
+    },
+    NamingPreset {
+        name: "beets default (Compilations/)",
+        script: "$if(%_multiartist%,Compilations,$if2(%albumartist%,%artist%))/%album%/$if($gt(%totaldiscs%,1),%discnumber%-,)$num(%tracknumber%,2) %title%",
+    },
+    NamingPreset {
+        name: "Plex / Navidrome / Lidarr (Disc N folders)",
+        script: "$if2(%albumartist%,%artist%)/%album%$if(%date%, \\($left(%date%,4)\\))/$if($gt(%totaldiscs%,1),Disc %discnumber%/,)$num(%tracknumber%,2) - $if(%_multiartist%,%artist% - ,)%title%",
+    },
+];
 
 impl Default for AutomationSettings {
     fn default() -> Self {
@@ -231,11 +291,17 @@ impl Default for AutomationSettings {
             stall_minutes: 30,
             retry_hours: 24,
             verify_decode: true,
+            verify_spectrum: true,
             acoustid_key: String::new(),
             cover_art: true,
             musicbrainz_url: "https://musicbrainz.org".to_owned(),
             artist_check_hours: 24,
             artist_release_types: vec!["album".to_owned(), "ep".to_owned()],
+            loved_check_hours: 24,
+            loved_limit: 100,
+            listenbrainz_url: "https://api.listenbrainz.org".to_owned(),
+            lastfm_url: "https://ws.audioscrobbler.com/2.0/".to_owned(),
+            lastfm_api_key: String::new(),
             mpd: Vec::new(),
             opensubsonic: Vec::new(),
         }
@@ -292,6 +358,7 @@ impl std::fmt::Debug for AutomationSettings {
             .field("stall_minutes", &self.stall_minutes)
             .field("retry_hours", &self.retry_hours)
             .field("verify_decode", &self.verify_decode)
+            .field("verify_spectrum", &self.verify_spectrum)
             .field(
                 "acoustid_key",
                 &(!self.acoustid_key.is_empty()).then_some("<redacted>"),
@@ -300,6 +367,14 @@ impl std::fmt::Debug for AutomationSettings {
             .field("musicbrainz_url", &self.musicbrainz_url)
             .field("artist_check_hours", &self.artist_check_hours)
             .field("artist_release_types", &self.artist_release_types)
+            .field("loved_check_hours", &self.loved_check_hours)
+            .field("loved_limit", &self.loved_limit)
+            .field("listenbrainz_url", &self.listenbrainz_url)
+            .field("lastfm_url", &self.lastfm_url)
+            .field(
+                "lastfm_api_key",
+                &(!self.lastfm_api_key.is_empty()).then_some("<redacted>"),
+            )
             .field("mpd", &self.mpd)
             .field("opensubsonic", &self.opensubsonic)
             .finish()
@@ -371,8 +446,199 @@ impl std::fmt::Debug for SubsonicTarget {
     }
 }
 
+/// The script runtime (`[scripts]`): sandboxed Rhai scripts that react to events. The engine never
+/// reads it; `orf-script` does.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ScriptSettings {
+    /// Where the `*.rhai` files are; a `scripts` folder next to `orf.toml` when absent.
+    pub dir: Option<PathBuf>,
+    /// The file names (`auto-reply.rhai`) of the scripts that run. A script that is not listed is
+    /// found but stays off.
+    pub enabled: Vec<String>,
+    /// How long one run of a script (loading it, or one event handler) may take, in
+    /// milliseconds, before it is interrupted.
+    pub timeout_ms: u64,
+    /// How much memory one script may use, in MiB.
+    pub memory_limit_mb: u32,
+    /// How many actions (messages, searches, downloads) one script may start in a minute.
+    pub actions_per_minute: u32,
+}
+
+impl Default for ScriptSettings {
+    fn default() -> Self {
+        Self {
+            dir: None,
+            enabled: Vec::new(),
+            timeout_ms: 1000,
+            memory_limit_mb: 32,
+            actions_per_minute: 60,
+        }
+    }
+}
+
+impl ScriptSettings {
+    /// The `timeout_ms` values `orf.toml` may hold.
+    pub const TIMEOUT_RANGE_MS: std::ops::RangeInclusive<u64> = 10..=60_000;
+    /// The `memory_limit_mb` values `orf.toml` may hold.
+    pub const MEMORY_RANGE_MB: std::ops::RangeInclusive<u32> = 1..=1024;
+
+    /// Where the scripts are, given the folder of `orf.toml`.
+    #[must_use]
+    pub fn dir(&self, config_dir: &std::path::Path) -> PathBuf {
+        self.dir
+            .clone()
+            .unwrap_or_else(|| config_dir.join("scripts"))
+    }
+
+    /// Whether the file `name` is switched on.
+    #[must_use]
+    pub fn is_enabled(&self, name: &str) -> bool {
+        self.enabled.iter().any(|enabled| enabled == name)
+    }
+
+    /// Switches `name` on or off, keeping the list free of duplicates.
+    pub fn set_enabled(&mut self, name: &str, on: bool) {
+        self.enabled.retain(|enabled| enabled != name);
+        if on {
+            self.enabled.push(name.to_owned());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
+    use tagcore::Metadata;
+    use tagcore::naming::Script;
+
+    fn release(pairs: &[(&str, &str)]) -> Metadata {
+        let mut metadata = Metadata::new();
+        for (key, value) in pairs {
+            metadata.set(key, *value);
+        }
+        metadata
+    }
+
+    fn named(preset: usize, metadata: &Metadata) -> PathBuf {
+        let preset = NAMING_PRESETS.get(preset).unwrap();
+        Script::parse(preset.script).unwrap().render(metadata)
+    }
+
+    fn single() -> Metadata {
+        release(&[
+            ("albumartist", "Radiohead"),
+            ("artist", "Radiohead"),
+            ("album", "OK Computer"),
+            ("date", "1997-05-21"),
+            ("tracknumber", "7"),
+            ("discnumber", "1"),
+            ("totaldiscs", "1"),
+            ("title", "Lucky"),
+        ])
+    }
+
+    fn box_set(discs: &str) -> Metadata {
+        release(&[
+            ("albumartist", "Artist"),
+            ("artist", "Artist"),
+            ("album", "Box"),
+            ("date", "2001"),
+            ("tracknumber", "7"),
+            ("discnumber", "3"),
+            ("totaldiscs", discs),
+            ("title", "Song"),
+        ])
+    }
+
+    fn various() -> Metadata {
+        release(&[
+            ("albumartist", "Various Artists"),
+            ("artist", "Some Band"),
+            ("album", "Hits"),
+            ("date", "1999"),
+            ("tracknumber", "4"),
+            ("discnumber", "1"),
+            ("totaldiscs", "1"),
+            ("title", "Song"),
+            ("~multiartist", "1"),
+        ])
+    }
+
+    #[test]
+    fn every_preset_parses_and_the_default_is_one() {
+        for preset in NAMING_PRESETS {
+            Script::parse(preset.script).unwrap_or_else(|e| panic!("{}: {e}", preset.name));
+        }
+        assert!(NAMING_PRESETS.iter().any(|p| p.script == DEFAULT_NAMING));
+    }
+
+    #[test]
+    fn presets_name_a_single_artist_release() {
+        let expected = [
+            "Radiohead/OK Computer/07 Lucky",
+            "Radiohead/OK Computer/7. Lucky",
+            "Radiohead/OK Computer/07 Lucky",
+            "Radiohead/OK Computer (1997)/07 Lucky",
+            "Radiohead/1997 - OK Computer/07 - Lucky",
+            "Radiohead/OK Computer/07 Lucky",
+            "Radiohead/OK Computer (1997)/07 - Lucky",
+        ];
+        for (index, want) in expected.iter().enumerate() {
+            let preset = NAMING_PRESETS.get(index).unwrap().name;
+            assert_eq!(named(index, &single()), PathBuf::from(want), "{preset}");
+        }
+    }
+
+    #[test]
+    fn presets_name_a_multi_disc_release() {
+        // Disc 3, track 7: of two discs, and of twelve.
+        let two = [
+            "Artist/Box/3-07 Song",
+            "Artist/Box/7. Song",
+            "Artist/Box/3-07 Song",
+            "Artist/Box (2001)/3-07 Song",
+            "Artist/2001 - Box/3-07 - Song",
+            "Artist/Box/3-07 Song",
+            "Artist/Box (2001)/Disc 3/07 - Song",
+        ];
+        for (index, want) in two.iter().enumerate() {
+            let preset = NAMING_PRESETS.get(index).unwrap().name;
+            assert_eq!(named(index, &box_set("2")), PathBuf::from(want), "{preset}");
+        }
+        // Only Picard's Preset 1 pads the disc number from ten discs on.
+        assert_eq!(
+            named(0, &box_set("12")),
+            PathBuf::from("Artist/Box/03-07 Song")
+        );
+        assert_eq!(
+            named(0, &box_set("9")),
+            PathBuf::from("Artist/Box/3-07 Song")
+        );
+        assert_eq!(
+            named(2, &box_set("12")),
+            PathBuf::from("Artist/Box/3-07 Song")
+        );
+    }
+
+    #[test]
+    fn presets_name_a_various_artists_release() {
+        let expected = [
+            "Various Artists/Hits/04 Some Band - Song",
+            "Various Artists/Hits/4. Song",
+            "Various Artists/Hits/04 Some Band - Song",
+            "Various Artists/Hits (1999)/04 Song",
+            "Various Artists/1999 - Hits/04 - Song",
+            "Compilations/Hits/04 Song",
+            "Various Artists/Hits (1999)/04 - Some Band - Song",
+        ];
+        for (index, want) in expected.iter().enumerate() {
+            let preset = NAMING_PRESETS.get(index).unwrap().name;
+            assert_eq!(named(index, &various()), PathBuf::from(want), "{preset}");
+        }
+    }
+
     use super::*;
 
     #[test]

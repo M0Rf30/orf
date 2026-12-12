@@ -13,9 +13,9 @@
 //! | `download_dir`  | `ORF_DOWNLOAD_DIR`  | `<XDG downloads>/orf`  |
 //!
 //! Beyond those, `orf.toml` has the tables `[profile]`, `[downloads]`, `[streaming]`, `[search]`, `[retention]`,
-//! `[rooms]`, `[shares]`, `[uploads]`, `[network]`, `[ui]` and `[automation]` (see `docs/configuration/settings-and-migration.md`),
+//! `[rooms]`, `[shares]`, `[uploads]`, `[network]`, `[ui]`, `[automation]` and `[scripts]` (see `docs/configuration/settings-and-migration.md`),
 //! and a few more variables: `ORF_DATABASE`, `ORF_SHARED_DIRS` (a `:`-separated list), `ORF_UPLOAD_SLOTS`,
-//! `ORF_UPLOAD_SPEED_LIMIT`, `ORF_DOWNLOAD_SPEED_LIMIT`, `ORF_UPNP` and `ORF_PORT_CHECK`.
+//! `ORF_UPLOAD_SPEED_LIMIT`, `ORF_DOWNLOAD_SPEED_LIMIT`, `ORF_UPNP`, `ORF_PORT_CHECK` and `ORF_ACCEPT_CHILDREN`.
 //!
 //! `ORF_CONFIG` names a different file. A password set in the environment replaces the file's
 //! password and password file; there is no keyring yet.
@@ -29,7 +29,7 @@ use crate::error::ConfigError;
 use crate::nat::NatSettings;
 use crate::settings::{
     AutomationSettings, DownloadSettings, ProfileSettings, RetentionSettings, RoomSettings,
-    SearchSettings, StreamSettings, UiSettings,
+    ScriptSettings, SearchSettings, StreamSettings, UiSettings,
 };
 use crate::shares::{ShareRootConfig, ShareSettings};
 use crate::uploads::UploadSettings;
@@ -64,6 +64,7 @@ pub struct Config {
     pub network: NatSettings,
     pub ui: UiSettings,
     pub automation: AutomationSettings,
+    pub scripts: ScriptSettings,
 }
 
 impl Default for Config {
@@ -89,6 +90,7 @@ impl Default for Config {
             network: NatSettings::default(),
             ui: UiSettings::default(),
             automation: AutomationSettings::default(),
+            scripts: ScriptSettings::default(),
         }
     }
 }
@@ -115,6 +117,7 @@ impl fmt::Debug for Config {
             .field("network", &self.network)
             .field("ui", &self.ui)
             .field("automation", &self.automation)
+            .field("scripts", &self.scripts)
             .finish()
     }
 }
@@ -237,6 +240,9 @@ impl Config {
         if let Some(value) = env("ORF_PORT_CHECK") {
             config.network.port_check = flag("network.port_check", &value)?;
         }
+        if let Some(value) = env("ORF_ACCEPT_CHILDREN") {
+            config.network.accept_children = flag("network.accept_children", &value)?;
+        }
         config.server_address()?;
         config.validate()?;
         Ok(config)
@@ -284,6 +290,14 @@ impl Config {
                 "no audio format is accepted".to_owned(),
             ));
         }
+        for (key, url) in [
+            ("automation.listenbrainz_url", &automation.listenbrainz_url),
+            ("automation.lastfm_url", &automation.lastfm_url),
+        ] {
+            if url.trim().is_empty() {
+                return Err(invalid(key, "the address is empty".to_owned()));
+            }
+        }
         if automation
             .mpd
             .iter()
@@ -302,6 +316,29 @@ impl Config {
             return Err(invalid(
                 "automation.opensubsonic",
                 "an OpenSubsonic server has no URL".to_owned(),
+            ));
+        }
+        let scripts = &self.scripts;
+        if !ScriptSettings::TIMEOUT_RANGE_MS.contains(&scripts.timeout_ms) {
+            return Err(invalid(
+                "scripts.timeout_ms",
+                format!(
+                    "{} is outside {} to {} milliseconds",
+                    scripts.timeout_ms,
+                    ScriptSettings::TIMEOUT_RANGE_MS.start(),
+                    ScriptSettings::TIMEOUT_RANGE_MS.end()
+                ),
+            ));
+        }
+        if !ScriptSettings::MEMORY_RANGE_MB.contains(&scripts.memory_limit_mb) {
+            return Err(invalid(
+                "scripts.memory_limit_mb",
+                format!(
+                    "{} is outside {} to {} MiB",
+                    scripts.memory_limit_mb,
+                    ScriptSettings::MEMORY_RANGE_MB.start(),
+                    ScriptSettings::MEMORY_RANGE_MB.end()
+                ),
             ));
         }
         if let Some(root) = self
@@ -606,6 +643,7 @@ mod tests {
             [network]
             upnp = false
             port_check = true
+            accept_children = false
         "#;
         let config = Config::from_sources(Some(file), &env(&[])).unwrap();
         assert_eq!(
@@ -631,6 +669,8 @@ mod tests {
         );
         assert_eq!(config.uploads.groups["pals"].priority, Some(10));
         assert!(!config.network.upnp && config.network.nat_pmp && config.network.port_check);
+        assert!(!config.network.accept_children);
+        assert!(Config::default().network.accept_children);
     }
 
     #[test]
@@ -644,6 +684,7 @@ mod tests {
                 ("ORF_DOWNLOAD_SPEED_LIMIT", "1000"),
                 ("ORF_UPNP", "off"),
                 ("ORF_PORT_CHECK", "Yes"),
+                ("ORF_ACCEPT_CHILDREN", "no"),
                 ("ORF_DATABASE", "/data/orf.db"),
             ]),
         )
@@ -653,6 +694,7 @@ mod tests {
         assert_eq!((config.uploads.slots, config.uploads.speed_limit), (4, 250));
         assert_eq!(config.downloads.speed_limit, 1000);
         assert!(!config.network.upnp && config.network.port_check);
+        assert!(!config.network.accept_children);
         assert_eq!(config.database_path(), Some(PathBuf::from("/data/orf.db")));
     }
 
@@ -722,5 +764,35 @@ mod tests {
         );
         let back = Config::from_sources(Some(&text), &env(&[])).unwrap();
         assert_eq!(back, config);
+    }
+    #[test]
+    fn scripts_are_off_until_listed_and_their_limits_are_checked() {
+        let config = Config::from_sources(None, &env(&[])).unwrap();
+        assert!(config.scripts.enabled.is_empty());
+        assert_eq!(
+            config.scripts.dir(std::path::Path::new("/etc/orf")),
+            std::path::PathBuf::from("/etc/orf/scripts")
+        );
+
+        let file =
+            "[scripts]\nenabled = [\"auto-reply.rhai\"]\ndir = \"/srv/js\"\ntimeout_ms = 250\n";
+        let config = Config::from_sources(Some(file), &env(&[])).unwrap();
+        assert!(config.scripts.is_enabled("auto-reply.rhai"));
+        assert!(!config.scripts.is_enabled("other.rhai"));
+        assert_eq!(
+            config.scripts.dir(std::path::Path::new("/etc/orf")),
+            std::path::PathBuf::from("/srv/js")
+        );
+
+        for file in [
+            "[scripts]\ntimeout_ms = 1\n",
+            "[scripts]\nmemory_limit_mb = 0\n",
+        ] {
+            let error = Config::from_sources(Some(file), &env(&[])).unwrap_err();
+            assert!(
+                matches!(error, ConfigError::Invalid { key, .. } if key.starts_with("scripts.")),
+                "{file}: {error}"
+            );
+        }
     }
 }

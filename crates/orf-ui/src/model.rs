@@ -5,8 +5,8 @@
 //! process (`LocalBackend`) or elsewhere (a remote backend).
 
 use orf_api::v1::{
-    AutomationStatus, CandidateInfo, JobDetail, JobInfo, MusicBrainzHit, StreamInfo, WantInfo,
-    WantKind,
+    AutomationStatus, CandidateInfo, JobDetail, JobInfo, MusicBrainzHit, ScriptInfo, StreamInfo,
+    WantInfo, WantKind,
 };
 use orf_api::{SearchResponse, SharedListing};
 use serde::{Deserialize, Serialize};
@@ -262,9 +262,17 @@ pub struct Scored {
 #[derive(Clone, Debug, Default)]
 pub struct Recommendations {
     pub recommended: Vec<Scored>,
+    pub unrecommended: Vec<Scored>,
     pub global: Vec<Scored>,
     /// (user, weight)
     pub similar_users: Vec<(String, u32)>,
+}
+
+/// What the server knows about one item: related items and the users who like it.
+#[derive(Clone, Debug, Default)]
+pub struct ItemInsight {
+    pub recommendations: Vec<Scored>,
+    pub users: Vec<String>,
 }
 
 /// A public room in the room list.
@@ -418,11 +426,17 @@ pub struct AutomationPrefs {
     pub stall_minutes: u64,
     pub retry_hours: u64,
     pub verify_decode: bool,
+    pub verify_spectrum: bool,
     pub acoustid_key: String,
     pub cover_art: bool,
     pub musicbrainz_url: String,
     pub artist_check_hours: u64,
     pub artist_release_types: Vec<String>,
+    pub loved_check_hours: u64,
+    pub loved_limit: u32,
+    pub listenbrainz_url: String,
+    pub lastfm_url: String,
+    pub lastfm_api_key: String,
     pub mpd: Vec<MpdPrefs>,
     pub opensubsonic: Vec<SubsonicPrefs>,
 }
@@ -452,11 +466,17 @@ impl Default for AutomationPrefs {
             stall_minutes: 30,
             retry_hours: 24,
             verify_decode: true,
+            verify_spectrum: true,
             acoustid_key: String::new(),
             cover_art: true,
             musicbrainz_url: "https://musicbrainz.org".to_owned(),
             artist_check_hours: 24,
             artist_release_types: vec!["album".to_owned(), "ep".to_owned()],
+            loved_check_hours: 24,
+            loved_limit: 100,
+            listenbrainz_url: "https://api.listenbrainz.org".to_owned(),
+            lastfm_url: "https://ws.audioscrobbler.com/2.0/".to_owned(),
+            lastfm_api_key: String::new(),
             mpd: Vec::new(),
             opensubsonic: Vec::new(),
         }
@@ -601,6 +621,10 @@ pub enum Event {
     Wishlist(Vec<Wish>),
     Interests(Interests),
     Recommendations(Result<Recommendations, String>),
+    ItemInsight {
+        item: String,
+        result: Result<ItemInsight, String>,
+    },
     Settings(Box<Settings>),
     SettingsSaved(Result<(), String>),
     Port(PortReport),
@@ -616,6 +640,8 @@ pub enum Event {
     Jobs(Vec<JobInfo>),
     /// A job was created or moved on.
     Job(JobInfo),
+    /// A job was deleted from the history.
+    JobRemoved(i64),
     /// One job with its candidates, as asked with [`Command::LoadJob`].
     JobDetail(Result<JobDetail, String>),
     /// A job's candidates were ranked again, or one of them changed.
@@ -632,6 +658,9 @@ pub enum Event {
     AutomationStatus(AutomationStatus),
     /// Automation could not be read (a daemon without it, or one that refused).
     AutomationError(String),
+    /// The scripts of the scripts folder and how each stands, as asked with
+    /// [`Command::RefreshScripts`], or why they could not be read.
+    Scripts(Result<Vec<ScriptInfo>, String>),
     /// The daemon no longer accepts the credentials (a remote backend only).
     SignedOut,
 }
@@ -765,6 +794,9 @@ pub enum Command {
         like: bool,
     },
     RefreshRecommendations,
+    ItemInsight {
+        item: String,
+    },
     AddWish {
         query: String,
     },
@@ -790,8 +822,8 @@ pub enum Command {
     Import(ImportSource),
     Rescan,
     RefreshStatistics,
-    /// Wants a release (an MBID), follows an artist (an MBID) or searches a text, with no
-    /// manual step after it.
+    /// Wants a release (an MBID), follows an artist (an MBID) or a ListenBrainz or Last.fm user
+    /// (a user name) or searches a text, with no manual step after it.
     AddWant {
         kind: WantKind,
         target: String,
@@ -810,6 +842,10 @@ pub enum Command {
     CancelJob {
         id: i64,
     },
+    /// Deletes a job that is over from the history.
+    RemoveJob {
+        id: i64,
+    },
     /// Gives up on the candidate a job is downloading and goes on with the next.
     SkipCandidate {
         id: i64,
@@ -823,6 +859,15 @@ pub enum Command {
         kind: WantKind,
         query: String,
     },
+    /// Switches a script on or off; it takes effect at once and is kept in `orf.toml`.
+    SetScriptEnabled {
+        name: String,
+        enabled: bool,
+    },
+    /// Reads the scripts folder again and restarts the scripts that are on.
+    ReloadScripts,
+    /// Asks for the scripts and how each stands.
+    RefreshScripts,
     /// Sends the current snapshot of everything again.
     Resync,
 }

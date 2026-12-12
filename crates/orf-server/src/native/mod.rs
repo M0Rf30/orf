@@ -6,6 +6,7 @@
 
 mod automation;
 mod chat;
+mod scripts;
 mod search;
 mod session;
 mod settings;
@@ -135,6 +136,7 @@ fn routes() -> RouteSet {
             delete(social::remove_interest),
         )
         .add("get", "/recommendations", get(social::recommendations))
+        .add("get", "/recommendations/{item}", get(social::item_related))
         .add("post", "/session/port-check", post(social::port_check))
         .add("get", "/automation/status", get(automation::status))
         .add("get", "/automation/wants", get(automation::wants))
@@ -151,6 +153,11 @@ fn routes() -> RouteSet {
         )
         .add("get", "/automation/jobs", get(automation::jobs))
         .add("get", "/automation/jobs/{id}", get(automation::job))
+        .add(
+            "delete",
+            "/automation/jobs/{id}",
+            delete(automation::remove_job),
+        )
         .add(
             "post",
             "/automation/jobs/{id}/retry",
@@ -172,6 +179,9 @@ fn routes() -> RouteSet {
             "/automation/musicbrainz/artists",
             get(automation::artists),
         )
+        .add("get", "/scripts", get(scripts::list))
+        .add("post", "/scripts/reload", post(scripts::reload))
+        .add("patch", "/scripts/{name}", patch(scripts::set))
         .add("get", "/settings", get(settings::show))
         .add("patch", "/settings", patch(settings::change))
         .add("get", "/events", get(settings::events))

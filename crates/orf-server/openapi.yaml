@@ -1271,6 +1271,25 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /recommendations/{item}:
+    get:
+      operationId: get_item_related
+      summary: "Items related to one item and the users who like it"
+      tags: [interests]
+      parameters:
+        - {name: item, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: "Related items and users"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemRelatedInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
   /recommendations:
     get:
       operationId: get_recommendations
@@ -1440,6 +1459,20 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ApiErrorBody'}
+    delete:
+      operationId: delete_automation_jobs_id
+      summary: "Delete a finished job from the history"
+      tags: [automation]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      responses:
+        '204':
+          description: "Deleted. 400 while the job is active, or when it is the last try of an enabled want that is not in the library (turn the want off or remove it instead)."
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
   /automation/jobs/{id}/retry:
     post:
       operationId: post_automation_jobs_id_retry
@@ -1532,6 +1565,67 @@ paths:
               schema:
                 type: array
                 items: {$ref: '#/components/schemas/MusicBrainzHit'}
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /scripts:
+    get:
+      operationId: get_scripts
+      summary: "The scripts of the scripts folder and how each stands"
+      tags: [scripts]
+      responses:
+        '200':
+          description: "Every *.rhai file of the scripts folder, by name"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/ScriptInfo'}
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /scripts/reload:
+    post:
+      operationId: post_scripts_reload
+      summary: "Read the scripts folder again and restart the scripts that are on"
+      tags: [scripts]
+      responses:
+        '200':
+          description: "The scripts after the reload. Needs a login, not an API key."
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/ScriptInfo'}
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /scripts/{name}:
+    patch:
+      operationId: patch_scripts_name
+      summary: "Switch a script on or off; the choice is kept in [scripts] enabled of orf.toml"
+      tags: [scripts]
+      parameters:
+        - {name: name, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScriptPatch'
+      responses:
+        '200':
+          description: "The script, loaded from its file again when it was switched on. 404 when the folder has no such script. Needs a login, not an API key."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScriptInfo'
         default:
           description: "An error"
           content:
@@ -1865,8 +1959,16 @@ components:
       required: [recommended, global, similar_users]
       properties:
         recommended: {type: array, items: {$ref: '#/components/schemas/ScoredItem'}}
+        unrecommended: {type: array, items: {$ref: '#/components/schemas/ScoredItem'}}
         global: {type: array, items: {$ref: '#/components/schemas/ScoredItem'}}
         similar_users: {type: array, items: {$ref: '#/components/schemas/SimilarUser'}}
+    ItemRelatedInfo:
+      type: object
+      required: [item, recommendations, users]
+      properties:
+        item: {type: string}
+        recommendations: {type: array, items: {$ref: '#/components/schemas/ScoredItem'}}
+        users: {type: array, items: {type: string}}
     PortCheck:
       type: object
       required: [ok, via, advice]
@@ -1882,24 +1984,24 @@ components:
       properties:
         id: {type: integer}
         kind: {$ref: '#/components/schemas/WantKind'}
-        target: {type: string, description: "The release or artist MBID; the text of a query want"}
+        target: {type: string, description: "The release or artist MBID; the text of a query want; the user name of a ListenBrainz or Last.fm feed"}
         title: {type: string}
         artist: {type: string}
         date: {type: string, description: "YYYY, YYYY-MM or YYYY-MM-DD; empty when unknown"}
         enabled: {type: boolean}
-        parent_id: {type: integer, nullable: true, description: "The artist want that added this release"}
+        parent_id: {type: integer, nullable: true, description: "The artist or feed want that added this want"}
         added_at: {type: integer}
         checked_at: {type: integer, nullable: true}
         fulfilled_at: {type: integer, nullable: true}
     WantKind:
       type: string
-      enum: [release, artist, query]
+      enum: [release, artist, query, listenbrainz, lastfm]
     AddWant:
       type: object
       required: [kind, target]
       properties:
         kind: {$ref: '#/components/schemas/WantKind'}
-        target: {type: string, description: "A release or artist MBID (or its musicbrainz.org URL); the text of a query want"}
+        target: {type: string, description: "A release or artist MBID (or its musicbrainz.org URL); the text of a query want; the user name of a ListenBrainz or Last.fm feed, whose loved tracks become query wants"}
     WantPatch:
       type: object
       required: [enabled]
@@ -1973,6 +2075,23 @@ components:
         enabled: {type: boolean, description: "Whether [automation] enabled is on"}
         next_search_at: {type: integer, nullable: true, description: "When the global search limit lets the next automation search go out"}
         active_jobs: {type: integer}
+    ScriptInfo:
+      type: object
+      required: [name, enabled, state, events, handled, errors, log]
+      properties:
+        name: {type: string, description: "The file name, which also identifies the script"}
+        enabled: {type: boolean, description: "Whether it is switched on in [scripts] enabled"}
+        state: {type: string, enum: [disabled, running, failed]}
+        error: {type: string, nullable: true, description: "Why it could not be loaded, or what its latest handler failed with"}
+        events: {type: array, items: {type: string}, description: "The events its handlers subscribed to"}
+        handled: {type: integer, description: "Events its handlers ran for since it was loaded"}
+        errors: {type: integer, description: "Handler runs that threw, ran out of time or were dropped since it was loaded"}
+        log: {type: array, items: {type: string}, description: "The latest lines it logged, oldest first"}
+    ScriptPatch:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: {type: boolean}
     MusicBrainzHit:
       type: object
       required: [mbid, title, artist, date, country, format, tracks, score]
@@ -1987,7 +2106,7 @@ components:
         score: {type: integer, minimum: 0, maximum: 100}
     AutomationEvent:
       description: |
-        The ServerEvent frames of automation. They are also raised on the daemon's event bus as `WantAdded`, `AutomationJobUpdated` (every stage change), `AutomationJobCompleted` and `AutomationJobFailed`, for webhooks and scripts.
+        The ServerEvent frames of automation. They are also raised on the daemon's event bus as `WantAdded`, `AutomationJobUpdated` (every stage change), `AutomationJobCompleted`, `AutomationJobFailed` and `AutomationJobCancelled`, for webhooks and scripts.
       oneOf:
         - type: object
           required: [type, want]
@@ -2004,6 +2123,11 @@ components:
           properties:
             type: {type: string, enum: [automation_job]}
             job: {$ref: '#/components/schemas/JobInfo'}
+        - type: object
+          required: [type, id]
+          properties:
+            type: {type: string, enum: [automation_job_removed]}
+            id: {type: integer}
         - type: object
           required: [type, job_id, candidates]
           properties:

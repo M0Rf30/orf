@@ -29,6 +29,7 @@ use tokio::task::AbortHandle;
 
 use crate::error::{Error, Result};
 use crate::event::EngineEvent;
+use crate::relay::RelayGate;
 use crate::uploads::{NetworkFilter, StandardUploadPolicy};
 
 /// How often the thread looks up from the channel to see whether its client is gone, and how
@@ -443,6 +444,8 @@ pub(crate) struct Bridge {
     /// The upload policy: fed users' statistics, and its ledger kept in step with the queue.
     /// None for a session that serves no uploads.
     policy: Option<Arc<StandardUploadPolicy>>,
+    /// Told when an upload ends, so a copy of an agent's file it needed can go.
+    gate: Option<Arc<RelayGate>>,
     generation: u64,
     lost: mpsc::UnboundedSender<(u64, SessionLoss)>,
     /// When the upload ledger was last reconciled with the library's queue.
@@ -465,11 +468,17 @@ impl Bridge {
             shared,
             client,
             policy,
+            gate: None,
             generation,
             lost,
             last_sync: Cell::new(Instant::now()),
             auto_watched: RefCell::default(),
         }
+    }
+
+    pub fn with_gate(mut self, gate: Arc<RelayGate>) -> Self {
+        self.gate = Some(gate);
+        self
     }
 
     pub fn spawn(self, events: Receiver<ClientEvent>) -> std::io::Result<()> {
@@ -553,6 +562,11 @@ impl Bridge {
                         }
                     }
                     _ => self.sync_ledger(),
+                }
+                if info.status.is_terminal()
+                    && let Some(gate) = &self.gate
+                {
+                    gate.finished(&info.username, &info.filename);
                 }
                 shared.emit(EngineEvent::Upload(upload_update(info)));
             }

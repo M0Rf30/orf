@@ -14,6 +14,7 @@ pub mod interests;
 pub mod later;
 pub mod logview;
 pub mod prefs;
+pub mod scripts_prefs;
 pub mod search;
 pub mod selection;
 pub mod shortcuts;

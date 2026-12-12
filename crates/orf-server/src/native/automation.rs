@@ -135,6 +135,14 @@ pub async fn job(
     }))
 }
 
+pub async fn remove_job(
+    State(daemon): State<Arc<Daemon>>,
+    Path(id): Path<i64>,
+) -> NativeResult<StatusCode> {
+    daemon.automation.remove_job(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 pub async fn retry(
     State(daemon): State<Arc<Daemon>>,
     Path(id): Path<i64>,

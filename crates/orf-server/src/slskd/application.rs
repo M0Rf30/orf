@@ -53,13 +53,16 @@ fn count(value: usize) -> u32 {
 
 /// `GET /application`: `slskd.State`.
 pub async fn state(State(daemon): State<Arc<Daemon>>) -> Reply {
-    let (files, folders, scanning) = match daemon.engine.shares().await {
+    let (files, folders, scanning, hosts) = match daemon.engine.shares().await {
         Ok(shares) => (
             count(shares.file_count()),
             count(shares.folder_count()),
             daemon.scanning.load(Ordering::Relaxed),
+            std::iter::once("local".to_owned())
+                .chain(shares.hosts().into_iter().map(|(name, _)| name))
+                .collect::<Vec<_>>(),
         ),
-        Err(_) => (0, 0, false),
+        Err(_) => (0, 0, false, vec!["local".to_owned()]),
     };
     let uploads = daemon
         .db(|store| store.transfers(orf_core::store::Direction::Upload, None))
@@ -83,11 +86,7 @@ pub async fn state(State(daemon): State<Arc<Daemon>>) -> Reply {
             "isAwaitingVpn": false,
         },
         "vpn": {"isReady": false, "isConnected": false},
-        "relay": {
-            "mode": "Controller",
-            "controller": {"state": "Disconnected"},
-            "agents": [],
-        },
+        "relay": daemon.relay.state(daemon.settings.relay.mode),
         "health": {"search": {"incoming": {"latency": 0.0, "queueDepth": 0, "dropRate": 0.0}}},
         "user": {
             "username": daemon.config().username,
@@ -114,7 +113,7 @@ pub async fn state(State(daemon): State<Arc<Daemon>>) -> Reply {
             "faulted": false,
             "cancelled": false,
             "scanProgress": if scanning { 0.0 } else { 1.0 },
-            "hosts": ["local"],
+            "hosts": hosts,
             "directories": folders,
             "files": files,
         },

@@ -98,6 +98,10 @@ pub fn load(env: &dyn Fn(&str) -> Option<String>) -> Result<Loaded, String> {
         }
     }
     settings.apply_env(env).map_err(|error| error.to_string())?;
+    settings
+        .relay
+        .validate(&settings.instance_name)
+        .map_err(|error| error.to_string())?;
     settings.finish();
 
     let paths = Paths {
@@ -155,15 +159,24 @@ pub async fn run(loaded: Loaded, logs: LogBuffer) -> Result<bool, String> {
     let daemon = Daemon::start(engine, settings, paths, logs)
         .await
         .map_err(|error| error.to_string())?;
-    let connecting = tokio::spawn(keep_connecting(daemon.clone()));
+    if let Err(error) = crate::relay::start(&daemon).await {
+        tracing::error!(%error, "the relay could not be started");
+    }
+    // An agent holds files and has no use for Soulseek: its controller is the one that connects.
+    let relay = &daemon.settings.relay;
+    let agent_only = relay.enabled && relay.mode == crate::settings::RelayMode::Agent;
+    let connecting = (!agent_only).then(|| tokio::spawn(keep_connecting(daemon.clone())));
     let signals = daemon.clone();
     tokio::spawn(async move {
         wait_for_signal().await;
         signals.stop.notify_one();
     });
     let served = crate::server::serve(daemon.clone()).await;
-    connecting.abort();
+    if let Some(connecting) = connecting {
+        connecting.abort();
+    }
     daemon.automation.shutdown();
+    daemon.scripts.shutdown();
     daemon.engine.shutdown().await;
     served.map_err(|error| error.to_string())?;
     Ok(daemon.restart.load(Ordering::Relaxed))

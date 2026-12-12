@@ -46,6 +46,7 @@ flowchart LR
 |---|---|---|
 | `orf-core` | The engine: wraps the lib, keeps the state, the store, the share index, upload policy and NAT handling, runs the importers and publishes events. Never depends on a UI crate; CI greps `cargo tree -p orf-core`, as aulos does. | native |
 | `orf-automation` | Wants, ranking, the pipeline, library hooks, webhooks and scripts | native |
+| `orf-script` | The script runtime: sandboxed Rhai scripts that react to engine events. The process supplies a `Host` for what scripts may do; `orfd` and the desktop's local engine each run it. Never depends on a UI crate. | native |
 | `orf-server` | axum 0.8 routes for every [daemon](../usage/daemon.md#routes) path, auth, and the embedded web UI (`rust-embed`) | native |
 | `orf-api` | serde DTOs generated from the OpenAPI spec, plus a typed async client (HTTP and WebSocket). MIT OR Apache-2.0. | native, wasm32 |
 | `orf-ui` | gpui-ce views behind a `Backend` trait. `LocalBackend` runs `orf-core` in-process (native only); `RemoteBackend` goes through `orf-api` (native and wasm32). | native, wasm32 |

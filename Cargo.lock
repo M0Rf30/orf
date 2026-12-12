@@ -1001,6 +1001,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "castaway"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dec551ab6e7578819132c713a93c022a05d60159dc86e7a7050223577484c55a"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
 name = "cbc"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1233,6 +1242,19 @@ checksum = "4975c25ba6a0c525b83d1595ce81a38c8fdfe494c9d54a16d4b5509c57f8dc22"
 dependencies = [
  "bytes",
  "memchr",
+]
+
+[[package]]
+name = "compact_str"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "79fcda08c33bb58b97008b2cdada6622500e949e060f5913361763121abd2416"
+dependencies = [
+ "castaway",
+ "cfg-if",
+ "itoa",
+ "static_assertions",
+ "zmij",
 ]
 
 [[package]]
@@ -4998,6 +5020,9 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+dependencies = [
+ "portable-atomic",
+]
 
 [[package]]
 name = "once_cell_polyfill"
@@ -5184,6 +5209,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "orf-script"
+version = "0.4.1"
+dependencies = [
+ "orf-api",
+ "orf-core",
+ "rhai",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "orf-server"
 version = "0.4.1"
 dependencies = [
@@ -5202,8 +5242,10 @@ dependencies = [
  "orf-api",
  "orf-automation",
  "orf-core",
+ "orf-script",
  "reqwest",
  "rust-embed",
+ "rustls",
  "serde",
  "serde_json",
  "sha1 0.10.7",
@@ -5212,6 +5254,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-tungstenite 0.30.0",
  "toml 0.9.12+spec-1.1.0",
  "tower",
  "tracing",
@@ -5240,6 +5283,7 @@ dependencies = [
  "orf-api",
  "orf-automation",
  "orf-core",
+ "orf-script",
  "rust-embed",
  "serde",
  "serde_json",
@@ -6164,6 +6208,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "rhai"
+version = "1.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c3925b784c0bee6542637e425ed7511a63257bf11b7ecf51ffd845e2d24d9163"
+dependencies = [
+ "ahash",
+ "bitflags 2.13.2",
+ "compact_str",
+ "num-traits",
+ "once_cell",
+ "rhai_codegen",
+ "smallvec",
+ "smartstring",
+ "thin-vec",
+ "web-time",
+]
+
+[[package]]
+name = "rhai_codegen"
+version = "3.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3d9661edb4a4b8145b017582d634c5eb88ff1a5284a5aa701f83a28f0657a826"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "ring"
 version = "0.17.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6797,6 +6870,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
+name = "smartstring"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3fb72c633efbaa2dd666986505016c32c3044395ceaf881518399d2f4127ee29"
+dependencies = [
+ "autocfg",
+ "static_assertions",
+ "version_check",
+]
+
+[[package]]
 name = "smol"
 version = "2.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6856,7 +6940,7 @@ dependencies = [
 [[package]]
 name = "soulseek-rs-lib"
 version = "21.0.0"
-source = "git+https://github.com/M0Rf30/soulseek-rs?branch=orf#e68051e0692fbbefa52793e306f30340088bc581"
+source = "git+https://github.com/M0Rf30/soulseek-rs?branch=orf#5435ffe365a3be08726b40a37cb75bb373ae3449"
 dependencies = [
  "libc",
 ]
@@ -7956,8 +8040,8 @@ dependencies = [
 
 [[package]]
 name = "tagcore"
-version = "0.1.4"
-source = "git+https://github.com/M0Rf30/tagcore?tag=v0.1.4#46118283341283aa0ab05ce8b92292073624c2d8"
+version = "0.1.5"
+source = "git+https://github.com/M0Rf30/tagcore?tag=v0.1.5#3f359bc1a5645e58067754eb36df9f8fcd4dcb62"
 dependencies = [
  "chromaprint-next",
  "image",
@@ -8026,6 +8110,12 @@ checksum = "06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755"
 dependencies = [
  "winapi-util",
 ]
+
+[[package]]
+name = "thin-vec"
+version = "0.2.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d6a4b9ba8738cb4a4f399d37e266becfd475e75eb73425b87a05a2f2039ba63e"
 
 [[package]]
 name = "thiserror"

@@ -106,6 +106,53 @@ fn serve_musicbrainz(mut stream: TcpStream) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// ListenBrainz: "alice" loved two tracks; nobody else exists.
+// ---------------------------------------------------------------------------------------------
+
+/// The origin of the fake ListenBrainz, started on first use.
+static LISTENBRAINZ: LazyLock<String> = LazyLock::new(|| {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            thread::spawn(move || serve_listenbrainz(stream));
+        }
+    });
+    url
+});
+
+fn serve_listenbrainz(mut stream: TcpStream) {
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let mut request = String::new();
+    reader.read_line(&mut request).unwrap();
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+            break;
+        }
+    }
+    let (status, body) = if request.starts_with("GET /1/feedback/user/alice/get-feedback?") {
+        (
+            "200 OK",
+            r#"{"feedback":[
+                {"score":1,"track_metadata":{"artist_name":"Boards of Canada","track_name":"Roygbiv"}},
+                {"score":1,"track_metadata":{"artist_name":"Aphex Twin","track_name":"Xtal"}}
+            ]}"#,
+        )
+    } else {
+        (
+            "404 Not Found",
+            r#"{"code":404,"error":"Cannot find user"}"#,
+        )
+    };
+    let _ = write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
 // MPD: says hello, records every command line and says OK.
 // ---------------------------------------------------------------------------------------------
 
@@ -1241,4 +1288,111 @@ async fn a_followed_artist_gets_its_albums_wanted_and_fetched() {
     assert!(checked.checked_at.is_some());
     // An artist is never searched for itself.
     assert!(env.jobs(artist.id).is_empty());
+}
+
+#[tokio::test]
+async fn a_followed_listenbrainz_user_gets_each_loved_track_wanted() {
+    let env = Env::with(Vec::new(), |settings| {
+        settings.listenbrainz_url = LISTENBRAINZ.clone();
+    });
+    let automation = env.start();
+
+    let feed = automation
+        .add_want(WantKind::ListenBrainz, " alice ")
+        .await
+        .unwrap();
+    assert_eq!(
+        (feed.target.as_str(), feed.artist.as_str()),
+        ("alice", "ListenBrainz")
+    );
+
+    let track = eventually("the loved track to be wanted", || {
+        env.store
+            .want_by_target(WantKind::Query, "Boards of Canada Roygbiv")
+            .unwrap()
+    })
+    .await;
+    assert_eq!(track.parent_id, Some(feed.id));
+    assert_eq!(track.artist, "Boards of Canada");
+    eventually("the second track to be wanted", || {
+        env.store
+            .want_by_target(WantKind::Query, "Aphex Twin Xtal")
+            .unwrap()
+    })
+    .await;
+    eventually("the feed to be checked", || {
+        env.store
+            .want(feed.id)
+            .unwrap()
+            .filter(|feed| feed.checked_at.is_some())
+    })
+    .await;
+    // A feed is never searched for itself, and its tracks are searched as the text they are.
+    assert!(env.jobs(feed.id).is_empty());
+    let job = env.finished(track.id).await;
+    assert_eq!(job.title, "Boards of Canada Roygbiv");
+}
+
+#[tokio::test]
+async fn a_feed_needs_a_user_the_service_knows_and_a_key_where_one_is_required() {
+    let env = Env::with(Vec::new(), |settings| {
+        settings.listenbrainz_url = LISTENBRAINZ.clone();
+        settings.lastfm_url = LISTENBRAINZ.clone();
+    });
+    let automation = env.start();
+    assert!(matches!(
+        automation.add_want(WantKind::ListenBrainz, "nobody").await,
+        Err(Error::Service(_))
+    ));
+    assert!(matches!(
+        automation.add_want(WantKind::ListenBrainz, "  ").await,
+        Err(Error::Invalid(_))
+    ));
+    let Err(Error::Service(message)) = automation.add_want(WantKind::LastFm, "alice").await else {
+        panic!("Last.fm without a key must be refused");
+    };
+    assert!(message.contains("lastfm_api_key"), "{message}");
+    assert!(env.store.wants().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_finished_job_can_be_deleted_unless_it_would_start_its_want_again() {
+    let env = Env::with(Vec::new(), |settings| {
+        settings.queries = vec!["%album%".to_owned()];
+    });
+    let automation = env.start();
+    let want = automation
+        .add_want(WantKind::Release, RELEASE_ID)
+        .await
+        .unwrap();
+    let failed = env.finished(want.id).await;
+    assert_eq!(failed.stage, JobStage::Failed);
+
+    // The last try of a want that is still wanted stays, or a new one would start at once.
+    assert!(matches!(
+        automation.remove_job(failed.id).await,
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(
+        automation.remove_job(failed.id + 1000).await,
+        Err(Error::NotFound(_))
+    ));
+
+    // An older job of the want goes; an active one does not.
+    let retried = automation.retry_job(failed.id).await.unwrap();
+    assert!(matches!(
+        automation.remove_job(retried.id).await,
+        Err(Error::Invalid(_))
+    ));
+    automation.remove_job(failed.id).await.unwrap();
+    assert!(env.store.job(failed.id).unwrap().is_none());
+    assert!(env.host.events().contains(&Event::JobRemoved(failed.id)));
+
+    // With the want off, even its last job can go.
+    automation.set_want_enabled(want.id, false).await.unwrap();
+    let last = env.jobs(want.id);
+    let last = last.first().unwrap();
+    assert!(last.stage.is_final());
+    automation.remove_job(last.id).await.unwrap();
+    assert!(env.jobs(want.id).is_empty());
 }

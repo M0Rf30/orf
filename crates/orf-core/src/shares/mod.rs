@@ -14,6 +14,7 @@
 //!   files.
 
 mod access;
+mod hosts;
 mod incoming;
 mod scan;
 mod table;
@@ -22,6 +23,7 @@ pub mod words;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, RwLock};
 
 use serde::{Deserialize, Serialize};
@@ -30,6 +32,7 @@ use soulseek_rs::{ResolvedFile, SharedFileHit, SharesListing};
 use incoming::IncomingSearches;
 
 pub use access::{AccessLevels, BuddyAccess};
+pub use hosts::{HostUpdate, RemoteLocation};
 pub use scan::{AttributeProbe, ScanFilters, ScanReport, TagcoreProbe};
 pub use table::{ShareTable, TableFile};
 pub use watcher::ShareWatcher;
@@ -151,6 +154,10 @@ pub struct Shares {
     incoming: IncomingSearches,
     roots: RwLock<Vec<ShareRootRow>>,
     table: RwLock<ShareTable>,
+    /// The files of relay agents, which sit in the table beside our own.
+    remote: RwLock<hosts::Remote>,
+    /// Counts the changes to the table, so a watcher of it can tell that something changed.
+    revision: AtomicU64,
     /// One scan at a time.
     scanning: Mutex<()>,
 }
@@ -179,6 +186,8 @@ impl Shares {
             incoming: IncomingSearches::default(),
             roots: RwLock::new(Vec::new()),
             table: RwLock::new(ShareTable::new()),
+            remote: RwLock::new(hosts::Remote::default()),
+            revision: AtomicU64::new(0),
             scanning: Mutex::new(()),
         };
         shares.reload()?;
@@ -225,8 +234,13 @@ impl Shares {
                 table.insert(table_file(root, &row));
             }
         }
+        // The agents' files are not in the store: they are carried over.
+        let mut remote = write(&self.remote);
+        remote.carry_over(&read(&self.table), &mut table);
         *write(&self.table) = table;
         *write(&self.roots) = roots;
+        drop(remote);
+        self.touch();
         Ok(())
     }
 
@@ -281,6 +295,8 @@ impl Shares {
             .map(|rel| virtual_path(&root.name, rel))
             .collect();
         table.remove_paths(virtual_paths.iter().map(String::as_str));
+        drop(table);
+        self.touch();
         Ok(outcome.report)
     }
 

@@ -354,12 +354,9 @@ fn the_routes_served_are_the_routes_slskd_documents() {
         .collect();
     let not_served: Vec<_> = documented.difference(&served).collect();
     let extra: Vec<_> = served.difference(&documented).collect();
-    // The relay (agents and controller) is not part of orf.
-    let relay = |key: &&String| key.contains("/relay/");
-    let unexpected: Vec<_> = not_served.iter().filter(|key| !relay(key)).collect();
     assert!(
-        unexpected.is_empty(),
-        "documented by slskd, not served: {unexpected:?}"
+        not_served.is_empty(),
+        "documented by slskd, not served: {not_served:?}"
     );
     assert!(
         extra.is_empty(),

@@ -136,7 +136,8 @@ pub fn app(daemon: &Arc<Daemon>) -> Router {
         .nest("/api/orf/v1", native::router(daemon))
         .nest("/api/v0", slskd::router(daemon))
         .nest("/rest", subsonic::router(daemon))
-        .merge(stream::router(daemon));
+        .merge(stream::router(daemon))
+        .merge(crate::relay::hub_routes(daemon));
     let metrics_settings = &daemon.settings.metrics;
     if metrics_settings.enabled {
         let url = if metrics_settings.url.starts_with('/') {
