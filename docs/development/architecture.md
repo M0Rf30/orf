@@ -17,7 +17,7 @@ The design is based on these upstream commits (2026-12-08): soulseek-rs `955cc17
 | Streaming | A Range gateway in the daemon, plus an OpenSubsonic facade. Players don't link the Soulseek protocol. | No engine change in aulos; rmpd keeps its permissive licence; the browser build works too. |
 | Library servers | Any number of OpenSubsonic servers (Navidrome, …) get a generic `startScan`; rmpd and MPD get `update`. No server-specific code, and orf builds no OpenSubsonic server of its own. | Keeps orf focused on Soulseek, and works with whatever server holds the library. |
 | Shared range reader | aulos's `HttpRangeReader` moves into playcore under MIT OR Apache-2.0 | One reader for aulos and rmpd, and every rmpd HTTP stream becomes seekable. |
-| Client identity | Reserve an orf client minor version in soulseek-rs issue #12 before the first login | The default `ClientVersion{176,1}` makes a client look like soulseek-rs. |
+| Client identity | orf logs in with client minor 200, from the 200-299 block soulseek-rs reserved for it in issue #12 | The default `ClientVersion{176,1}` makes a client look like soulseek-rs. |
 
 ## Crates
 

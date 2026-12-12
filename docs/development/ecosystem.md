@@ -2,7 +2,7 @@
 
 | Repo | Change |
 |---|---|
-| soulseek-rs (fork) | Every patch in the [fork list](soulseek-rs-fork.md), each sent upstream; client minor version reserved in issue #12 |
+| soulseek-rs (fork) | Every patch in the [fork list](soulseek-rs-fork.md), each sent upstream; client minors 200-299 reserved for orf in issue #12 |
 | playcore | New `range::RangeReader`: aulos's `HttpRangeReader` moved into playcore over a small fetcher trait, plus a hint that skips the end-of-file tag read. New decode-verify helper for [automation](../usage/automation.md). |
 | tagcore | New `naming` module (template → relative path, Picard variable names). Check that `file::AudioProperties` is cheap enough to run on every shared file; if not, add a header-only variant. |
 | rmpd | Seekable HTTP input built on playcore's `RangeReader`; `slsk` input plugin; `soulseek` music source; optional `orf-api` dependency behind a feature |

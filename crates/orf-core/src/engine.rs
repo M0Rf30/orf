@@ -26,13 +26,12 @@ use crate::store::Store;
 /// The version orf reports to the server when it logs in.
 ///
 /// The major is soulseek-rs's own ([`ClientVersion::MAJOR`]), kept until orf has a major of its
-/// own. The minor must be one the project reserves for orf in
-/// <https://github.com/michel/soulseek-rs/issues/12>; 3 is provisional (the library lists 1 and 2
-/// as taken) and has to be confirmed or replaced there before orf logs in to the real network.
-/// This is the only place the number appears.
+/// own. soulseek-rs reserves minors 200-299 for orf
+/// (<https://github.com/michel/soulseek-rs/issues/12>); orf starts at 200 and may use the rest of
+/// the block for its own revisions. This is the only place the number appears.
 pub const CLIENT_VERSION: ClientVersion = ClientVersion {
     major: ClientVersion::MAJOR,
-    minor: 3,
+    minor: 200,
 };
 
 /// How long a browse for a file's size may take.
@@ -962,5 +961,6 @@ mod tests {
         assert_eq!(CLIENT_VERSION.major, ClientVersion::MAJOR);
         assert_ne!(CLIENT_VERSION, ClientVersion::default());
         assert_ne!(CLIENT_VERSION, ClientVersion::REFERENCE_CLIENT);
+        assert!((200..=299).contains(&CLIENT_VERSION.minor));
     }
 }
