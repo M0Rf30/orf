@@ -22,7 +22,7 @@ tracing.workspace = true
 # MusicBrainz, AcoustID and the Cover Art Archive through tagcore's blocking transport;
 # OpenSubsonic `startScan` asynchronously.
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "blocking"] }
-md-5 = "0.10"
+md-5 = "0.11"
 getrandom = "0.4"
 
 [dev-dependencies]

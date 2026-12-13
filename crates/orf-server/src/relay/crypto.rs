@@ -4,7 +4,7 @@
 //! How an agent and its controller prove they share a secret, the way slskd does it: the
 //! credential for a token is `Base62(HMAC-SHA256(PBKDF2(secret, agent name), token))`.
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
 
