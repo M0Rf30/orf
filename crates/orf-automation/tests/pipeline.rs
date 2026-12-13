@@ -1319,7 +1319,7 @@ async fn a_followed_listenbrainz_user_gets_each_loved_track_wanted() {
     .await;
     assert_eq!(track.parent_id, Some(feed.id));
     assert_eq!(track.artist, "Boards of Canada");
-    eventually("the second track to be wanted", || {
+    let second = eventually("the second track to be wanted", || {
         env.store
             .want_by_target(WantKind::Query, "Aphex Twin Xtal")
             .unwrap()
@@ -1334,8 +1334,15 @@ async fn a_followed_listenbrainz_user_gets_each_loved_track_wanted() {
     .await;
     // A feed is never searched for itself, and its tracks are searched as the text they are.
     assert!(env.jobs(feed.id).is_empty());
-    let job = env.finished(track.id).await;
-    assert_eq!(job.title, "Boards of Canada Roygbiv");
+    // The two tracks share the global search limit: whichever goes first ends first.
+    let (want, job) = eventually("a track's job to end", || {
+        [&track, &second].into_iter().find_map(|want| {
+            let job = env.jobs(want.id).into_iter().next()?;
+            job.stage.is_final().then_some((want.target.clone(), job))
+        })
+    })
+    .await;
+    assert_eq!(job.title, want);
 }
 
 #[tokio::test]
