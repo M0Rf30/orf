@@ -166,6 +166,18 @@ fn local(unix_secs: i64, pattern: &str) -> String {
         .unwrap_or_default()
 }
 
+/// "just now", "4 min ago", "3 h ago", or the date.
+#[must_use]
+pub fn ago(then: i64, now: i64) -> String {
+    let secs = (now - then).max(0);
+    match secs {
+        0..=59 => crate::t!("ago-now"),
+        60..=3599 => crate::t!("ago-minutes", n = secs / 60),
+        3600..=86_399 => crate::t!("ago-hours", n = secs / 3600),
+        _ => date(then),
+    }
+}
+
 /// Now, in unix seconds.
 #[must_use]
 pub fn now_secs() -> i64 {
@@ -175,6 +187,13 @@ pub fn now_secs() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recent_runs_read_as_minutes() {
+        assert_eq!(ago(100, 130), "just now");
+        assert_eq!(ago(0, 4 * 60 + 5), "4 min ago");
+        assert_eq!(ago(0, 3 * 3600 + 5), "3 h ago");
+    }
 
     #[test]
     fn counts_get_separators() {

@@ -16,7 +16,7 @@ use orf_core::store::{ListKind, UserEntry};
 
 use crate::daemon::Daemon;
 use crate::error::{ApiError, NativeResult};
-use crate::time;
+use orf_hooks::time;
 
 const STATUS_TIMEOUT: Duration = Duration::from_secs(15);
 const BROWSE_TIMEOUT: Duration = Duration::from_secs(90);

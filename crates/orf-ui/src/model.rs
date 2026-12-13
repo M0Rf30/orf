@@ -355,6 +355,174 @@ pub struct Settings {
     pub ui_scale: Option<u16>,
     /// The `[automation]` section of `orf.toml`.
     pub automation: AutomationPrefs,
+    /// The `[helpers]` section of `orf.toml`.
+    pub helpers: HelperPrefs,
+    /// The `[now_playing]` section of `orf.toml`.
+    pub now_playing: NowPlayingPrefs,
+    /// The webhooks and scripts of `[daemon.integration]`. Header values the daemon hides come
+    /// as `REDACTED`, and sending that back keeps the saved value.
+    pub integrations: orf_api::v1::Integrations,
+}
+
+/// The `[helpers]` settings the desktop edits: field for field what `orf.toml` holds, so the
+/// daemon's JSON and the local config both turn into it with serde.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HelperPrefs {
+    pub anti_shout: AntiShoutPrefs,
+    pub spam_filter: SpamFilterPrefs,
+    pub multipaste: MultipastePrefs,
+    pub leech_detector: LeechDetectorPrefs,
+    pub auto_browse: AutoBrowsePrefs,
+    pub now_playing_sender: NowPlayingSenderPrefs,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AntiShoutPrefs {
+    pub enabled: bool,
+    pub max_caps_percent: u32,
+    pub min_length: u32,
+}
+
+impl Default for AntiShoutPrefs {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            max_caps_percent: 60,
+            min_length: 10,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpamFilterPrefs {
+    pub enabled: bool,
+    pub min_length: u32,
+    pub max_diff_characters: u32,
+    pub max_length: u32,
+    pub phrases: Vec<String>,
+}
+
+impl Default for SpamFilterPrefs {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            min_length: 200,
+            max_diff_characters: 10,
+            max_length: 400,
+            phrases: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MultipastePrefs {
+    pub enabled: bool,
+    pub max_public_lines: u32,
+    pub max_private_lines: u32,
+}
+
+impl Default for MultipastePrefs {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            max_public_lines: 4,
+            max_private_lines: 8,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LeechDetectorPrefs {
+    pub enabled: bool,
+    pub min_files: u32,
+    pub min_folders: u32,
+    pub message: String,
+}
+
+impl Default for LeechDetectorPrefs {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            min_files: 1,
+            min_folders: 1,
+            message: "Please consider sharing more files if you would like to download from me \
+                      again. Thanks :)"
+                .to_owned(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AutoBrowsePrefs {
+    pub enabled: bool,
+    pub users: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NowPlayingSenderPrefs {
+    pub enabled: bool,
+    pub rooms: Vec<String>,
+}
+
+/// Where the track playing now is read from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NowPlayingSource {
+    #[default]
+    Mpris,
+    Listenbrainz,
+    Lastfm,
+    Librefm,
+    Command,
+}
+
+impl NowPlayingSource {
+    pub const ALL: [Self; 5] = [
+        Self::Mpris,
+        Self::Listenbrainz,
+        Self::Lastfm,
+        Self::Librefm,
+        Self::Command,
+    ];
+}
+
+/// The `[now_playing]` settings the desktop edits, field for field what `orf.toml` holds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NowPlayingPrefs {
+    pub source: NowPlayingSource,
+    pub player: String,
+    pub username: String,
+    pub lastfm_api_key: Option<String>,
+    pub command: String,
+    pub format: String,
+}
+
+impl Default for NowPlayingPrefs {
+    fn default() -> Self {
+        Self {
+            source: NowPlayingSource::default(),
+            player: String::new(),
+            username: String::new(),
+            lastfm_api_key: None,
+            command: String::new(),
+            format: "$n".to_owned(),
+        }
+    }
+}
+
+/// Where a chat line goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChatTarget {
+    Room(String),
+    User(String),
 }
 
 /// What an import does when a file of the library is already there.
@@ -658,6 +826,13 @@ pub enum Event {
     /// The scripts of the scripts folder and how each stands, as asked with
     /// [`Command::RefreshScripts`], or why they could not be read.
     Scripts(Result<Vec<ScriptInfo>, String>),
+    /// What [`Command::PreviewNowPlaying`] read: the line `/now` would say, none when nothing
+    /// plays, or why the source failed.
+    NowPlayingPreview(Result<Option<String>, String>),
+    /// The last delivery of each webhook that made one.
+    Deliveries(Vec<orf_api::v1::WebhookDelivery>),
+    /// How the call of [`Command::TestWebhook`] went, or why it could not be made.
+    WebhookTested(Result<orf_api::v1::WebhookDelivery, String>),
     /// The daemon no longer accepts the credentials (a remote backend only).
     SignedOut,
 }
@@ -865,6 +1040,23 @@ pub enum Command {
     ReloadScripts,
     /// Asks for the scripts and how each stands.
     RefreshScripts,
+    /// Says the track playing now (`[now_playing]`) in a room or to a user: chat's `/now`.
+    /// Nothing playing, or a source that fails, is a notice.
+    SayNowPlaying {
+        target: ChatTarget,
+    },
+    /// Reads the track playing now with these settings, unsaved ones included; the answer is
+    /// [`Event::NowPlayingPreview`].
+    PreviewNowPlaying {
+        settings: NowPlayingPrefs,
+    },
+    /// Asks for the last delivery of each webhook; the answer is [`Event::Deliveries`].
+    RefreshDeliveries,
+    /// Calls one webhook, as the form has it, with a test event; the answer is
+    /// [`Event::WebhookTested`].
+    TestWebhook {
+        webhook: orf_api::v1::WebhookConfig,
+    },
     /// Sends the current snapshot of everything again.
     Resync,
 }

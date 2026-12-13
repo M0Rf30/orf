@@ -243,7 +243,7 @@ fn transfers_have_the_fields_types_and_enum_values_of_slskd() {
     ] {
         let mut row = record(state);
         contract.assert_matches(
-            &orf_server::slskd::dto::transfer(&row),
+            &orf_hooks::payload::transfer(&row),
             "slskd.Transfers.Transfer",
         );
         row.direction = Direction::Upload;
@@ -253,7 +253,7 @@ fn transfers_have_the_fields_types_and_enum_values_of_slskd() {
         row.queue_position = None;
         row.batch_id = None;
         contract.assert_matches(
-            &orf_server::slskd::dto::transfer(&row),
+            &orf_hooks::payload::transfer(&row),
             "slskd.Transfers.Transfer",
         );
     }
@@ -292,15 +292,15 @@ fn messages_have_the_fields_of_slskd() {
     let contract = contract();
     for incoming in [true, false] {
         contract.assert_matches(
-            &orf_server::slskd::dto::private_message(&message(incoming, None), "me"),
+            &orf_hooks::payload::private_message(&message(incoming, None), "me"),
             "slskd.Messaging.PrivateMessage",
         );
     }
     contract.assert_matches(
-        &orf_server::slskd::dto::room_message(&message(true, Some("room")), "me"),
+        &orf_hooks::payload::room_message(&message(true, Some("room")), "me"),
         "slskd.Messaging.RoomMessage",
     );
-    let own = orf_server::slskd::dto::room_message(&message(true, Some("room")), "peer");
+    let own = orf_hooks::payload::room_message(&message(true, Some("room")), "peer");
     assert_eq!(own["direction"], "Out");
     contract.assert_matches(&own, "slskd.Messaging.RoomMessage");
 }

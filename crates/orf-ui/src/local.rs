@@ -14,12 +14,20 @@ use orf_api::{SearchResponse, TransferState, TransferUpdate, UploadState, Upload
 use orf_automation::{Automation, convert};
 use orf_core::settings::AutomationSettings;
 use orf_core::store::{
-    Direction, ListKind, NewTransfer, PermissionLevel, TransferStates, UserEntry,
+    Direction, ListKind, MessageKind, MessageRecord, NewTransfer, PermissionLevel, TransferStates,
+    UserEntry,
 };
 use orf_core::{
     Config, DownloadRequest, Engine, EngineEvent, Gateway, RoomEvent, Stream, StreamManager,
     StreamRequest, UserStatus, import, shares, store,
 };
+use orf_helpers::Helpers;
+use orf_hooks::deliver::{self, Deliveries, HookHandle};
+use orf_hooks::events::Bus;
+use orf_hooks::integrations::{from_tree, into_hooks, to_tree, webhook};
+use orf_hooks::{payload, time};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc as tokio_mpsc;
 use tokio::task::AbortHandle;
@@ -27,10 +35,10 @@ use tokio::task::AbortHandle;
 use crate::backend::Backend;
 use crate::log::{LogHub, now_ms};
 use crate::model::{
-    AutomationPrefs, Buddy, Clear, Command, Conn, Dir, Event, ImportSource, Interests, ItemInsight,
-    Level, Lists, LogLine, Notice, NoticeKind, Player, Presence, PrivateMessage, Profile,
-    Recommendations, RoomChange, RoomEntry, Scored, Settings, ShareRoot, Statistics, StreamRow,
-    Transfer, Wish, XferState,
+    AutomationPrefs, Buddy, ChatTarget, Clear, Command, Conn, Dir, Event, ImportSource, Interests,
+    ItemInsight, Level, Lists, LogLine, Notice, NoticeKind, NowPlayingPrefs, Player, Presence,
+    PrivateMessage, Profile, Recommendations, RoomChange, RoomEntry, Scored, Settings, ShareRoot,
+    Statistics, StreamRow, Transfer, Wish, XferState,
 };
 
 const SEARCH_WINDOW: Duration = Duration::from_secs(25);
@@ -76,7 +84,33 @@ struct Inner {
     automation: Mutex<Option<Automation>>,
     /// The user's scripts. They outlive the engine: each new one is pointed at.
     scripts: orf_script::Scripts,
+    /// The events to record and hand to the hooks, in the order they happened.
+    raised: tokio_mpsc::UnboundedSender<(&'static str, serde_json::Value)>,
+    /// Records the events; made once the store is open, and kept when the engine is replaced
+    /// (the store is the same file).
+    bus: Mutex<Option<Arc<Bus>>>,
+    /// The task that delivers the events to the webhooks and scripts of `[daemon.integration]`.
+    hooks: Mutex<Option<HookHandle>>,
+    /// The last delivery of each webhook.
+    deliveries: Arc<Deliveries>,
+    /// Which directories were reported complete.
+    directories: payload::DirectoryTracker,
+    /// Which wants and job stages automation events were raised for.
+    announced: Mutex<Announced>,
+    /// The built-in helpers running beside the engine; replaced with it.
+    helpers: Mutex<Option<Helpers>>,
 }
+
+/// Which wants were announced and where each job stood, so a repeated report is not raised as
+/// an event again.
+#[derive(Default)]
+struct Announced {
+    wants: std::collections::HashSet<i64>,
+    stages: HashMap<i64, JobStage>,
+}
+
+/// A want is announced as added when it is younger than this.
+const FRESH_SECS: i64 = 60;
 
 /// The streaming side of the engine, made when the first stream is asked for.
 struct Streaming {
@@ -111,6 +145,10 @@ struct State {
     dirs: HashMap<String, PathBuf>,
     /// Counts the automations started, so a start that was overtaken by a newer one stops.
     automation_runs: u64,
+    /// Counts the helpers started, so a start that was overtaken by a newer one stops.
+    helper_runs: u64,
+    /// The rooms the engine is in.
+    joined_rooms: Vec<String>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -136,6 +174,7 @@ impl LocalBackend {
                 .unwrap_or_else(|| Path::new(".")),
         );
         let scripts_settings = config.scripts.clone();
+        let (raised, raises) = tokio_mpsc::unbounded_channel();
         let inner = Arc::new_cyclic(|this| Inner {
             handle: handle.clone(),
             writer,
@@ -154,6 +193,13 @@ impl LocalBackend {
                 &scripts_settings,
                 scripts_dir,
             ),
+            raised,
+            bus: Mutex::new(None),
+            hooks: Mutex::new(None),
+            deliveries: Arc::new(Deliveries::new()),
+            directories: payload::DirectoryTracker::default(),
+            announced: Mutex::new(Announced::default()),
+            helpers: Mutex::new(None),
         });
         inner.spawn_pump(engine.clone());
         {
@@ -180,12 +226,18 @@ impl LocalBackend {
         inner
             .handle
             .spawn(async move { task.write_transfers(writes).await });
+        // Events raised before the store is open wait for it.
+        let task = inner.clone();
+        inner
+            .handle
+            .spawn(async move { task.run_hooks(raises).await });
         // Automation follows the transfers of the store: it starts once they are listed, or its
         // first cancellations would find nothing to cancel.
         let task = inner.clone();
         inner.handle.spawn(async move {
             task.load_transfers().await;
             task.start_automation().await;
+            task.start_helpers().await;
         });
         Self { inner }
     }
@@ -347,6 +399,238 @@ impl Inner {
         }));
     }
 
+    /// Records an event and hands it to the webhooks and scripts, in the order raised.
+    fn raise(&self, kind: &'static str, fields: serde_json::Value) {
+        // The task that records them lives as long as the backend.
+        let _ = self.raised.send((kind, fields));
+    }
+
+    /// Our own user name, empty before one is configured.
+    fn own_name(&self) -> String {
+        lock(&self.state)
+            .config
+            .username
+            .clone()
+            .unwrap_or_default()
+    }
+
+    /// Raises the events a finished transfer is owed, from what the store holds of it.
+    fn report_complete(&self, store: &store::Store, id: i64) {
+        let Ok(Some(record)) = store.transfer(id) else {
+            return;
+        };
+        if !record.state.is_succeeded() {
+            return;
+        }
+        let (kind, fields) = payload::file_complete(&record);
+        self.raise(kind, fields);
+        if record.direction != Direction::Download {
+            return;
+        }
+        let rows = store
+            .transfers(Direction::Download, None)
+            .unwrap_or_default();
+        if let Some(remote) = self.directories.completed(&record, &rows) {
+            let local = record
+                .local_path
+                .as_deref()
+                .and_then(|file| Path::new(file).parent())
+                .map(|dir| dir.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            self.raise(
+                "DownloadDirectoryComplete",
+                payload::directory_complete(&local, &remote, &record.username),
+            );
+        }
+    }
+
+    /// Raises the events a change of automation is owed: a want that was just added, and a job
+    /// that moved to another stage.
+    fn raise_automation(&self, event: &orf_automation::Event) {
+        use orf_automation::Event as Change;
+        let mut announced = lock(&self.announced);
+        match event {
+            Change::Want(want) => {
+                let fresh = time::now_secs() - want.added_at <= FRESH_SECS;
+                if fresh && announced.wants.insert(want.id) {
+                    self.raise("WantAdded", payload::want_fields(want));
+                }
+            }
+            Change::WantRemoved(id) => {
+                announced.wants.remove(id);
+            }
+            Change::JobRemoved(id) => {
+                announced.stages.remove(id);
+            }
+            Change::Job { job, .. } => {
+                if announced.stages.insert(job.id, job.stage) == Some(job.stage) {
+                    return;
+                }
+                if job.stage.is_final() {
+                    announced.stages.remove(&job.id);
+                }
+                drop(announced);
+                let fields = payload::job_fields(job);
+                self.raise("AutomationJobUpdated", fields.clone());
+                let kind = match job.stage {
+                    JobStage::Done => Some(("AutomationJobCompleted", true)),
+                    JobStage::Failed => Some(("AutomationJobFailed", true)),
+                    JobStage::Cancelled => Some(("AutomationJobCancelled", false)),
+                    _ => None,
+                };
+                if let Some((name, to_scripts)) = kind {
+                    if to_scripts {
+                        let script_kind = if job.stage == JobStage::Done {
+                            orf_script::EventKind::AutomationJobCompleted
+                        } else {
+                            orf_script::EventKind::AutomationJobFailed
+                        };
+                        self.scripts
+                            .dispatch(orf_script::Event::new(script_kind, fields.clone()));
+                    }
+                    self.raise(name, fields);
+                }
+            }
+            Change::Candidates { .. } => {}
+        }
+    }
+
+    /// Opens the event bus on the store, starts delivering to the hooks, and records what is
+    /// raised until the backend ends.
+    async fn run_hooks(
+        self: Arc<Self>,
+        mut raises: tokio_mpsc::UnboundedReceiver<(&'static str, serde_json::Value)>,
+    ) {
+        let store = match self.engine().store().await {
+            Ok(store) => store,
+            Err(error) => {
+                self.log(Level::Error, format!("events are not recorded: {error}"));
+                return;
+            }
+        };
+        let bus = Arc::new(Bus::new(store));
+        *lock(&self.bus) = Some(bus.clone());
+        self.restart_hooks();
+        while let Some((kind, fields)) = raises.recv().await {
+            bus.raise(kind, fields).await;
+        }
+    }
+
+    /// Delivers the events to the webhooks and scripts the settings now hold, in place of the
+    /// ones that were delivered to. Nothing happens before the bus is open: opening it starts
+    /// them.
+    fn restart_hooks(&self) {
+        let mut hooks = lock(&self.hooks);
+        if let Some(old) = hooks.take() {
+            old.stop();
+        }
+        let Some(bus) = lock(&self.bus).clone() else {
+            return;
+        };
+        let integrations = integrations_of(&lock(&self.state).config);
+        let (webhooks, scripts) = match into_hooks(&integrations) {
+            Ok(hooks) => hooks,
+            Err(error) => {
+                self.log(
+                    Level::Error,
+                    format!("the webhooks and scripts are not run: {error}"),
+                );
+                return;
+            }
+        };
+        let _runtime = self.handle.enter();
+        *hooks = Some(deliver::spawn(
+            &bus,
+            webhooks,
+            scripts,
+            self.deliveries.clone(),
+        ));
+    }
+
+    /// Starts the helpers on the engine in place and the settings now in force.
+    async fn start_helpers(self: &Arc<Self>) {
+        let (run, helpers, now_playing, rooms) = {
+            let mut state = lock(&self.state);
+            state.helper_runs += 1;
+            (
+                state.helper_runs,
+                state.config.helpers.clone(),
+                state.config.now_playing.clone(),
+                state.joined_rooms.clone(),
+            )
+        };
+        let engine = self.engine();
+        let store = match engine.store().await {
+            Ok(store) => store,
+            Err(error) => {
+                self.log(
+                    Level::Error,
+                    format!("the helpers could not start: {error}"),
+                );
+                return;
+            }
+        };
+        let started = Helpers::start(&engine, store, &helpers, &now_playing, &rooms);
+        let mut running = lock(&self.helpers);
+        if lock(&self.state).helper_runs != run {
+            // A newer start took over while this one opened the store.
+            return;
+        }
+        *running = Some(started);
+    }
+
+    /// Sends a private message; the window shows it as ours.
+    fn send_private(&self, user: String, text: String) {
+        match self.engine().send_private_message(&user, &text) {
+            Ok(()) => self.emit(Event::PrivateMessage(PrivateMessage {
+                user,
+                text,
+                at: now_ms() / 1000,
+                mine: true,
+            })),
+            Err(error) => self.notice(NoticeKind::Error, "Message not sent", error.to_string()),
+        }
+    }
+
+    /// Says the track playing now where `target` says, as typing it would.
+    async fn say_now_playing(&self, target: ChatTarget) {
+        let settings = lock(&self.state).config.now_playing.clone();
+        match orf_helpers::now_playing::text(&settings).await {
+            Ok(Some(text)) => match target {
+                ChatTarget::Room(room) => self.report(self.engine().say_in_room(&room, &text)),
+                ChatTarget::User(user) => self.send_private(user, text),
+            },
+            Ok(None) => self.notice(NoticeKind::Info, "Now playing", "Nothing is playing"),
+            Err(error) => self.notice(NoticeKind::Error, "Now playing", error.to_string()),
+        }
+    }
+
+    /// Reads the track playing now with `prefs`, which need not be saved.
+    async fn preview_now_playing(&self, prefs: &NowPlayingPrefs) {
+        let result = match convert(prefs) {
+            Ok(settings) => orf_helpers::now_playing::text(&settings)
+                .await
+                .map_err(|error| error.to_string()),
+            Err(error) => Err(error),
+        };
+        self.emit(Event::NowPlayingPreview(result));
+    }
+
+    /// Calls a webhook once with a test event.
+    async fn test_webhook(&self, config: &orf_api::v1::WebhookConfig) {
+        // As orfd does: the result is the webhook's last delivery only if it is one that runs.
+        let runs = integrations_of(&lock(&self.state).config)
+            .webhooks
+            .iter()
+            .any(|saved| saved.name == config.name);
+        let result = match webhook(config) {
+            Ok(hook) => Ok(deliver::test_webhook(&hook, runs.then_some(&*self.deliveries)).await),
+            Err(error) => Err(error.to_string()),
+        };
+        self.emit(Event::WebhookTested(result));
+        self.emit(Event::Deliveries(self.deliveries.all()));
+    }
+
     fn set_conn(&self, conn: Conn) {
         lock(&self.state).conn = conn.clone();
         self.emit(Event::Conn(conn));
@@ -418,12 +702,21 @@ impl Inner {
         match event {
             EngineEvent::Connected { username } => {
                 self.log(Level::Info, format!("logged in as {username}"));
+                let server = lock(&self.state).config.server.clone();
+                self.raise(
+                    "SoulseekClientConnected",
+                    payload::client_connected(&server, &username),
+                );
                 lock(&self.state).closing = false;
                 self.set_conn(Conn::Online { user: username });
                 let inner = self.clone();
                 self.handle.spawn(async move { inner.after_login().await });
             }
             EngineEvent::Disconnected { reason } => {
+                self.raise(
+                    "SoulseekClientDisconnected",
+                    payload::client_disconnected(&reason),
+                );
                 if lock(&self.state).closing {
                     return;
                 }
@@ -450,6 +743,21 @@ impl Inner {
                 new: _,
             } => {
                 lock(&self.state).counters.messages_in += 1;
+                let record = MessageRecord {
+                    id: 0,
+                    kind: MessageKind::Private,
+                    peer: user.clone(),
+                    room: None,
+                    text: text.clone(),
+                    incoming: true,
+                    sent_at: i64::from(timestamp),
+                    server_id: None,
+                    read: false,
+                };
+                self.raise(
+                    "PrivateMessageReceived",
+                    payload::private_message_received(&record, &self.own_name()),
+                );
                 self.emit(Event::PrivateMessage(PrivateMessage {
                     user,
                     text,
@@ -492,17 +800,46 @@ impl Inner {
                     })
                     .collect(),
             ),
-            RoomEvent::Joined { room, users } => RoomChange::Joined { room, users },
-            RoomEvent::Left { room } => RoomChange::Left { room },
+            RoomEvent::Joined { room, users } => {
+                let mut state = lock(&self.state);
+                if !state.joined_rooms.contains(&room) {
+                    state.joined_rooms.push(room.clone());
+                }
+                drop(state);
+                RoomChange::Joined { room, users }
+            }
+            RoomEvent::Left { room } => {
+                lock(&self.state)
+                    .joined_rooms
+                    .retain(|joined| *joined != room);
+                RoomChange::Left { room }
+            }
             RoomEvent::Message {
                 room,
                 username,
                 message,
-            } => RoomChange::Message {
-                room,
-                user: username,
-                text: message,
-            },
+            } => {
+                let record = MessageRecord {
+                    id: 0,
+                    kind: MessageKind::Room,
+                    peer: username.clone(),
+                    room: Some(room.clone()),
+                    text: message.clone(),
+                    incoming: true,
+                    sent_at: time::now_secs(),
+                    server_id: None,
+                    read: false,
+                };
+                self.raise(
+                    "RoomMessageReceived",
+                    payload::room_message_received(&record, &self.own_name()),
+                );
+                RoomChange::Message {
+                    room,
+                    user: username,
+                    text: message,
+                }
+            }
             RoomEvent::UserJoined { room, username } => RoomChange::UserJoined {
                 room,
                 user: username,
@@ -694,6 +1031,9 @@ impl Inner {
                     }
                     if let Some(file) = &transfer.file {
                         let _ = store.set_transfer_local_path(id, file);
+                    }
+                    if transfer.state == XferState::Done {
+                        self.report_complete(&store, id);
                     }
                 }
             }
@@ -1049,6 +1389,17 @@ impl Inner {
         transfer.state = XferState::Requested;
         transfer.speed = 0;
         self.upsert(transfer);
+        // A folder that is downloaded again is news again when it completes.
+        if let Some(id) = row_id(key) {
+            let inner = self.clone();
+            self.handle.spawn(async move {
+                if let Ok(store) = inner.engine().store().await
+                    && let Ok(Some(record)) = store.transfer(id)
+                {
+                    inner.directories.forget(&record);
+                }
+            });
+        }
         self.start_download(key.to_owned());
     }
 
@@ -1148,19 +1499,11 @@ impl Inner {
                     .map_err(|e| e.to_string());
                 self.emit(Event::Profile { user, result });
             }
-            Command::SendPrivate { user, text } => {
-                match engine.send_private_message(&user, &text) {
-                    Ok(()) => self.emit(Event::PrivateMessage(PrivateMessage {
-                        user,
-                        text,
-                        at: now_ms() / 1000,
-                        mine: true,
-                    })),
-                    Err(error) => {
-                        self.notice(NoticeKind::Error, "Message not sent", error.to_string())
-                    }
-                }
-            }
+            Command::SendPrivate { user, text } => self.send_private(user, text),
+            Command::SayNowPlaying { target } => self.say_now_playing(target).await,
+            Command::PreviewNowPlaying { settings } => self.preview_now_playing(&settings).await,
+            Command::RefreshDeliveries => self.emit(Event::Deliveries(self.deliveries.all())),
+            Command::TestWebhook { webhook } => self.test_webhook(&webhook).await,
             Command::JoinRoom { room } => self.report(engine.join_room(&room)),
             Command::LeaveRoom { room } => {
                 self.report(engine.leave_room(&room));
@@ -1631,9 +1974,14 @@ impl Inner {
         if let Some(old) = lock(&self.automation).take() {
             old.shutdown();
         }
+        // The helpers belong to the engine too, and so do its rooms.
+        drop(lock(&self.helpers).take());
+        lock(&self.state).joined_rooms.clear();
         let inner = self.clone();
-        self.handle
-            .spawn(async move { inner.start_automation().await });
+        self.handle.spawn(async move {
+            inner.start_automation().await;
+            inner.start_helpers().await;
+        });
     }
 
     /// The streams of the engine and the gateway they are served on, made on first use.
@@ -1862,14 +2210,14 @@ impl Inner {
         let was = lock(&self.state).conn.clone();
         let mut config = lock(&self.state).config.clone();
         apply_settings(&mut config, &settings);
-        let result =
-            config
-                .validate()
-                .map_err(|e| e.to_string())
-                .and_then(|()| match &self.config_path {
-                    Some(path) => import::write_config(path, &config).map_err(|e| e.to_string()),
-                    None => Err("there is no place to save the settings".to_owned()),
-                });
+        let result = into_hooks(&settings.integrations)
+            .map(drop)
+            .map_err(|e| e.to_string())
+            .and_then(|()| config.validate().map_err(|e| e.to_string()))
+            .and_then(|()| match &self.config_path {
+                Some(path) => import::write_config(path, &config).map_err(|e| e.to_string()),
+                None => Err("there is no place to save the settings".to_owned()),
+            });
         if let Err(error) = result {
             self.emit(Event::SettingsSaved(Err(error)));
             return;
@@ -1899,10 +2247,18 @@ impl Inner {
 
     /// Runs the engine on `config`; reconnects when the session was up (`was`) or `connect`.
     async fn install_config(self: &Arc<Self>, config: Config, was: Conn, connect: bool) {
-        lock(&self.state).config = config.clone();
-        lock(&self.state).closing = true;
+        let hooks_changed = {
+            let mut state = lock(&self.state);
+            let changed = integrations_of(&state.config) != integrations_of(&config);
+            state.config = config.clone();
+            state.closing = true;
+            changed
+        };
         self.engine().shutdown().await;
         self.replace_engine();
+        if hooks_changed {
+            self.restart_hooks();
+        }
         self.emit(Event::Settings(Box::new(settings_of(&config))));
         if connect
             || matches!(
@@ -2198,6 +2554,7 @@ impl orf_automation::Host for LocalHost {
 
     fn emit(&self, event: orf_automation::Event) {
         use orf_automation::Event as Change;
+        self.0.raise_automation(&event);
         let event = match event {
             Change::Want(want) => Event::Want(convert::want_info(&want)),
             Change::WantRemoved(id) => Event::WantRemoved(id),
@@ -2230,9 +2587,50 @@ impl orf_automation::Host for LocalHost {
 /// The automation settings of the config, as the preferences form edits them. Both sides name
 /// the same keys, so the one turns into the other through their serde form.
 fn automation_prefs(settings: &AutomationSettings) -> AutomationPrefs {
-    serde_json::to_value(settings)
+    convert(settings).unwrap_or_default()
+}
+
+/// One settings type as its twin: the preferences form and the engine's settings name the same
+/// keys, so the one turns into the other through their serde form.
+fn convert<A: Serialize, B: DeserializeOwned>(from: &A) -> Result<B, String> {
+    serde_json::to_value(from)
         .and_then(serde_json::from_value)
+        .map_err(|error| error.to_string())
+}
+
+/// The webhooks and scripts `[daemon.integration]` holds; none when it is absent or unreadable.
+fn integrations_of(config: &Config) -> orf_api::v1::Integrations {
+    config
+        .daemon
+        .as_ref()
+        .and_then(|daemon| daemon.get("integration"))
+        .and_then(|node| serde_json::to_value(node).ok())
+        .and_then(|node| from_tree(&node).ok())
         .unwrap_or_default()
+}
+
+/// Makes `integrations` the `[daemon.integration]` of the config when they differ from what it
+/// holds, leaving the rest of `[daemon]` as it is: an empty set removes the key, and the table
+/// when nothing else is in it.
+fn set_integrations(config: &mut Config, integrations: &orf_api::v1::Integrations) {
+    if *integrations == integrations_of(config) {
+        return;
+    }
+    if integrations.webhooks.is_empty() && integrations.scripts.is_empty() {
+        if let Some(daemon) = config.daemon.as_mut() {
+            daemon.remove("integration");
+            if daemon.is_empty() {
+                config.daemon = None;
+            }
+        }
+        return;
+    }
+    if let Ok(node) = serde_json::from_value(to_tree(integrations)) {
+        config
+            .daemon
+            .get_or_insert_with(Default::default)
+            .insert("integration".to_owned(), node);
+    }
 }
 
 fn file_name(path: &str) -> &str {
@@ -2353,6 +2751,9 @@ pub fn settings_of(config: &Config) -> Settings {
         auto_join: config.rooms.auto_join.clone(),
         ui_scale: config.ui.scale,
         automation: automation_prefs(&config.automation),
+        helpers: convert(&config.helpers).unwrap_or_default(),
+        now_playing: convert(&config.now_playing).unwrap_or_default(),
+        integrations: integrations_of(config),
     }
 }
 
@@ -2392,11 +2793,16 @@ pub fn apply_settings(config: &mut Config, settings: &Settings) {
     config.profile.description = settings.description.clone();
     config.rooms.auto_join = settings.auto_join.clone();
     config.ui.scale = settings.ui_scale;
-    if let Ok(automation) =
-        serde_json::to_value(&settings.automation).and_then(serde_json::from_value)
-    {
+    if let Ok(automation) = convert(&settings.automation) {
         config.automation = automation;
     }
+    if let Ok(helpers) = convert(&settings.helpers) {
+        config.helpers = helpers;
+    }
+    if let Ok(now_playing) = convert(&settings.now_playing) {
+        config.now_playing = now_playing;
+    }
+    set_integrations(config, &settings.integrations);
 }
 
 #[cfg(test)]
@@ -2417,9 +2823,112 @@ mod tests {
         });
         config.uploads.slots = 5;
         config.ui.scale = Some(150);
+        config.helpers.anti_shout.enabled = true;
+        config.helpers.spam_filter.phrases.push("buy now".into());
+        config
+            .helpers
+            .now_playing_sender
+            .rooms
+            .push("lounge".into());
+        config.now_playing.source = orf_core::settings::NowPlayingSource::Lastfm;
+        config.now_playing.lastfm_api_key = Some("key".into());
+        config.now_playing.format = "$a - $t".into();
+        config.daemon = Some(
+            "[web]\nport = 5031\n\n[integration.webhooks.notify]\non = [\"Any\"]\n\n[integration.webhooks.notify.call]\nurl = \"http://127.0.0.1:9/hook\"\n"
+                .parse()
+                .unwrap(),
+        );
         let before = config.clone();
         apply_settings(&mut config, &settings_of(&before));
         assert_eq!(config, before);
+    }
+
+    #[test]
+    fn the_helper_and_now_playing_forms_carry_the_config_and_back() {
+        use crate::model::NowPlayingSource;
+        // The form's defaults are the engine's: a key one side lacks would be dropped on a save.
+        let defaults = settings_of(&Config::default());
+        assert_eq!(defaults.helpers, crate::model::HelperPrefs::default());
+        assert_eq!(defaults.now_playing, NowPlayingPrefs::default());
+        let mut config = Config::default();
+        config.helpers.leech_detector.enabled = true;
+        config.helpers.leech_detector.min_files = 7;
+        config.helpers.auto_browse.users.push("bob".into());
+        config.now_playing.source = orf_core::settings::NowPlayingSource::Command;
+        config.now_playing.command = "echo hi".into();
+        let form = settings_of(&config);
+        assert!(form.helpers.leech_detector.enabled);
+        assert_eq!(form.helpers.leech_detector.min_files, 7);
+        assert_eq!(form.helpers.auto_browse.users, ["bob"]);
+        assert_eq!(form.now_playing.source, NowPlayingSource::Command);
+        let mut saved = Config::default();
+        apply_settings(&mut saved, &form);
+        assert_eq!(saved.helpers, config.helpers);
+        assert_eq!(saved.now_playing, config.now_playing);
+    }
+
+    #[test]
+    fn integrations_are_kept_in_the_daemon_table_beside_its_other_keys() {
+        let mut config = Config {
+            daemon: Some("[web]\nport = 5031\n".parse().unwrap()),
+            ..Config::default()
+        };
+        let mut form = settings_of(&config);
+        assert_eq!(form.integrations, orf_api::v1::Integrations::default());
+        // Nothing edited leaves the table as it is, with no `integration` key made.
+        let before = config.clone();
+        apply_settings(&mut config, &form);
+        assert_eq!(config, before);
+
+        form.integrations.webhooks.push(orf_api::v1::WebhookConfig {
+            name: "notify".into(),
+            on: vec!["DownloadFileComplete".into()],
+            url: "https://example.org/hook".into(),
+            headers: vec![orf_api::v1::HeaderPair {
+                name: "Authorization".into(),
+                value: "token".into(),
+            }],
+            ignore_certificate_errors: false,
+            timeout_ms: 2000,
+            attempts: 3,
+        });
+        form.integrations.scripts.push(orf_api::v1::HookScript {
+            name: "shell".into(),
+            on: vec!["Any".into()],
+            run: orf_api::v1::HookRun::Executable {
+                executable: "/bin/true".into(),
+                args: vec!["a b".into()],
+            },
+        });
+        apply_settings(&mut config, &form);
+        let daemon = config.daemon.as_ref().unwrap();
+        assert_eq!(daemon["web"]["port"].as_integer(), Some(5031));
+        assert_eq!(
+            daemon["integration"]["webhooks"]["notify"]["call"]["url"].as_str(),
+            Some("https://example.org/hook")
+        );
+        // What was written reads back as what was edited, and a drop-out of the last hooks
+        // removes the key but keeps the rest of the table.
+        assert_eq!(settings_of(&config).integrations, form.integrations);
+        form.integrations = orf_api::v1::Integrations::default();
+        apply_settings(&mut config, &form);
+        assert_eq!(config, before);
+
+        // With no other key, the table goes with the hooks.
+        let mut bare = Config::default();
+        form.integrations.webhooks = settings_of(&config).integrations.webhooks;
+        form.integrations.scripts.push(orf_api::v1::HookScript {
+            name: "s".into(),
+            on: vec!["Any".into()],
+            run: orf_api::v1::HookRun::Command {
+                command: "true".into(),
+            },
+        });
+        apply_settings(&mut bare, &form);
+        assert!(bare.daemon.is_some());
+        form.integrations = orf_api::v1::Integrations::default();
+        apply_settings(&mut bare, &form);
+        assert_eq!(bare.daemon, None);
     }
 
     #[test]

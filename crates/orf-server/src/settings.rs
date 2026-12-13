@@ -12,6 +12,8 @@ use std::path::PathBuf;
 
 use ipnet::IpNet;
 use orf_api::v1::Role;
+use orf_hooks::settings::{Script, Webhook};
+use orf_hooks::tree::{TreeError, at, flag, normalize, number, strings, text};
 use serde_json::Value;
 
 mod relay;
@@ -21,6 +23,12 @@ pub use relay::{RelayAgent, RelayController, RelayMode, RelaySettings};
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 pub struct SettingsError(pub String);
+
+impl From<TreeError> for SettingsError {
+    fn from(error: TreeError) -> Self {
+        Self(error.0)
+    }
+}
 
 fn bad<T>(message: impl Into<String>) -> Result<T, SettingsError> {
     Err(SettingsError(message.into()))
@@ -60,43 +68,6 @@ pub struct Https {
     pub key: Option<PathBuf>,
     /// Redirect plain HTTP to HTTPS.
     pub force: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Webhook {
-    pub name: String,
-    /// Event type names, lowercased.
-    pub on: Vec<String>,
-    pub url: String,
-    pub headers: Vec<(String, String)>,
-    pub ignore_certificate_errors: bool,
-    pub timeout_ms: u64,
-    pub attempts: u32,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ScriptRun {
-    /// Run by the system shell (`sh -c`).
-    Command(String),
-    Executable {
-        executable: String,
-        args: ScriptArgs,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ScriptArgs {
-    None,
-    /// One string, split on whitespace.
-    Line(String),
-    List(Vec<String>),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Script {
-    pub name: String,
-    pub on: Vec<String>,
-    pub run: ScriptRun,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -162,72 +133,6 @@ impl Default for ServerSettings {
     }
 }
 
-/// A key's spelling does not matter in slskd's settings: case, `_` and `-` are ignored.
-fn normalize(value: Value) -> Value {
-    match value {
-        Value::Object(map) => Value::Object(
-            map.into_iter()
-                .map(|(key, value)| {
-                    let key: String = key
-                        .chars()
-                        .filter(|c| !matches!(c, '_' | '-'))
-                        .flat_map(char::to_lowercase)
-                        .collect();
-                    (key, normalize(value))
-                })
-                .collect(),
-        ),
-        Value::Array(items) => Value::Array(items.into_iter().map(normalize).collect()),
-        other => other,
-    }
-}
-
-fn at<'a>(root: &'a Value, path: &[&str]) -> Option<&'a Value> {
-    let mut node = root;
-    for key in path {
-        node = node.get(*key)?;
-    }
-    (!node.is_null()).then_some(node)
-}
-
-fn text(root: &Value, path: &[&str]) -> Option<String> {
-    match at(root, path)? {
-        Value::String(text) => Some(text.clone()),
-        Value::Number(number) => Some(number.to_string()),
-        Value::Bool(flag) => Some(flag.to_string()),
-        _ => None,
-    }
-}
-
-fn number(root: &Value, path: &[&str]) -> Result<Option<u64>, SettingsError> {
-    match at(root, path) {
-        None => Ok(None),
-        Some(Value::Number(number)) => number
-            .as_u64()
-            .map(Some)
-            .ok_or_else(|| SettingsError(format!("{} must be a positive number", path.join(".")))),
-        Some(Value::String(text)) => text
-            .trim()
-            .parse()
-            .map(Some)
-            .map_err(|_| SettingsError(format!("{} must be a number", path.join(".")))),
-        Some(_) => bad(format!("{} must be a number", path.join("."))),
-    }
-}
-
-fn flag(root: &Value, path: &[&str]) -> Result<Option<bool>, SettingsError> {
-    match at(root, path) {
-        None => Ok(None),
-        Some(Value::Bool(flag)) => Ok(Some(*flag)),
-        Some(Value::String(text)) => match text.trim().to_ascii_lowercase().as_str() {
-            "true" | "1" | "yes" => Ok(Some(true)),
-            "false" | "0" | "no" | "" => Ok(Some(false)),
-            _ => bad(format!("{} must be true or false", path.join("."))),
-        },
-        Some(_) => bad(format!("{} must be true or false", path.join("."))),
-    }
-}
-
 fn port(root: &Value, path: &[&str]) -> Result<Option<u16>, SettingsError> {
     match number(root, path)? {
         None => Ok(None),
@@ -236,25 +141,6 @@ fn port(root: &Value, path: &[&str]) -> Result<Option<u16>, SettingsError> {
             .filter(|port| *port > 0)
             .map(Some)
             .ok_or_else(|| SettingsError(format!("{} must be 1-65535", path.join(".")))),
-    }
-}
-
-fn strings(root: &Value, path: &[&str]) -> Vec<String> {
-    match at(root, path) {
-        Some(Value::Array(items)) => items
-            .iter()
-            .map(|item| match item {
-                Value::String(text) => text.clone(),
-                other => other.to_string(),
-            })
-            .collect(),
-        Some(Value::String(text)) => text
-            .split(',')
-            .map(str::trim)
-            .filter(|part| !part.is_empty())
-            .map(str::to_owned)
-            .collect(),
-        _ => Vec::new(),
     }
 }
 
@@ -520,86 +406,17 @@ impl ServerSettings {
     }
 
     fn apply_integrations(&mut self, tree: &Value) -> Result<(), SettingsError> {
-        if let Some(Value::Object(hooks)) = at(tree, &["integration", "webhooks"]) {
-            for (name, hook) in hooks {
-                let on = event_types(hook)?;
-                let url = text(hook, &["call", "url"])
-                    .filter(|url| !url.trim().is_empty())
-                    .ok_or_else(|| SettingsError(format!("webhook '{name}' has no call.url")))?;
-                if !url.starts_with("http://") && !url.starts_with("https://") {
-                    return bad(format!(
-                        "webhook '{name}': the url must include the protocol (http:// or https://)"
-                    ));
-                }
-                let headers = match at(hook, &["call", "headers"]) {
-                    Some(Value::Array(items)) => items
-                        .iter()
-                        .filter_map(|item| Some((text(item, &["name"])?, text(item, &["value"])?)))
-                        .collect(),
-                    _ => Vec::new(),
-                };
-                let timeout_ms = number(hook, &["timeout"])?.unwrap_or(5000);
-                if timeout_ms < 500 {
-                    return bad(format!("webhook '{name}': timeout must be at least 500"));
-                }
-                let attempts = number(hook, &["retry", "attempts"])?.unwrap_or(1).max(1);
-                self.webhooks.retain(|existing| existing.name != *name);
-                self.webhooks.push(Webhook {
-                    name: name.clone(),
-                    on,
-                    url,
-                    headers,
-                    ignore_certificate_errors: flag(hook, &["call", "ignorecertificateerrors"])?
-                        .unwrap_or(false),
-                    timeout_ms,
-                    attempts: u32::try_from(attempts).unwrap_or(u32::MAX),
-                });
-            }
+        let Some(node) = at(tree, &["integration"]) else {
+            return Ok(());
+        };
+        let (webhooks, scripts) = orf_hooks::settings::parse(node)?;
+        for hook in webhooks {
+            self.webhooks.retain(|existing| existing.name != hook.name);
+            self.webhooks.push(hook);
         }
-        if let Some(Value::Object(scripts)) = at(tree, &["integration", "scripts"]) {
-            for (name, script) in scripts {
-                let on = event_types(script)?;
-                let command = text(script, &["run", "command"]).filter(|c| !c.trim().is_empty());
-                let executable =
-                    text(script, &["run", "executable"]).filter(|c| !c.trim().is_empty());
-                let line = text(script, &["run", "args"]).filter(|c| !c.trim().is_empty());
-                let list = at(script, &["run", "arglist"])
-                    .or_else(|| at(script, &["run", "argslist"]))
-                    .map(|_| {
-                        let mut path = ["run", "arglist"];
-                        if at(script, &path).is_none() {
-                            path = ["run", "argslist"];
-                        }
-                        strings(script, &path)
-                    });
-                let run = match (command, executable) {
-                    (Some(_), Some(_)) | (None, None) => {
-                        return bad(format!(
-                            "script '{name}': exactly one of run.command and run.executable must be set"
-                        ));
-                    }
-                    (Some(command), None) => ScriptRun::Command(command),
-                    (None, Some(executable)) => ScriptRun::Executable {
-                        executable,
-                        args: match (line, list) {
-                            (Some(_), Some(_)) => {
-                                return bad(format!(
-                                    "script '{name}': only one of run.args and run.arglist may be set"
-                                ));
-                            }
-                            (Some(line), None) => ScriptArgs::Line(line),
-                            (None, Some(list)) => ScriptArgs::List(list),
-                            (None, None) => ScriptArgs::None,
-                        },
-                    },
-                };
-                self.scripts.retain(|existing| existing.name != *name);
-                self.scripts.push(Script {
-                    name: name.clone(),
-                    on,
-                    run,
-                });
-            }
+        for script in scripts {
+            self.scripts.retain(|existing| existing.name != script.name);
+            self.scripts.push(script);
         }
         Ok(())
     }
@@ -714,31 +531,6 @@ impl ServerSettings {
             .map(|key| (key.name.as_str(), key.role))
             .collect()
     }
-}
-
-/// The names slskd gives its events, lowercased.
-pub const EVENT_TYPES: &[&str] = &[
-    "any",
-    "downloadfilecomplete",
-    "downloaddirectorycomplete",
-    "uploadfilecomplete",
-    "privatemessagereceived",
-    "roommessagereceived",
-    "soulseekclientconnected",
-    "soulseekclientdisconnected",
-    "noop",
-];
-
-fn event_types(node: &Value) -> Result<Vec<String>, SettingsError> {
-    let mut out = Vec::new();
-    for name in strings(node, &["on"]) {
-        let lower = name.to_ascii_lowercase();
-        if !EVENT_TYPES.contains(&lower.as_str()) {
-            return bad(format!("unknown event type '{name}'"));
-        }
-        out.push(lower);
-    }
-    Ok(out)
 }
 
 fn normalize_url_base(base: &str) -> String {

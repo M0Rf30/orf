@@ -13,12 +13,14 @@ use orf_core::store::{Direction, TransferRecord};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Reply, dto, empty, guid, json};
+use orf_hooks::payload::{self, remote_directory};
+
+use super::{Reply, empty, guid, json};
 use crate::auth::Identity;
 use crate::daemon::Daemon;
 use crate::error::ApiError;
-use crate::transfers::{Batch, Clearing, FileRequest, remote_directory};
-use crate::{ids, time};
+use crate::transfers::{Batch, Clearing, FileRequest};
+use orf_hooks::{ids, time};
 
 /// One user's transfers, by remote directory.
 type UserGroup<'a> = (&'a str, Vec<(&'a str, Vec<&'a TransferRecord>)>);
@@ -54,7 +56,7 @@ fn grouped(rows: &[TransferRecord], only: Option<&str>) -> Vec<Value> {
                 "directories": dirs.into_iter().map(|(dir, files)| json!({
                     "directory": dir,
                     "fileCount": files.len(),
-                    "files": files.into_iter().map(dto::transfer).collect::<Vec<_>>(),
+                    "files": files.into_iter().map(payload::transfer).collect::<Vec<_>>(),
                 })).collect::<Vec<_>>(),
             })
         })
@@ -113,7 +115,7 @@ pub async fn download(
     State(daemon): State<Arc<Daemon>>,
     Path((_, id)): Path<(String, String)>,
 ) -> Reply {
-    Ok(json(&dto::transfer(
+    Ok(json(&payload::transfer(
         &find(&daemon, Direction::Download, &id).await?,
     )))
 }
@@ -122,7 +124,7 @@ pub async fn upload(
     State(daemon): State<Arc<Daemon>>,
     Path((_, id)): Path<(String, String)>,
 ) -> Reply {
-    Ok(json(&dto::transfer(
+    Ok(json(&payload::transfer(
         &find(&daemon, Direction::Upload, &id).await?,
     )))
 }
@@ -230,7 +232,7 @@ pub async fn enqueue(
     }
     let done = daemon.enqueue_downloads(&user, files, None).await?;
     let mut response = json(&json!({
-        "enqueued": done.enqueued.iter().map(dto::transfer).collect::<Vec<_>>(),
+        "enqueued": done.enqueued.iter().map(payload::transfer).collect::<Vec<_>>(),
         "failed": done.failed.iter().map(|(filename, message)| json!({
             "filename": filename,
             "message": message,

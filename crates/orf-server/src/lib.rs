@@ -10,9 +10,6 @@ pub mod chat;
 pub mod convert;
 pub mod daemon;
 pub mod error;
-pub mod events;
-pub mod hooks;
-pub mod ids;
 pub mod logs;
 pub mod metrics;
 pub mod native;
@@ -27,7 +24,6 @@ pub mod share_state;
 pub mod slskd;
 pub mod stream;
 pub mod subsonic;
-pub mod time;
 pub mod transfers;
 pub mod web;
 

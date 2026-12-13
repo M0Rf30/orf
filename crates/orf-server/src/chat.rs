@@ -10,13 +10,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use orf_api::v1::{JoinedRoom, Presence, PrivateMessage, RoomMessage, ServerEvent};
 use orf_core::store::{MessageKind, MessageRecord, NewMessage};
 use orf_core::{EngineEvent, RoomEvent, UserStatus};
-use serde_json::json;
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::daemon::Daemon;
 use crate::error::ApiError;
-use crate::slskd::dto;
-use crate::time;
+use orf_hooks::{payload, time};
 
 /// What the daemon knows of a room it joined.
 #[derive(Debug, Clone, Default)]
@@ -162,7 +160,7 @@ impl Daemon {
         self.bus
             .raise(
                 "PrivateMessageReceived",
-                json!({"message": dto::private_message(&record, &self.own_name())}),
+                payload::private_message_received(&record, &self.own_name()),
             )
             .await;
     }
@@ -193,7 +191,7 @@ impl Daemon {
         self.bus
             .raise(
                 "RoomMessageReceived",
-                json!({"message": dto::room_message(&record, &own)}),
+                payload::room_message_received(&record, &own),
             )
             .await;
     }
@@ -264,11 +262,7 @@ pub fn spawn_tracker(daemon: &Arc<Daemon>) {
                         .bus
                         .raise(
                             "SoulseekClientConnected",
-                            json!({
-                                "address": config.server,
-                                "ipEndPoint": null,
-                                "username": username,
-                            }),
+                            payload::client_connected(&config.server, &username),
                         )
                         .await;
                     daemon.watch_buddies().await;
@@ -305,7 +299,7 @@ pub fn spawn_tracker(daemon: &Arc<Daemon>) {
                         .bus
                         .raise(
                             "SoulseekClientDisconnected",
-                            json!({"message": reason, "exception": null}),
+                            payload::client_disconnected(&reason),
                         )
                         .await;
                 }

@@ -14,7 +14,9 @@ use orf_core::store::MessageRecord;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Reply, dto, empty, json};
+use orf_hooks::payload;
+
+use super::{Reply, empty, json};
 use crate::daemon::Daemon;
 use crate::error::ApiError;
 
@@ -43,7 +45,7 @@ fn conversation_json(user: &str, unread: u64, messages: Option<Vec<Value>>) -> V
 
 fn private_messages(rows: &[MessageRecord]) -> Vec<Value> {
     rows.iter()
-        .map(|row| dto::private_message(row, ""))
+        .map(|row| payload::private_message(row, ""))
         .collect()
 }
 
@@ -217,7 +219,11 @@ async fn room_json(daemon: &Daemon, name: &str) -> Result<Value, ApiError> {
     );
     out.insert(
         "messages".to_owned(),
-        Value::Array(rows.iter().map(|r| dto::room_message(r, &own)).collect()),
+        Value::Array(
+            rows.iter()
+                .map(|r| payload::room_message(r, &own))
+                .collect(),
+        ),
     );
     Ok(Value::Object(out))
 }
@@ -274,7 +280,7 @@ pub async fn room_messages(State(daemon): State<Arc<Daemon>>, Path(name): Path<S
     Ok(json(
         &rows
             .iter()
-            .map(|r| dto::room_message(r, &own))
+            .map(|r| payload::room_message(r, &own))
             .collect::<Vec<_>>(),
     ))
 }

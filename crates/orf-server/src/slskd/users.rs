@@ -18,7 +18,7 @@ use super::{Reply, dto, json};
 use crate::auth::Identity;
 use crate::daemon::Daemon;
 use crate::error::ApiError;
-use crate::transfers::remote_directory;
+use orf_hooks::payload::remote_directory;
 
 const STATUS_TIMEOUT: Duration = Duration::from_secs(15);
 const BROWSE_TIMEOUT: Duration = Duration::from_secs(90);

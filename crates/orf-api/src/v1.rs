@@ -424,6 +424,29 @@ pub struct TextBody {
     pub text: String,
 }
 
+/// The body of `POST /now-playing/preview`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct NowPlayingPreviewRequest {
+    /// The `[now_playing]` settings to try, in `orf.toml`'s form; the saved ones when absent. A
+    /// redacted `lastfm_api_key` stands for the saved key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now_playing: Option<serde_json::Value>,
+}
+
+/// Where `POST /now-playing/say` says the line: a joined room or a user.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NowPlayingTarget {
+    Room(String),
+    User(String),
+}
+
+/// What is playing, formatted by the settings; `None` when nothing is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NowPlayingText {
+    pub text: Option<String>,
+}
+
 /// A chat room that exists on the server.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoomSummary {
@@ -1029,6 +1052,121 @@ pub struct ScriptInfo {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScriptPatch {
     pub enabled: bool,
+}
+
+/// Every event type a webhook or script can subscribe to in `on`: slskd's, then orf's own.
+/// `Any` takes them all. Matching is case-insensitive.
+pub const EVENT_TYPES: &[&str] = &[
+    "Any",
+    "DownloadFileComplete",
+    "DownloadDirectoryComplete",
+    "UploadFileComplete",
+    "PrivateMessageReceived",
+    "RoomMessageReceived",
+    "SoulseekClientConnected",
+    "SoulseekClientDisconnected",
+    "WantAdded",
+    "AutomationJobUpdated",
+    "AutomationJobCompleted",
+    "AutomationJobFailed",
+    "AutomationJobCancelled",
+];
+
+fn default_timeout_ms() -> u64 {
+    5000
+}
+
+fn default_attempts() -> u32 {
+    1
+}
+
+/// One header a webhook sends. `GET /integrations` shows the value as `REDACTED`; sending that
+/// back keeps the saved value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeaderPair {
+    pub name: String,
+    pub value: String,
+}
+
+/// A webhook: an HTTP POST of the event's JSON to `url` when an event in `on` happens
+/// (slskd's `integration.webhooks`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebhookConfig {
+    /// The webhook's name; it is the key it is stored under.
+    pub name: String,
+    /// The event types it listens to, like `DownloadFileComplete`, or `Any`.
+    pub on: Vec<String>,
+    /// Where to POST; it starts with `http://` or `https://`.
+    pub url: String,
+    #[serde(default)]
+    pub headers: Vec<HeaderPair>,
+    /// Accept a server certificate that does not verify.
+    #[serde(default)]
+    pub ignore_certificate_errors: bool,
+    /// How long one call may take, in milliseconds; at least 500.
+    #[serde(default = "default_timeout_ms")]
+    pub timeout_ms: u64,
+    /// How many times a failing call is made before giving up.
+    #[serde(default = "default_attempts")]
+    pub attempts: u32,
+}
+
+/// What a script runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum HookRun {
+    /// A command line, run by the system shell.
+    Command { command: String },
+    /// A program, with its arguments.
+    Executable {
+        executable: String,
+        #[serde(default)]
+        args: Vec<String>,
+    },
+}
+
+/// A script: a program run with the event's JSON in `SLSKD_SCRIPT_DATA` when an event in `on`
+/// happens (slskd's `integration.scripts`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HookScript {
+    pub name: String,
+    pub on: Vec<String>,
+    pub run: HookRun,
+}
+
+/// What `PUT /integrations` answers: the saved integrations take effect when the daemon restarts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestartRequired {
+    pub restart_required: bool,
+}
+
+/// `GET /integrations` and `PUT /integrations`: the webhooks and scripts the daemon runs.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Integrations {
+    #[serde(default)]
+    pub webhooks: Vec<WebhookConfig>,
+    #[serde(default)]
+    pub scripts: Vec<HookScript>,
+}
+
+/// `GET /integrations/deliveries` and `POST /integrations/webhooks/test`: the last call a
+/// webhook made.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebhookDelivery {
+    pub name: String,
+    /// When the delivery ended, in milliseconds since the Unix epoch.
+    pub at_ms: i64,
+    /// The event type delivered.
+    pub event: String,
+    pub ok: bool,
+    /// The HTTP status the endpoint answered with, if it answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+    /// Why the delivery failed, if it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// How many calls were made.
+    pub attempts: u32,
 }
 
 #[cfg(test)]

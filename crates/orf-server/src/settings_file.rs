@@ -243,6 +243,62 @@ pub fn restore_automation_secrets(patch: &mut Json, table: &Table) {
     }
 }
 
+/// Replaces the Last.fm API key of `[now_playing]` in the settings the API shows. An unset key
+/// stays as it is, so a client can tell that nothing is stored.
+pub fn redact_now_playing(settings: &mut Json) {
+    if let Some(key) = settings
+        .get_mut("now_playing")
+        .and_then(|section| section.get_mut("lastfm_api_key"))
+        && !matches!(key, Json::Null)
+        && key.as_str() != Some("")
+    {
+        *key = Json::String(REDACTED.to_owned());
+    }
+}
+
+/// Puts the stored Last.fm key of `[now_playing]` back where a patch sends [`REDACTED`] for it;
+/// a placeholder with nothing stored behind it is dropped.
+pub fn restore_now_playing_secret(patch: &mut Json, table: &Table) {
+    let Some(Json::Object(section)) = patch.get_mut("now_playing") else {
+        return;
+    };
+    if section.get("lastfm_api_key").and_then(Json::as_str) != Some(REDACTED) {
+        return;
+    }
+    let stored = table
+        .get("now_playing")
+        .and_then(Value::as_table)
+        .and_then(|stored| stored.get("lastfm_api_key"))
+        .and_then(Value::as_str);
+    match stored {
+        Some(key) => section.insert("lastfm_api_key".to_owned(), Json::String(key.to_owned())),
+        None => section.remove("lastfm_api_key"),
+    };
+}
+
+/// Makes `integration` (slskd's `integration` tree) the `[daemon.integration]` of the file;
+/// an empty one removes it.
+pub fn set_integration(table: &mut Table, integration: &Json) -> Result<(), String> {
+    let daemon = table
+        .entry("daemon")
+        .or_insert_with(|| Value::Table(Table::new()));
+    let Value::Table(daemon) = daemon else {
+        return Err("[daemon] is not a table".to_owned());
+    };
+    let empty = |key: &str| {
+        integration
+            .get(key)
+            .and_then(Json::as_object)
+            .is_none_or(serde_json::Map::is_empty)
+    };
+    if empty("webhooks") && empty("scripts") {
+        daemon.remove("integration");
+    } else if let Some(value) = to_toml(integration)? {
+        daemon.insert("integration".to_owned(), value);
+    }
+    Ok(())
+}
+
 /// Checks that both parts of the settings would load, since a file that does not stops the
 /// daemon from starting: the `[daemon]` table must be the daemon's settings, the rest must be a
 /// [`Config`].
@@ -309,6 +365,49 @@ mod tests {
         assert_eq!(shown["automation"]["mpd"][0]["password"], "pw");
         assert!(shown["automation"]["mpd"][2].get("password").is_none());
         assert_eq!(shown["automation"]["opensubsonic"][0]["password"], "pw2");
+    }
+
+    #[test]
+    fn the_lastfm_key_of_now_playing_is_hidden_and_comes_back_from_the_file() {
+        let mut shown = json!({"now_playing": {"lastfm_api_key": "lf", "username": "me"}});
+        redact_now_playing(&mut shown);
+        assert_eq!(shown["now_playing"]["lastfm_api_key"], REDACTED);
+        assert_eq!(shown["now_playing"]["username"], "me");
+        let mut none = json!({"now_playing": {"lastfm_api_key": null}});
+        redact_now_playing(&mut none);
+        assert_eq!(none["now_playing"]["lastfm_api_key"], Json::Null);
+        let file: Table = "[now_playing]\nlastfm_api_key = \"lf\"\n".parse().unwrap();
+        restore_now_playing_secret(&mut shown, &file);
+        assert_eq!(shown["now_playing"]["lastfm_api_key"], "lf");
+        let mut unknown = json!({"now_playing": {"lastfm_api_key": REDACTED}});
+        restore_now_playing_secret(&mut unknown, &Table::new());
+        assert!(unknown["now_playing"].get("lastfm_api_key").is_none());
+        // A key the client really changed is kept.
+        let mut changed = json!({"now_playing": {"lastfm_api_key": "new"}});
+        restore_now_playing_secret(&mut changed, &file);
+        assert_eq!(changed["now_playing"]["lastfm_api_key"], "new");
+    }
+
+    #[test]
+    fn the_integration_tree_replaces_the_daemons_and_an_empty_one_removes_it() {
+        let mut table: Table =
+            "[daemon.web]\nport = 1\n[daemon.integration.webhooks.old]\non = [\"Any\"]\n"
+                .parse()
+                .unwrap();
+        let tree = json!({"webhooks": {"new": {"on": ["Any"], "call": {"url": "http://a"}}}, "scripts": {}});
+        set_integration(&mut table, &tree).unwrap();
+        assert!(
+            table["daemon"]["integration"]["webhooks"]
+                .get("old")
+                .is_none()
+        );
+        assert_eq!(
+            table["daemon"]["integration"]["webhooks"]["new"]["call"]["url"].as_str(),
+            Some("http://a")
+        );
+        assert_eq!(table["daemon"]["web"]["port"].as_integer(), Some(1));
+        set_integration(&mut table, &json!({"webhooks": {}, "scripts": {}})).unwrap();
+        assert!(table["daemon"].get("integration").is_none());
     }
 
     #[test]

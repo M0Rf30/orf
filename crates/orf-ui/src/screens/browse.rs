@@ -292,6 +292,25 @@ impl BrowseScreen {
         });
     }
 
+    /// Asks for the share list of `user` and shows it in its tab, which is opened if it is not
+    /// there; the tab being shown stays the one shown.
+    pub fn open_in_background(
+        &mut self,
+        user: &str,
+        backend: &Arc<dyn Backend>,
+        cx: &mut gpui::App,
+    ) {
+        if !self.tabs.iter().any(|t| t.user == user) {
+            self.tabs.push(BrowseTab::new(user, cx));
+            if self.active.is_none() {
+                self.active = Some(self.tabs.len() - 1);
+            }
+        }
+        backend.send(Command::Browse {
+            user: user.to_owned(),
+        });
+    }
+
     pub fn on_result(&mut self, user: &str, result: Result<SharedListing, String>) {
         if let Some(tab) = self.tabs.iter_mut().find(|t| t.user == user) {
             match result {

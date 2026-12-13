@@ -13,7 +13,7 @@ use gpui::{
 use super::common::toolbar;
 use crate::app::{Act, OrfApp};
 use crate::fmt;
-use crate::model::{Command, Presence, PrivateMessage, RoomChange, RoomEntry};
+use crate::model::{ChatTarget, Command, Presence, PrivateMessage, RoomChange, RoomEntry};
 use crate::t;
 use crate::theme::{Theme, ThemeExt as _, size};
 use crate::widgets::{
@@ -964,14 +964,14 @@ impl OrfApp {
         else {
             return;
         };
-        if self.run_slash(&text, cx) {
+        if self.run_slash(&text, ChatTarget::Room(room.clone()), cx) {
             return;
         }
         self.send(Command::Say { room, text });
     }
 
-    /// Handles `/commands`; returns whether `text` was one.
-    fn run_slash(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+    /// Handles `/commands` typed in the chat of `target`; returns whether `text` was one.
+    fn run_slash(&mut self, text: &str, target: ChatTarget, cx: &mut Context<Self>) -> bool {
         let Some(rest) = text.strip_prefix('/') else {
             return false;
         };
@@ -996,6 +996,7 @@ impl OrfApp {
                 }
                 self.go(crate::app::Screen::Private, cx);
             }
+            "now" => self.send(Command::SayNowPlaying { target }),
             "browse" if !arg.is_empty() => self.browse.open(&arg_owned, &self.backend, cx),
             "whois" | "w" if !arg.is_empty() => self.open_user(&arg_owned, cx),
             "join" | "j" if !arg.is_empty() => self.join_room(arg.trim_start_matches('#'), cx),
@@ -1334,9 +1335,6 @@ impl OrfApp {
             return;
         }
         self.chat.pm_input.clear(cx);
-        if self.run_slash(&text, cx) {
-            return;
-        }
         let Some(user) = self
             .chat
             .active_conv
@@ -1345,6 +1343,9 @@ impl OrfApp {
         else {
             return;
         };
+        if self.run_slash(&text, ChatTarget::User(user.clone()), cx) {
+            return;
+        }
         self.send(Command::SendPrivate { user, text });
     }
 }

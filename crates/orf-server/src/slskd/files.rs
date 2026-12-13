@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use super::{Reply, empty, json};
 use crate::daemon::Daemon;
 use crate::error::ApiError;
-use crate::time;
+use orf_hooks::time;
 
 fn instant(at: std::io::Result<SystemTime>) -> String {
     at.ok()

@@ -11,6 +11,8 @@ repository.workspace = true
 orf-api.workspace = true
 orf-automation.workspace = true
 orf-core.workspace = true
+orf-helpers.workspace = true
+orf-hooks.workspace = true
 orf-script.workspace = true
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "ws", "matched-path", "original-uri"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "net", "process", "fs", "signal"] }
@@ -47,7 +49,7 @@ http-body-util = "0.1"
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 openapiv3 = "2"
-tokio = { workspace = true, features = ["macros", "rt", "time", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "rt", "time", "rt-multi-thread", "io-util"] }
 orf-api = { workspace = true, features = ["client"] }
 opensubsonic = { git = "https://github.com/M0Rf30/opensubsonic-rs.git", tag = "v0.7.1" }
 

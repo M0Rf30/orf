@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Gianluca Boiano
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Single-line text input over `gpui_ce_elements`' editable text element, which brings selection,
+//! Text input (one line, or several with [`TextField::lines`]) over `gpui_ce_elements`' editable text element, which brings selection,
 //! clipboard, IME, undo and a blinking caret. Ported from aulos' `widgets::input`.
 //!
 //! * [`InputField`] is the state handle a screen keeps: read, set, focus, and subscribe to
@@ -24,7 +24,7 @@ use gpui::{
 use gpui_ce_elements::editable_text::{
     EditableTextState, StringStorage, UnicodeTextStorage,
     actions::{DEFAULT_INPUT_CONTEXT, Enter, default_bindings},
-    text_input,
+    text_area, text_input,
 };
 
 use super::icon::{Icon, icon};
@@ -212,6 +212,7 @@ pub struct TextField {
     large: bool,
     error: bool,
     mono: bool,
+    lines: u32,
     on_submit: Option<Callback>,
     on_cancel: Option<Callback>,
     width: Option<f32>,
@@ -227,6 +228,7 @@ impl TextField {
             large: false,
             error: false,
             mono: false,
+            lines: 1,
             on_submit: None,
             on_cancel: None,
             width: None,
@@ -265,6 +267,12 @@ impl TextField {
         self
     }
 
+    /// A text area `lines` lines high: Enter starts a new line, text wraps and scrolls.
+    pub fn lines(mut self, lines: u32) -> Self {
+        self.lines = lines.max(1);
+        self
+    }
+
     /// A fixed width; the field fills its parent otherwise.
     pub fn width(mut self, width: f32) -> Self {
         self.width = Some(width);
@@ -296,19 +304,27 @@ impl RenderOnce for TextField {
         let text_size = if self.large { size::BASE } else { size::SM };
         let font = if self.mono { font_mono() } else { font_ui() };
 
-        let input = text_input(self.field.id.clone())
-            .state(state.downgrade())
-            .placeholder(self.placeholder)
-            .placeholder_color(gpui::rgb_to_hsla(t.meta))
-            .caret_color(gpui::rgb_to_hsla(t.fg))
-            .selection_color(gpui::rgb_to_hsla(fade(t.accent, 0.35)))
-            .caret_blink_interval_500ms()
-            .flex_1()
-            .min_w_0()
-            .min_h_auto()
-            .max_h_auto()
-            .whitespace_nowrap()
-            .overflow_x_scroll();
+        let area = self.lines > 1;
+        let input = if area {
+            text_area(self.field.id.clone())
+                .whitespace_normal()
+                .overflow_y_scroll()
+                .h_full()
+        } else {
+            text_input(self.field.id.clone())
+                .whitespace_nowrap()
+                .overflow_x_scroll()
+                .min_h_auto()
+                .max_h_auto()
+        }
+        .state(state.downgrade())
+        .placeholder(self.placeholder)
+        .placeholder_color(gpui::rgb_to_hsla(t.meta))
+        .caret_color(gpui::rgb_to_hsla(t.fg))
+        .selection_color(gpui::rgb_to_hsla(fade(t.accent, 0.35)))
+        .caret_blink_interval_500ms()
+        .flex_1()
+        .min_w_0();
 
         let border = if self.error {
             t.danger
@@ -321,9 +337,7 @@ impl RenderOnce for TextField {
             .id(super::sub_id(&self.field.id, 0))
             .flex()
             .flex_row()
-            .items_center()
             .gap(px(8.0))
-            .h(px(if self.large { 36.0 } else { metric::CONTROL }))
             .px(px(10.0))
             .rounded(px(metric::RADIUS_SM))
             .bg(t.surface)
@@ -332,6 +346,9 @@ impl RenderOnce for TextField {
             .font_family(font)
             .text_size(px(text_size))
             .text_color(t.fg)
+            // A field inside centred text (an empty state's action) would otherwise centre its
+            // text too, and every keystroke would move what was typed before.
+            .text_left()
             .cursor_text()
             .relative()
             .on_action(move |_: &InputCancel, window, cx| match &on_cancel {
@@ -344,6 +361,15 @@ impl RenderOnce for TextField {
                 }
             })
             .on_click(move |_, window, cx| field.focus(window, cx));
+        root = if area {
+            // A line of text is 20 px high at this size.
+            root.items_start()
+                .h(px(self.lines as f32 * 20.0 + 14.0))
+                .py(px(6.0))
+        } else {
+            root.items_center()
+                .h(px(if self.large { 36.0 } else { metric::CONTROL }))
+        };
         root = match self.width {
             Some(width) => root.w(px(width)).flex_none(),
             None => root.w_full(),

@@ -13,14 +13,13 @@ use orf_api::v1::ServerEvent;
 use orf_api::{TransferState, TransferUpdate, UploadState, UploadUpdate};
 use orf_core::DownloadRequest;
 use orf_core::store::{Direction, NewTransfer, TransferRecord, TransferStates};
-use serde_json::json;
 use tokio::sync::Notify;
 
 use crate::convert;
 use crate::daemon::Daemon;
 use crate::error::ApiError;
-use crate::slskd::dto;
-use crate::time;
+use orf_hooks::payload::{self, DirectoryTracker, remote_directory};
+use orf_hooks::time;
 
 /// How often progress of one transfer reaches the store and the listeners.
 const PROGRESS_EVERY: Duration = Duration::from_millis(500);
@@ -31,8 +30,8 @@ pub struct Transfers {
     active: Mutex<HashMap<i64, Arc<Control>>>,
     /// The row an upload of (user, path) is tracked in while it is not over.
     uploads: Mutex<HashMap<(String, String), i64>>,
-    /// Directories whose completion was reported, as `user\0batch\0dir`.
-    reported: Mutex<HashSet<String>>,
+    /// Which directories were reported complete.
+    directories: DirectoryTracker,
     /// The batches made through the API, by id. They are not kept across a restart.
     batches: Mutex<HashMap<String, Batch>>,
 }
@@ -77,27 +76,8 @@ pub struct Batch {
     pub destination: Option<String>,
 }
 
-/// How many reported directories are remembered before the memory starts over.
-const REPORTED_MAX: usize = 10_000;
-
-/// The key a directory's completion is remembered under: `user\0batch\0dir`.
-fn directory_key(record: &TransferRecord) -> String {
-    format!(
-        "{}\0{}\0{}",
-        record.username,
-        record.batch_id.as_deref().unwrap_or(""),
-        remote_directory(&record.remote_path)
-    )
-}
-
 fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// The directory part of a remote path, with backslash separators.
-#[must_use]
-pub fn remote_directory(path: &str) -> &str {
-    path.rsplit_once(['\\', '/']).map_or("", |(dir, _)| dir)
 }
 
 /// The last segment of a remote directory: where slskd puts the files.
@@ -318,7 +298,7 @@ impl Daemon {
         let control = Arc::new(Control::default());
         locked(&self.transfers.active).insert(record.id, control.clone());
         // A download that starts again makes its folder's completion news again.
-        locked(&self.transfers.reported).remove(&directory_key(&record));
+        self.transfers.directories.forget(&record);
         let daemon = self.clone();
         tokio::spawn(async move {
             let id = record.id;
@@ -556,21 +536,8 @@ impl Daemon {
 
     /// Raises the events a finished transfer is owed.
     async fn report_complete(&self, record: &TransferRecord) {
-        let local = record.local_path.clone().unwrap_or_default();
-        let kind = match record.direction {
-            Direction::Download => "DownloadFileComplete",
-            Direction::Upload => "UploadFileComplete",
-        };
-        self.bus
-            .raise(
-                kind,
-                json!({
-                    "localFilename": local,
-                    "remoteFilename": record.remote_path,
-                    "transfer": dto::transfer(record),
-                }),
-            )
-            .await;
+        let (kind, fields) = payload::file_complete(record);
+        self.bus.raise(kind, fields).await;
         if record.direction == Direction::Download {
             self.report_directory(record).await;
         }
@@ -578,43 +545,22 @@ impl Daemon {
 
     /// Raises `DownloadDirectoryComplete` once every file of a directory is in.
     async fn report_directory(&self, record: &TransferRecord) {
-        let remote_dir = remote_directory(&record.remote_path).to_owned();
-        let user = record.username.clone();
-        let batch = record.batch_id.clone();
         let rows = self
             .db(|store| store.transfers(Direction::Download, None))
             .await
             .unwrap_or_default();
-        let siblings: Vec<&TransferRecord> = rows
-            .iter()
-            .filter(|row| {
-                row.username == user
-                    && remote_directory(&row.remote_path) == remote_dir
-                    && row.batch_id == batch
-            })
-            .collect();
-        if siblings.is_empty() || !siblings.iter().all(|row| row.state.is_succeeded()) {
+        let Some(remote_dir) = self.transfers.directories.completed(record, &rows) else {
             return;
-        }
-        let key = directory_key(record);
-        {
-            let mut reported = locked(&self.transfers.reported);
-            if reported.len() >= REPORTED_MAX {
-                reported.clear();
-            }
-            if !reported.insert(key) {
-                return;
-            }
-        }
+        };
         let local = self.target_directory(record);
         self.bus
             .raise(
                 "DownloadDirectoryComplete",
-                json!({
-                    "localDirectoryName": local.to_string_lossy(),
-                    "remoteDirectoryName": remote_dir,
-                    "username": user,
-                }),
+                payload::directory_complete(
+                    &local.to_string_lossy(),
+                    &remote_dir,
+                    &record.username,
+                ),
             )
             .await;
     }

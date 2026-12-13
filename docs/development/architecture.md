@@ -36,6 +36,13 @@ flowchart LR
   subs["Subsonic clients"] -->|"/rest"| srv
   aulos["aulos"] -->|"orf-api, /stream Range"| srv
   rmpd["rmpd"] -->|"orf-api, /stream Range"| srv
+  core --> hooks["orf-hooks"]
+  core --> helpers["orf-helpers"]
+  hooks --> srv
+  helpers --> srv
+  ui -->|"LocalBackend"| hooks
+  ui -->|"LocalBackend"| helpers
+  hooks -->|"webhooks, scripts"| ext["HTTP endpoints, programs"]
   auto --> tagcore["tagcore"]
   auto -->|"MPD update"| rmpd
   auto -->|"startScan"| oss["OpenSubsonic servers"]
@@ -45,7 +52,9 @@ flowchart LR
 | Crate | Role | Targets |
 |---|---|---|
 | `orf-core` | The engine: wraps the lib, keeps the state, the store, the share index, upload policy and NAT handling, runs the importers and publishes events. Never depends on a UI crate; CI greps `cargo tree -p orf-core`, as aulos does. | native |
-| `orf-automation` | Wants, ranking, the pipeline, library hooks, webhooks and scripts | native |
+| `orf-automation` | Wants, ranking, the pipeline and library hooks | native |
+| `orf-hooks` | slskd's events, webhooks and external scripts: the event bus, the payloads, delivery with the last delivery of each webhook, and the `integration` settings both ways. `orfd` and the desktop's local engine each run it. | native |
+| `orf-helpers` | The built-in helpers that run beside the engine: now playing (MPRIS, ListenBrainz, Last.fm, Libre.fm or a command), the now-playing sender and the leech detector. The chat filters (anti-shout, spam filter, multipaste) are in `orf-core`; auto-browse is in the UI. | native |
 | `orf-script` | The script runtime: sandboxed Rhai scripts that react to engine events. The process supplies a `Host` for what scripts may do; `orfd` and the desktop's local engine each run it. Never depends on a UI crate. | native |
 | `orf-server` | axum 0.8 routes for every [daemon](../usage/daemon.md#routes) path, auth, and the embedded web UI (`rust-embed`) | native |
 | `orf-api` | serde DTOs generated from the OpenAPI spec, plus a typed async client (HTTP and WebSocket). MIT OR Apache-2.0. | native, wasm32 |

@@ -23,7 +23,7 @@ use subtle::ConstantTimeEq;
 
 use crate::daemon::Daemon;
 use crate::error::{ApiError, Native, Slskd};
-use crate::time;
+use orf_hooks::time;
 
 pub const SESSION_COOKIE: &str = "orf_session";
 pub const CSRF_COOKIE: &str = "orf_csrf";

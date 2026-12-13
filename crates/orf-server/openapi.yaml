@@ -3,7 +3,7 @@ info:
   title: orf daemon API
   version: 1.0.0
   description: |
-    The native API of orfd. Fields are snake_case. Authenticate with `X-API-Key`, a Bearer token from `/session/login`, or the `orf_session` cookie (with `X-CSRF-Token` on writes). Errors are `{"error": "..."}`, including the ones for a malformed body or parameter, a wrong method and an unknown path. Writes need the readwrite role, reads any role; adding or removing share roots, changing `PATCH /settings` and the scripts need the administrator role, and the settings and script routes need a login (token or cookie), not an API key.
+    The native API of orfd. Fields are snake_case. Authenticate with `X-API-Key`, a Bearer token from `/session/login`, or the `orf_session` cookie (with `X-CSRF-Token` on writes). Errors are `{"error": "..."}`, including the ones for a malformed body or parameter, a wrong method and an unknown path. Writes need the readwrite role, reads any role; adding or removing share roots, changing `PATCH /settings` and `PUT /integrations`, testing a webhook and the scripts need the administrator role, and the settings, integrations and script routes need a login (token or cookie), not an API key.
   license: {name: GPL-3.0-or-later}
 servers:
   - url: /api/orf/v1
@@ -1628,7 +1628,7 @@ paths:
   /settings:
     get:
       operationId: get_settings
-      summary: "The settings; secrets (the password, the AcoustID key, automation servers' passwords) are shown as *****"
+      summary: "The settings; secrets (the password, the AcoustID and Last.fm keys, automation servers' passwords) are shown as *****"
       tags: [settings]
       responses:
         '200':
@@ -1661,6 +1661,129 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RestartRequired'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /integrations:
+    get:
+      operationId: get_integrations
+      summary: "The webhooks and scripts the daemon runs (slskd's integration.webhooks and integration.scripts); header values are shown as *****"
+      description: "What the daemon runs now, whether it came from slskd.yml, the environment or `[daemon.integration]` of orf.toml. Sending ***** back for a header keeps the saved value."
+      tags: [integrations]
+      responses:
+        '200':
+          description: "The webhooks and scripts the daemon runs"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Integrations'}
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+    put:
+      operationId: put_integrations
+      summary: "Replace the webhooks and scripts; they are saved in [daemon.integration] of orf.toml and run after a restart"
+      description: "Needs a login as an administrator. A header value of ***** keeps the value saved for the webhook of the same name and the header of the same name. The same rules apply as when the daemon loads them: an http:// or https:// url, a timeout of at least 500, one of command and executable, known event types."
+      tags: [integrations]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Integrations'}
+      responses:
+        '200':
+          description: "Saved"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RestartRequired'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /integrations/deliveries:
+    get:
+      operationId: get_webhook_deliveries
+      summary: "The last delivery of each webhook that has made one"
+      tags: [integrations]
+      responses:
+        '200':
+          description: "The last delivery of each webhook, by name"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/WebhookDelivery'}
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /integrations/webhooks/test:
+    post:
+      operationId: test_webhook
+      summary: "Send a Noop event to a webhook once and report the result"
+      description: "Needs a login as an administrator. Uses the webhook's headers, timeout and certificate setting, and makes one call whatever `attempts` says. A header value of ***** is taken from the saved webhook of the same name. The result is also kept as the last delivery when the daemon runs a webhook of that name."
+      tags: [integrations]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WebhookConfig'}
+      responses:
+        '200':
+          description: "How the call went"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WebhookDelivery'}
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /now-playing/preview:
+    post:
+      operationId: preview_now_playing
+      summary: "What is playing now, formatted by the now-playing settings"
+      description: "Uses `now_playing` (in orf.toml's form) when sent, else the saved settings; a `lastfm_api_key` of ***** is replaced by the saved key. `text` is null when nothing plays. A source that fails (no player, no network, a bad command) answers 502 with its message."
+      tags: [now-playing]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NowPlayingPreviewRequest'}
+      responses:
+        '200':
+          description: "What is playing"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NowPlayingText'}
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /now-playing/say:
+    post:
+      operationId: say_now_playing
+      summary: "Say what is playing in a joined room or to a user"
+      description: "Uses the saved now-playing settings and sends the line as the room and private message routes do. `text` is null, and nothing is sent, when nothing plays. A room we are not in answers 404; a failing source answers 502 with its message."
+      tags: [now-playing]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NowPlayingTarget'}
+      responses:
+        '200':
+          description: "The line that was sent, if any"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NowPlayingText'}
         default:
           description: "An error"
           content:
@@ -1889,6 +2012,21 @@ components:
     RemoteDirectory: {type: object, additionalProperties: true}
     Conversation: {type: object, additionalProperties: true}
     PrivateMessage: {type: object, additionalProperties: true}
+    NowPlayingPreviewRequest:
+      type: object
+      properties:
+        now_playing: {type: object, additionalProperties: true, description: "The [now_playing] settings to try; the saved ones when absent"}
+    NowPlayingTarget:
+      type: object
+      description: "Exactly one of room and user"
+      properties:
+        room: {type: string}
+        user: {type: string}
+    NowPlayingText:
+      type: object
+      required: [text]
+      properties:
+        text: {type: string, nullable: true}
     TextBody:
       type: object
       properties:
@@ -2087,6 +2225,61 @@ components:
         enabled: {type: boolean, description: "Whether [automation] enabled is on"}
         next_search_at: {type: integer, nullable: true, description: "When the global search limit lets the next automation search go out"}
         active_jobs: {type: integer}
+    Integrations:
+      type: object
+      properties:
+        webhooks: {type: array, items: {$ref: '#/components/schemas/WebhookConfig'}}
+        scripts: {type: array, items: {$ref: '#/components/schemas/HookScript'}}
+    WebhookConfig:
+      type: object
+      required: [name, on, url]
+      properties:
+        name: {type: string, description: "The webhook's name; it is the key it is stored under"}
+        on:
+          type: array
+          description: "The event types it listens to; matching ignores case"
+          items: {type: string, enum: [Any, DownloadFileComplete, DownloadDirectoryComplete, UploadFileComplete, PrivateMessageReceived, RoomMessageReceived, SoulseekClientConnected, SoulseekClientDisconnected, WantAdded, AutomationJobUpdated, AutomationJobCompleted, AutomationJobFailed, AutomationJobCancelled]}
+        url: {type: string, description: "Where to POST the event; it starts with http:// or https://"}
+        headers: {type: array, items: {$ref: '#/components/schemas/HeaderPair'}}
+        ignore_certificate_errors: {type: boolean, default: false}
+        timeout_ms: {type: integer, format: int64, minimum: 500, default: 5000, description: "How long one call may take"}
+        attempts: {type: integer, minimum: 1, default: 1, description: "How many calls are made before giving up"}
+    HeaderPair:
+      type: object
+      required: [name, value]
+      properties:
+        name: {type: string}
+        value: {type: string, description: "Shown as ***** by GET /integrations"}
+    HookScript:
+      type: object
+      required: [name, on, run]
+      properties:
+        name: {type: string}
+        on:
+          type: array
+          description: "The event types it listens to, as for a webhook"
+          items: {type: string}
+        run: {$ref: '#/components/schemas/HookRun'}
+    HookRun:
+      type: object
+      required: [type]
+      description: "What a script runs: `command` through the system shell, or `executable` with `args`"
+      properties:
+        type: {type: string, enum: [command, executable]}
+        command: {type: string}
+        executable: {type: string}
+        args: {type: array, items: {type: string}}
+    WebhookDelivery:
+      type: object
+      required: [name, at_ms, event, ok, attempts]
+      properties:
+        name: {type: string}
+        at_ms: {type: integer, format: int64, description: "When the delivery ended, in milliseconds since the Unix epoch"}
+        event: {type: string, description: "The event type delivered"}
+        ok: {type: boolean}
+        status: {type: integer, description: "The HTTP status the endpoint answered with, if it answered"}
+        error: {type: string, description: "Why the delivery failed"}
+        attempts: {type: integer, description: "How many calls were made"}
     ScriptInfo:
       type: object
       required: [name, enabled, state, events, handled, errors, log]

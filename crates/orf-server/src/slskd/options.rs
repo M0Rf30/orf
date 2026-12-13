@@ -23,7 +23,8 @@ use crate::auth::Identity;
 use crate::daemon::Daemon;
 use crate::error::ApiError;
 use crate::settings::ServerSettings;
-use crate::{settings_file, time};
+use crate::settings_file;
+use orf_hooks::time;
 
 const REDACTED: &str = "*****";
 

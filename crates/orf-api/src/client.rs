@@ -16,12 +16,13 @@ use serde::de::DeserializeOwned;
 use crate::v1::{
     API_PREFIX, AddInterest, AddListEntry, AddShareRoot, AddWant, AddWish, ApiErrorBody,
     AutomationStatus, BuddyPatch, Conversation, DirectoryRequest, EnqueueRequest, EnqueueResult,
-    EventInfo, InterestsInfo, ItemRelatedInfo, JobDetail, JobInfo, JoinedRoom, ListEntryInfo,
-    LoginRequest, MusicBrainzHit, PortCheck, PrivateMessage, RecommendationsInfo, RemoteDirectory,
-    RoomMessage, RoomSummary, ScriptInfo, ScriptPatch, SearchInfo, SearchRequest, ServerEvent,
-    SessionInfo, ShareRootInfo, ShareStatus, StreamInfo, StreamRequest, TextBody, TokenResponse,
-    TransferInfo, UserEndpoint, UserProfile, UserStatus, WantInfo, WantKind, WantPatch, WishInfo,
-    WishPatch,
+    EventInfo, Integrations, InterestsInfo, ItemRelatedInfo, JobDetail, JobInfo, JoinedRoom,
+    ListEntryInfo, LoginRequest, MusicBrainzHit, NowPlayingPreviewRequest, NowPlayingTarget,
+    NowPlayingText, PortCheck, PrivateMessage, RecommendationsInfo, RemoteDirectory,
+    RestartRequired, RoomMessage, RoomSummary, ScriptInfo, ScriptPatch, SearchInfo, SearchRequest,
+    ServerEvent, SessionInfo, ShareRootInfo, ShareStatus, StreamInfo, StreamRequest, TextBody,
+    TokenResponse, TransferInfo, UserEndpoint, UserProfile, UserStatus, WantInfo, WantKind,
+    WantPatch, WebhookConfig, WebhookDelivery, WishInfo, WishPatch,
 };
 use crate::{SearchResponse, SharedListing};
 
@@ -666,6 +667,53 @@ impl Client {
     pub async fn check_port(&self) -> Result<PortCheck> {
         self.post("/session/port-check", &serde_json::Value::Null)
             .await
+    }
+
+    // Integrations
+
+    /// The webhooks and scripts the daemon runs (header values redacted).
+    pub async fn integrations(&self) -> Result<Integrations> {
+        self.get("/integrations").await
+    }
+
+    /// Replaces the webhooks and scripts; they apply after a restart. A header value sent back as
+    /// `REDACTED` keeps the saved one.
+    pub async fn set_integrations(&self, integrations: &Integrations) -> Result<RestartRequired> {
+        Self::json(
+            self.request(Method::PUT, "/integrations")
+                .json(integrations),
+        )
+        .await
+    }
+
+    /// The last delivery of each webhook that has made one.
+    pub async fn webhook_deliveries(&self) -> Result<Vec<WebhookDelivery>> {
+        self.get("/integrations/deliveries").await
+    }
+
+    /// Sends a `Noop` event to a webhook once and reports what came of it.
+    pub async fn test_webhook(&self, webhook: &WebhookConfig) -> Result<WebhookDelivery> {
+        self.post("/integrations/webhooks/test", webhook).await
+    }
+
+    // Now playing
+
+    /// What the settings (the saved ones when `now_playing` is `None`) make of what is playing;
+    /// `text` is `None` when nothing plays. A source that fails is an error.
+    pub async fn preview_now_playing(
+        &self,
+        now_playing: Option<&serde_json::Value>,
+    ) -> Result<NowPlayingText> {
+        let body = NowPlayingPreviewRequest {
+            now_playing: now_playing.cloned(),
+        };
+        self.post("/now-playing/preview", &body).await
+    }
+
+    /// Says what is playing in a joined room or to a user; `text` is `None`, and nothing is
+    /// sent, when nothing plays.
+    pub async fn say_now_playing(&self, target: &NowPlayingTarget) -> Result<NowPlayingText> {
+        self.post("/now-playing/say", target).await
     }
 
     // Settings and events

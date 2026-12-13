@@ -15,12 +15,13 @@ use crate::auth::{Lockouts, Revocations};
 use crate::automation::DaemonHost;
 use crate::chat::Chat;
 use crate::error::ApiError;
-use crate::events::Bus;
 use crate::logs::LogBuffer;
 use crate::searches::Searches;
 use crate::settings::ServerSettings;
-use crate::time;
 use crate::transfers::Transfers;
+use orf_hooks::deliver::Deliveries;
+use orf_hooks::events::Bus;
+use orf_hooks::time;
 
 /// Where the daemon keeps its files.
 #[derive(Debug, Clone)]
@@ -42,6 +43,8 @@ pub struct Daemon {
     pub paths: Paths,
     pub started_at_ms: i64,
     pub bus: Bus,
+    /// The last delivery of each webhook.
+    pub deliveries: Arc<Deliveries>,
     /// What the WebSocket pushes.
     pub live: broadcast::Sender<ServerEvent>,
     pub searches: Searches,
@@ -53,6 +56,8 @@ pub struct Daemon {
     pub automation: orf_automation::Automation,
     /// The user's scripts, which react to what the engine and automation report.
     pub scripts: orf_script::Scripts,
+    /// The built-in helpers (now-playing sender, leech detector) while any is enabled.
+    helpers: std::sync::Mutex<Option<orf_helpers::Helpers>>,
     pub lockouts: Lockouts,
     /// Login tokens that were logged out.
     pub revoked: Revocations,
@@ -88,6 +93,7 @@ impl Daemon {
         let events = engine.subscribe();
         let daemon = Arc::new_cyclic(|this| Self {
             bus: Bus::new(store.clone()),
+            deliveries: Arc::new(Deliveries::default()),
             streams: StreamManager::new(engine.clone()),
             subsonic: crate::subsonic::Cache::default(),
             automation: orf_automation::Automation::start(
@@ -101,6 +107,7 @@ impl Daemon {
                 &engine.config().scripts,
                 scripts_dir,
             ),
+            helpers: std::sync::Mutex::new(None),
             engine,
             store,
             settings,
@@ -122,9 +129,26 @@ impl Daemon {
         });
         daemon.load_searches().await;
         crate::chat::spawn_tracker(&daemon);
-        crate::hooks::spawn(&daemon);
+        // The hooks run as long as the daemon does.
+        drop(orf_hooks::deliver::spawn(
+            &daemon.bus,
+            daemon.settings.webhooks.clone(),
+            daemon.settings.scripts.clone(),
+            daemon.deliveries.clone(),
+        ));
         daemon.resume_downloads().await;
         daemon.scripts.start(events).await;
+        let helpers = orf_helpers::Helpers::start(
+            &daemon.engine,
+            daemon.store.clone(),
+            &daemon.config().helpers,
+            &daemon.config().now_playing,
+            &daemon.chat.joined(),
+        );
+        *daemon
+            .helpers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(helpers);
         Ok(daemon)
     }
 
@@ -166,6 +190,18 @@ impl Daemon {
             started_at: self.started_at_ms / 1000,
             shared_files: u32::try_from(files).unwrap_or(u32::MAX),
             shared_directories: u32::try_from(folders).unwrap_or(u32::MAX),
+        }
+    }
+
+    /// Stops the helpers.
+    pub fn shutdown_helpers(&self) {
+        let helpers = self
+            .helpers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(helpers) = helpers {
+            helpers.shutdown();
         }
     }
 

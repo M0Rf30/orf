@@ -460,6 +460,196 @@ impl ScriptSettings {
     }
 }
 
+/// The built-in helpers (`[helpers]`): what replaces the useful plugins Nicotine+ bundles. Each
+/// is off until its `enabled` is set.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HelperSettings {
+    pub anti_shout: AntiShoutSettings,
+    pub spam_filter: SpamFilterSettings,
+    pub multipaste: MultipasteSettings,
+    pub leech_detector: LeechDetectorSettings,
+    pub auto_browse: AutoBrowseSettings,
+    pub now_playing_sender: NowPlayingSenderSettings,
+}
+
+/// Nicotine+'s `anti_shout`: a chat line in capitals is shown capitalised like a sentence, with
+/// ` [as]` after it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AntiShoutSettings {
+    pub enabled: bool,
+    /// Capitals per hundred lowercase letters above which a line counts as shouting.
+    pub max_caps_percent: u32,
+    /// Lines this long or shorter are left alone.
+    pub min_length: u32,
+}
+
+impl Default for AntiShoutSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            max_caps_percent: 60,
+            min_length: 10,
+        }
+    }
+}
+
+/// Nicotine+'s `spamfilter`: drops ASCII art and walls of text in rooms, and messages with an
+/// unwanted phrase in rooms and private chats.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SpamFilterSettings {
+    pub enabled: bool,
+    /// A room line at least this long made of fewer than `max_diff_characters` different
+    /// characters is ASCII art.
+    pub min_length: u32,
+    pub max_diff_characters: u32,
+    /// A room line longer than this is dropped.
+    pub max_length: u32,
+    /// A message containing one of these, in any case, is dropped.
+    pub phrases: Vec<String>,
+}
+
+impl Default for SpamFilterSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            min_length: 200,
+            max_diff_characters: 10,
+            max_length: 400,
+            phrases: Vec::new(),
+        }
+    }
+}
+
+/// Nicotine+'s `multipaste`: a message of several lines goes out as one message per line.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MultipasteSettings {
+    pub enabled: bool,
+    /// The most lines sent to a room; the rest are dropped.
+    pub max_public_lines: u32,
+    /// The most lines sent to a user.
+    pub max_private_lines: u32,
+}
+
+impl Default for MultipasteSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            max_public_lines: 4,
+            max_private_lines: 8,
+        }
+    }
+}
+
+/// Nicotine+'s `leech_detector`: a user who downloads from us but shares fewer files or folders
+/// than this gets `message` once their upload is done, once ever. Buddies are never messaged.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LeechDetectorSettings {
+    pub enabled: bool,
+    pub min_files: u32,
+    pub min_folders: u32,
+    /// Each line is a message of its own; `%files%` and `%folders%` stand for the minimums. An
+    /// empty message only logs the leecher.
+    pub message: String,
+}
+
+impl Default for LeechDetectorSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            min_files: 1,
+            min_folders: 1,
+            message: "Please consider sharing more files if you would like to download from me \
+                      again. Thanks :)"
+                .to_owned(),
+        }
+    }
+}
+
+/// Nicotine+'s `auto_user_browse`: the shares of these users are browsed when they come online.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AutoBrowseSettings {
+    pub enabled: bool,
+    pub users: Vec<String>,
+}
+
+/// Nicotine+'s `now_playing_sender`: each new track of `[now_playing]` is said in these rooms.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct NowPlayingSenderSettings {
+    pub enabled: bool,
+    pub rooms: Vec<String>,
+}
+
+/// Where the track playing now is read from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NowPlayingSource {
+    /// A media player on the session bus (aulos, rmpd's MPRIS bridge, …).
+    #[default]
+    Mpris,
+    /// `playing-now` of a ListenBrainz user.
+    Listenbrainz,
+    /// The latest scrobble of a Last.fm user; needs an API key.
+    Lastfm,
+    /// The latest scrobble of a Libre.fm user.
+    Librefm,
+    /// The first line a shell command prints.
+    Command,
+}
+
+/// What `/now` says and the now-playing sender sends (`[now_playing]`).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct NowPlayingSettings {
+    pub source: NowPlayingSource,
+    /// The MPRIS player (`aulos` for `org.mpris.MediaPlayer2.aulos`); empty takes the first one.
+    pub player: String,
+    /// The ListenBrainz, Last.fm or Libre.fm user.
+    pub username: String,
+    pub lastfm_api_key: Option<String>,
+    /// Run by `sh -c` for the `command` source.
+    pub command: String,
+    /// Nicotine+'s placeholders: `$n` artist - title, `$t` title, `$a` artist, `$b` album, `$c`
+    /// comment, `$k` track number, `$l` length, `$y` year, `$r` bitrate, `$f` file, `$p` player.
+    pub format: String,
+}
+
+impl Default for NowPlayingSettings {
+    fn default() -> Self {
+        Self {
+            source: NowPlayingSource::default(),
+            player: String::new(),
+            username: String::new(),
+            lastfm_api_key: None,
+            command: String::new(),
+            format: "$n".to_owned(),
+        }
+    }
+}
+
+// Keeps the API key out of logs.
+impl std::fmt::Debug for NowPlayingSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NowPlayingSettings")
+            .field("source", &self.source)
+            .field("player", &self.player)
+            .field("username", &self.username)
+            .field(
+                "lastfm_api_key",
+                &self.lastfm_api_key.as_ref().map(|_| "<redacted>"),
+            )
+            .field("command", &self.command)
+            .field("format", &self.format)
+            .finish()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;

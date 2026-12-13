@@ -19,6 +19,8 @@ pub enum ListKind {
     BannedIps,
     /// Addresses whose messages we hide.
     IgnoredIps,
+    /// Users the leech detector has messaged; they are not messaged again.
+    MessagedLeechers,
 }
 
 impl ListKind {
@@ -28,6 +30,7 @@ impl ListKind {
             Self::IgnoredUsers => 1,
             Self::BannedIps => 2,
             Self::IgnoredIps => 3,
+            Self::MessagedLeechers => 4,
         }
     }
 }

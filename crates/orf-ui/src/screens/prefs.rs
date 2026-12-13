@@ -11,6 +11,9 @@ use gpui::{
 };
 
 use super::automation_prefs::AutomationForm;
+use super::helpers_prefs::HelpersForm;
+use super::integrations_prefs::IntegrationsForm;
+use super::nowplaying_prefs::NowPlayingForm;
 use crate::app::{Act, MenuEntry, OrfApp};
 use crate::i18n;
 use crate::model::{Command, ImportSource, Settings, ShareRoot};
@@ -156,6 +159,9 @@ pub struct PrefsScreen {
     remote_url: InputField,
     remote_key: SecretField,
     pub(super) automation: AutomationForm,
+    pub(crate) helpers: HelpersForm,
+    pub(crate) now_playing: NowPlayingForm,
+    pub(crate) integrations: IntegrationsForm,
     pub(crate) scripts: super::scripts_prefs::ScriptsView,
     /// What the last save answered.
     saved: Option<Result<(), String>>,
@@ -196,6 +202,9 @@ impl PrefsScreen {
             remote_url: InputField::new(cx),
             remote_key: SecretField::new(cx),
             automation: AutomationForm::new(cx),
+            helpers: HelpersForm::new(cx),
+            now_playing: NowPlayingForm::new(cx),
+            integrations: IntegrationsForm::default(),
             scripts: super::scripts_prefs::ScriptsView::default(),
             saved: None,
         }
@@ -231,6 +240,9 @@ impl PrefsScreen {
         self.description.set_text(&s.description, cx);
         self.auto_join.set_text(&s.auto_join.join(", "), cx);
         self.automation.load(&s.automation, cx);
+        self.helpers.load(&s.helpers, cx);
+        self.now_playing.load(&s.now_playing, cx);
+        self.integrations.load(&s.integrations, cx);
     }
 
     /// Opens the page of `section`, which on a phone is a step past the list of pages.
@@ -265,6 +277,9 @@ impl PrefsScreen {
         s.description = self.description.text(cx).trim().to_owned();
         s.auto_join = split(&self.auto_join.text(cx));
         s.automation = self.automation.collect(&self.draft.automation, cx);
+        s.helpers = self.helpers.collect(&self.draft.helpers, cx);
+        s.now_playing = self.now_playing.collect(&self.draft.now_playing, cx);
+        s.integrations = self.integrations.collect(cx);
         s
     }
 }
@@ -301,6 +316,9 @@ fn changes(a: &Settings, b: &Settings) -> usize {
         a.description != b.description,
         a.auto_join != b.auto_join,
         a.automation != b.automation,
+        a.helpers != b.helpers,
+        a.now_playing != b.now_playing,
+        a.integrations != b.integrations,
     ]
     .into_iter()
     .filter(|d| *d)
@@ -453,8 +471,10 @@ impl OrfApp {
                         .on_click(cx.listener(move |app, _, _, cx| {
                             app.prefs_view.section = section;
                             app.prefs_view.detail = true;
-                            if section == Section::Scripts {
-                                app.send(Command::RefreshScripts);
+                            match section {
+                                Section::Scripts => app.send(Command::RefreshScripts),
+                                Section::Integrations => app.send(Command::RefreshDeliveries),
+                                _ => {}
                             }
                             cx.notify();
                         })),
@@ -476,9 +496,9 @@ impl OrfApp {
             Section::Daemon => self.pref_daemon(&t, cx),
             Section::Automation => self.pref_automation(&t, cx),
             Section::Scripts => self.pref_scripts(&t, cx),
-            Section::NowPlaying | Section::Helpers | Section::Integrations => {
-                self.pref_later(section, &t)
-            }
+            Section::NowPlaying => self.pref_now_playing(&t, cx),
+            Section::Helpers => self.pref_helpers(&t, cx),
+            Section::Integrations => self.pref_integrations(&t, cx),
         };
         let status = match (&self.prefs_view.saved, n) {
             (_, n) if n > 0 => div()
@@ -1319,31 +1339,6 @@ impl OrfApp {
     #[cfg(target_arch = "wasm32")]
     fn pref_attach(&mut self, page: Div, t: &Theme, _cx: &mut Context<Self>) -> AnyElement {
         page.child(note(t!("pref-daemon-local"), t))
-            .into_any_element()
-    }
-
-    fn pref_later(&mut self, section: Section, t: &Theme) -> AnyElement {
-        let body = match section {
-            Section::NowPlaying => t!("pref-nowplaying-body"),
-            Section::Helpers => t!("pref-helpers-body"),
-            _ => t!("pref-integrations-body"),
-        };
-        self.page(section.label(), t)
-            .child(
-                super::common::card(t)
-                    .p(px(20.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(Badge::new(t!("later-badge")).tone(Tone::Plain)),
-                    )
-                    .child(div().text_color(t.fg_2).child(body)),
-            )
             .into_any_element()
     }
 }

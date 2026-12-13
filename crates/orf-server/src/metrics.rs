@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 
 use crate::daemon::Daemon;
 use crate::error::ApiError;
-use crate::time;
+use orf_hooks::time;
 
 pub struct Metric {
     pub name: &'static str,

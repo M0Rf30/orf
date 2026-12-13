@@ -177,6 +177,7 @@ pub async fn run(loaded: Loaded, logs: LogBuffer) -> Result<bool, String> {
     }
     daemon.automation.shutdown();
     daemon.scripts.shutdown();
+    daemon.shutdown_helpers();
     daemon.engine.shutdown().await;
     served.map_err(|error| error.to_string())?;
     Ok(daemon.restart.load(Ordering::Relaxed))

@@ -91,7 +91,7 @@ impl<S: Subscriber> Layer<S> for BufferLayer {
             Level::ERROR => "Error",
         };
         self.0.push(LogRecord {
-            timestamp: crate::time::iso(crate::time::now_ms()),
+            timestamp: orf_hooks::time::iso(orf_hooks::time::now_ms()),
             context: event.metadata().target().to_owned(),
             sub_context: None,
             level: level.to_owned(),

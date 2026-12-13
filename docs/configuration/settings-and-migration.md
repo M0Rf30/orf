@@ -178,6 +178,53 @@ The daemon's `GET /settings` shows the AcoustID key, the Last.fm key and the pas
 
 Switching a script on or off in the app or with `PATCH /api/orf/v1/scripts/{name}` updates `enabled` and applies at once; the limits apply at the next start. See [scripts](../usage/scripts.md).
 
+### `[helpers]`
+
+The built-in helpers replace the Nicotine+ plugins of the same name. Each is off until its `enabled` is `true`, and applies at once when changed in the app.
+
+| Key | Default |
+|---|---|
+| `anti_shout.enabled` | `false` (a chat line in capitals is shown capitalised like sentences, with ` [as]` after it; text with `://` in it is left alone) |
+| `anti_shout.max_caps_percent` | `60` (0 to 100; capitals per hundred lowercase letters above which a line is shouting; a line of capitals only always is) |
+| `anti_shout.min_length` | `10` (lines this long or shorter are left alone) |
+| `spam_filter.enabled` | `false` (drops the lines below from what arrives) |
+| `spam_filter.min_length` | `200` (a room line this long with fewer than `max_diff_characters` different characters is ASCII art and is dropped) |
+| `spam_filter.max_diff_characters` | `10` |
+| `spam_filter.max_length` | `400` (a longer room line is dropped) |
+| `spam_filter.phrases` | `[]` (a room line or private message containing one, in any case, is dropped; none may be blank) |
+| `multipaste.enabled` | `false` (a message of several lines is sent as one message per non-empty line) |
+| `multipaste.max_public_lines` | `4` (at least 1; the most lines sent to a room, the rest are dropped) |
+| `multipaste.max_private_lines` | `8` (at least 1; the same for a user) |
+| `leech_detector.enabled` | `false` (a user who downloads from us but shares fewer files or folders than the minimums gets the message once their upload is done, once ever; buddies are never messaged) |
+| `leech_detector.min_files` | `1` |
+| `leech_detector.min_folders` | `1` (at least 1) |
+| `leech_detector.message` | `Please consider sharing more files if you would like to download from me again. Thanks :)` (each line is a message of its own; `%files%` and `%folders%` stand for the minimums; empty only logs the leecher) |
+| `auto_browse.enabled` | `false` (the shares of the listed users are browsed when they come online) |
+| `auto_browse.users` | `[]` |
+| `now_playing_sender.enabled` | `false` (each new track of `[now_playing]` is said in the listed rooms) |
+| `now_playing_sender.rooms` | `[]` |
+
+Dropped chat lines are logged. The filters run in the engine, so the daemon and the desktop app show the same text.
+
+### `[now_playing]`
+
+What `/now` says and the now-playing sender sends.
+
+| Key | Default |
+|---|---|
+| `source` | `mpris` (`mpris`: a media player on the session bus; `listenbrainz`: the `playing-now` of `username`; `lastfm`: the latest scrobble of `username`, needs `lastfm_api_key`; `librefm`: the latest scrobble of `username`; `command`: the first line `command` prints) |
+| `player` | empty (the MPRIS player, such as `aulos`; empty takes the first one) |
+| `username` | empty (the ListenBrainz, Last.fm or Libre.fm user) |
+| `lastfm_api_key` | none |
+| `command` | empty (run by `sh -c`) |
+| `format` | `$n` (not blank) |
+
+The format takes Nicotine+'s placeholders: `$n` artist - title, `$t` title, `$a` artist, `$b` album, `$c` comment, `$k` track number, `$l` length, `$y` year, `$r` bitrate, `$f` file, `$p` player.
+
+### `[daemon]`
+
+The daemon's own settings, in slskd's layout: `web`, `integration`, `metrics` and `relay`. `integration.webhooks` and `integration.scripts` are slskd's webhooks and scripts for events such as a finished download; both `orfd` and the desktop app deliver them. orf keeps the table as it is when the app writes `orf.toml` back.
+
 ## Importing from Nicotine+
 
 ```

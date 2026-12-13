@@ -1,0 +1,36 @@
+[package]
+name = "orf-helpers"
+description = "orf's built-in helpers: now playing, the now-playing sender and the leech detector, run beside the engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+orf-core.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time", "process", "macros"] }
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+# The same spec as orf-automation, so the dependency tree stays unified.
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+
+# MPRIS over the D-Bus session bus. zbus 6's own runtime, not its tokio feature: the desktop's
+# other D-Bus users (the portals) run outside tokio and share this zbus.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "6"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "time", "test-util"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_lifetimes = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"

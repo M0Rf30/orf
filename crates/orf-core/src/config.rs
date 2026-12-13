@@ -13,7 +13,7 @@
 //! | `download_dir`  | `ORF_DOWNLOAD_DIR`  | `<XDG downloads>/orf`  |
 //!
 //! Beyond those, `orf.toml` has the tables `[profile]`, `[downloads]`, `[streaming]`, `[search]`, `[retention]`,
-//! `[rooms]`, `[shares]`, `[uploads]`, `[network]`, `[ui]`, `[automation]` and `[scripts]` (see `docs/configuration/settings-and-migration.md`),
+//! `[rooms]`, `[shares]`, `[uploads]`, `[network]`, `[ui]`, `[automation]`, `[scripts]`, `[helpers]`, `[now_playing]` and `[daemon]` (see `docs/configuration/settings-and-migration.md`),
 //! and a few more variables: `ORF_DATABASE`, `ORF_SHARED_DIRS` (a `:`-separated list), `ORF_UPLOAD_SLOTS`,
 //! `ORF_UPLOAD_SPEED_LIMIT`, `ORF_DOWNLOAD_SPEED_LIMIT`, `ORF_UPNP`, `ORF_PORT_CHECK` and `ORF_ACCEPT_CHILDREN`.
 //!
@@ -28,8 +28,8 @@ use serde::{Deserialize, Serialize};
 use crate::error::ConfigError;
 use crate::nat::NatSettings;
 use crate::settings::{
-    AutomationSettings, DownloadSettings, ProfileSettings, RetentionSettings, RoomSettings,
-    ScriptSettings, SearchSettings, StreamSettings, UiSettings,
+    AutomationSettings, DownloadSettings, HelperSettings, NowPlayingSettings, ProfileSettings,
+    RetentionSettings, RoomSettings, ScriptSettings, SearchSettings, StreamSettings, UiSettings,
 };
 use crate::shares::{ShareRootConfig, ShareSettings};
 use crate::uploads::UploadSettings;
@@ -39,7 +39,7 @@ const DEFAULT_SERVER_PORT: u16 = 2416;
 const DEFAULT_LISTEN_PORT: u16 = 2234;
 
 /// The engine's settings.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     /// `host` or `host:port` of the Soulseek server.
@@ -65,6 +65,13 @@ pub struct Config {
     pub ui: UiSettings,
     pub automation: AutomationSettings,
     pub scripts: ScriptSettings,
+    pub helpers: HelperSettings,
+    pub now_playing: NowPlayingSettings,
+    /// The daemon's own settings (`[daemon]`, slskd's `web`, `integration`, `metrics` and `relay`
+    /// layout). The engine never reads them; `orfd` and the desktop's webhooks do. Kept so a
+    /// file the desktop writes back loses nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub daemon: Option<toml::Table>,
 }
 
 impl Default for Config {
@@ -91,6 +98,9 @@ impl Default for Config {
             ui: UiSettings::default(),
             automation: AutomationSettings::default(),
             scripts: ScriptSettings::default(),
+            helpers: HelperSettings::default(),
+            now_playing: NowPlayingSettings::default(),
+            daemon: None,
         }
     }
 }
@@ -118,6 +128,9 @@ impl fmt::Debug for Config {
             .field("ui", &self.ui)
             .field("automation", &self.automation)
             .field("scripts", &self.scripts)
+            .field("helpers", &self.helpers)
+            .field("now_playing", &self.now_playing)
+            .field("daemon", &self.daemon.as_ref().map(|_| "<redacted>"))
             .finish()
     }
 }
@@ -339,6 +352,50 @@ impl Config {
                     ScriptSettings::MEMORY_RANGE_MB.start(),
                     ScriptSettings::MEMORY_RANGE_MB.end()
                 ),
+            ));
+        }
+        let helpers = &self.helpers;
+        if helpers.anti_shout.max_caps_percent > 100 {
+            return Err(invalid(
+                "helpers.anti_shout.max_caps_percent",
+                format!("{} is above 100", helpers.anti_shout.max_caps_percent),
+            ));
+        }
+        for (key, lines) in [
+            (
+                "helpers.multipaste.max_public_lines",
+                helpers.multipaste.max_public_lines,
+            ),
+            (
+                "helpers.multipaste.max_private_lines",
+                helpers.multipaste.max_private_lines,
+            ),
+        ] {
+            if lines == 0 {
+                return Err(invalid(key, "at least one line must be sent".to_owned()));
+            }
+        }
+        if helpers.leech_detector.min_folders == 0 {
+            return Err(invalid(
+                "helpers.leech_detector.min_folders",
+                "the minimum is 1".to_owned(),
+            ));
+        }
+        if helpers
+            .spam_filter
+            .phrases
+            .iter()
+            .any(|phrase| phrase.trim().is_empty())
+        {
+            return Err(invalid(
+                "helpers.spam_filter.phrases",
+                "a phrase is blank".to_owned(),
+            ));
+        }
+        if self.now_playing.format.trim().is_empty() {
+            return Err(invalid(
+                "now_playing.format",
+                "the format is empty".to_owned(),
             ));
         }
         if let Some(root) = self
@@ -765,6 +822,38 @@ mod tests {
         let back = Config::from_sources(Some(&text), &env(&[])).unwrap();
         assert_eq!(back, config);
     }
+
+    #[test]
+    fn the_daemon_table_survives_a_write_back() {
+        let text =
+            "[daemon.web]\nport = 5030\n\n[[daemon.integration.webhooks]]\nurl = \"http://x\"\n";
+        let config = Config::from_sources(Some(text), &env(&[])).unwrap();
+        let written = config.to_toml().unwrap();
+        let back = Config::from_sources(Some(&written), &env(&[])).unwrap();
+        assert_eq!(back.daemon, config.daemon);
+        assert!(back.daemon.is_some_and(|daemon| {
+            daemon.contains_key("web") && daemon.contains_key("integration")
+        }));
+    }
+
+    #[test]
+    fn the_helper_and_now_playing_settings_are_checked() {
+        let bad = |text: &str| Config::from_sources(Some(text), &env(&[])).is_err();
+        assert!(bad("[helpers.anti_shout]\nmax_caps_percent = 101\n"));
+        assert!(bad("[helpers.multipaste]\nmax_public_lines = 0\n"));
+        assert!(bad("[helpers.multipaste]\nmax_private_lines = 0\n"));
+        assert!(bad("[helpers.leech_detector]\nmin_folders = 0\n"));
+        assert!(bad("[helpers.spam_filter]\nphrases = [\"ok\", \"  \"]\n"));
+        assert!(bad("[now_playing]\nformat = \" \"\n"));
+        assert!(
+            Config::from_sources(
+                Some("[helpers.anti_shout]\nmax_caps_percent = 100\n"),
+                &env(&[])
+            )
+            .is_ok()
+        );
+    }
+
     #[test]
     fn scripts_are_off_until_listed_and_their_limits_are_checked() {
         let config = Config::from_sources(None, &env(&[])).unwrap();

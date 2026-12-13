@@ -572,7 +572,8 @@ async fn upload_shares(context: &Arc<Context>, link: &Arc<Link>) -> Result<(), S
     let path = temporary.0.clone();
     let listed = tokio::task::spawn_blocking(move || {
         let files = shares.export_public();
-        database::write(&path, &files, crate::time::now_ms()).map_err(|error| error.to_string())?;
+        database::write(&path, &files, orf_hooks::time::now_ms())
+            .map_err(|error| error.to_string())?;
         Ok::<_, String>(shares_json(&shares.roots(), &files))
     })
     .await

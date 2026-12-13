@@ -5,113 +5,12 @@
 //! names, flag enums as comma separated names, and absent values left out.
 
 use orf_api::SharedFile;
-use orf_core::store::{Direction, MessageRecord, StoredResponse, TransferRecord, TransferStates};
+use orf_core::store::StoredResponse;
+use orf_hooks::payload::put;
 use serde_json::{Map, Value, json};
 
 use crate::searches::SearchEntry;
-use crate::time;
-
-/// Sets `key` unless the value is absent.
-fn put<T: Into<Value>>(map: &mut Map<String, Value>, key: &str, value: Option<T>) {
-    if let Some(value) = value {
-        map.insert(key.to_owned(), value.into());
-    }
-}
-
-/// The names of `Soulseek.TransferStates`, by ascending value.
-const STATE_NAMES: &[(u32, &str)] = &[
-    (TransferStates::REQUESTED.0, "Requested"),
-    (TransferStates::QUEUED.0, "Queued"),
-    (TransferStates::INITIALIZING.0, "Initializing"),
-    (TransferStates::IN_PROGRESS.0, "InProgress"),
-    (TransferStates::COMPLETED.0, "Completed"),
-    (TransferStates::SUCCEEDED.0, "Succeeded"),
-    (TransferStates::CANCELLED.0, "Cancelled"),
-    (TransferStates::TIMED_OUT.0, "TimedOut"),
-    (TransferStates::ERRORED.0, "Errored"),
-    (TransferStates::REJECTED.0, "Rejected"),
-    (TransferStates::ABORTED.0, "Aborted"),
-    (TransferStates::LOCALLY.0, "Locally"),
-    (TransferStates::REMOTELY.0, "Remotely"),
-];
-
-/// `Completed, Succeeded`: how .NET writes a flags enum.
-#[must_use]
-pub fn states_string(states: TransferStates) -> String {
-    let names: Vec<&str> = STATE_NAMES
-        .iter()
-        .filter(|(bit, _)| states.0 & bit != 0)
-        .map(|(_, name)| *name)
-        .collect();
-    if names.is_empty() {
-        "None".to_owned()
-    } else {
-        names.join(", ")
-    }
-}
-
-/// An instant in seconds, as slskd writes it.
-fn instant(seconds: i64) -> String {
-    time::iso(seconds.saturating_mul(1000))
-}
-
-/// `slskd.Transfers.Transfer`.
-#[must_use]
-pub fn transfer(record: &TransferRecord) -> Value {
-    let mut out = Map::new();
-    put(&mut out, "batchId", record.batch_id.clone());
-    out.insert("id".to_owned(), json!(crate::ids::guid(record.id)));
-    out.insert("username".to_owned(), json!(record.username));
-    out.insert(
-        "direction".to_owned(),
-        json!(match record.direction {
-            Direction::Download => "Download",
-            Direction::Upload => "Upload",
-        }),
-    );
-    out.insert("filename".to_owned(), json!(record.remote_path));
-    out.insert("size".to_owned(), json!(record.size));
-    out.insert("state".to_owned(), json!(states_string(record.state)));
-    out.insert(
-        "requestedAt".to_owned(),
-        json!(instant(record.requested_at)),
-    );
-    put(&mut out, "enqueuedAt", record.enqueued_at.map(instant));
-    put(&mut out, "startedAt", record.started_at.map(instant));
-    put(&mut out, "endedAt", record.ended_at.map(instant));
-    out.insert(
-        "bytesTransferred".to_owned(),
-        json!(record.bytes_transferred),
-    );
-    #[allow(clippy::cast_precision_loss)]
-    let speed = record.average_speed as f64;
-    out.insert("averageSpeed".to_owned(), json!(speed));
-    put(&mut out, "placeInQueue", record.queue_position);
-    put(&mut out, "exception", record.exception.clone());
-    out.insert("attempts".to_owned(), json!(1));
-    out.insert("removed".to_owned(), json!(false));
-    let remaining = record.size.saturating_sub(record.bytes_transferred);
-    out.insert("bytesRemaining".to_owned(), json!(remaining));
-    if let Some(started) = record.started_at {
-        let end = record.ended_at.unwrap_or_else(time::now_secs);
-        #[allow(clippy::cast_precision_loss)]
-        let elapsed = (end - started).max(0) as f64;
-        out.insert("elapsedTime".to_owned(), json!(time::timespan(elapsed)));
-    }
-    #[allow(clippy::cast_precision_loss)]
-    let percent = if record.size == 0 {
-        0.0
-    } else {
-        record.bytes_transferred as f64 / record.size as f64 * 100.0
-    };
-    out.insert("percentComplete".to_owned(), json!(percent));
-    if record.state.contains(TransferStates::IN_PROGRESS) && record.average_speed > 0 {
-        #[allow(clippy::cast_precision_loss)]
-        let left = remaining as f64 / record.average_speed as f64;
-        out.insert("remainingTime".to_owned(), json!(time::timespan(left)));
-    }
-    Value::Object(out)
-}
+use orf_hooks::time;
 
 /// The extension of a file name, without the dot.
 fn extension(name: &str) -> &str {
@@ -231,46 +130,9 @@ pub fn search(entry: &SearchEntry, responses: Option<&[StoredResponse]>) -> Valu
     Value::Object(out)
 }
 
-/// `slskd.Messaging.PrivateMessage`.
-#[must_use]
-pub fn private_message(record: &MessageRecord, _own: &str) -> Value {
-    json!({
-        "timestamp": instant(record.sent_at),
-        "id": record.id,
-        "username": record.peer,
-        "direction": if record.incoming { "In" } else { "Out" },
-        "message": record.text,
-        "isAcknowledged": record.read,
-        "wasReplayed": false,
-    })
-}
-
-/// `slskd.Messaging.RoomMessage`.
-#[must_use]
-pub fn room_message(record: &MessageRecord, own: &str) -> Value {
-    json!({
-        "timestamp": instant(record.sent_at),
-        "username": record.peer,
-        "message": record.text,
-        "roomName": record.room.clone().unwrap_or_default(),
-        "direction": if record.peer == own { "Out" } else { "In" },
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn flags_are_written_in_value_order() {
-        let states = TransferStates::COMPLETED | TransferStates::SUCCEEDED;
-        assert_eq!(states_string(states), "Completed, Succeeded");
-        assert_eq!(
-            states_string(TransferStates::QUEUED | TransferStates::REMOTELY),
-            "Queued, Remotely"
-        );
-        assert_eq!(states_string(TransferStates::NONE), "None");
-    }
 
     #[test]
     fn a_directory_file_is_named_by_its_base_name() {

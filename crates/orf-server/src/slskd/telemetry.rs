@@ -14,13 +14,13 @@ use orf_core::store::{Direction, TransferRecord, TransferStates};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::dto::states_string;
 use super::{Reply, json};
 use crate::daemon::Daemon;
 use crate::error::ApiError;
 use crate::metrics;
-use crate::transfers::remote_directory;
-use crate::{ids, time};
+use orf_hooks::payload::remote_directory;
+use orf_hooks::payload::states_string;
+use orf_hooks::{ids, time};
 
 /// Every query parameter the reports take; each report reads its own.
 #[derive(Debug, Default, Deserialize)]

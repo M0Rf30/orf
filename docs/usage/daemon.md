@@ -106,6 +106,22 @@ orf adds events for streams and [automation](automation.md): `WantAdded`, `Autom
 
 These scripts are slskd's: an external program the daemon starts with the event as an argument. orf also runs Rhai scripts inside the process, which can answer the event themselves; see [scripts](scripts.md).
 
+**Editing them.** Preferences → Integrations (in the desktop and in the browser UI) edits the webhooks and scripts. Behind it are four routes of `/api/orf/v1`:
+
+- `GET /integrations` returns what the daemon runs now (`webhooks` and `scripts`), wherever it came from: `slskd.yml`, the environment or `orf.toml`. Header values are shown as `*****`.
+- `PUT /integrations` replaces them. They are saved in `[daemon.integration]` of `orf.toml`, in slskd's layout, and run after a restart (the answer is `{"restart_required": true}`). A header value sent back as `*****` keeps the value saved for the webhook and header of the same name. The daemon's rules apply: the URL starts with `http://` or `https://`, the timeout is at least 500 ms, a script has exactly one of `command` and `executable`, and event types are the ones above or `Any` (case does not matter). Hooks that `slskd.yml` defines come back after a restart if they are removed here, since only `orf.toml` is written. It needs an administrator login, not an API key.
+- `GET /integrations/deliveries` returns the last delivery of each webhook that has made one: when, the event type, whether it succeeded, the HTTP status, the error and how many attempts were made. The record lives in memory, so a restart clears it.
+- `POST /integrations/webhooks/test` sends a `Noop` event to a webhook (the body is a webhook as `GET /integrations` shows it) once, with its headers, timeout and certificate setting, and returns the delivery. It needs an administrator login.
+
+The desktop's local engine raises the same events and delivers the same webhooks and scripts, from the same `[daemon.integration]` table.
+
+## Now playing and helpers
+
+`orfd` runs the built-in helpers that `[helpers]` of `orf.toml` enables (the now-playing sender and the leech detector) from the start, with `[now_playing]` as their source. They follow the file after a restart.
+
+- `POST /api/orf/v1/now-playing/preview` shows what the now-playing settings find playing, sending nothing. The body is `{}` for the saved settings, or `{"now_playing": {…}}` with settings in `orf.toml`'s form to try (a `lastfm_api_key` of `*****` stands for the saved key). The answer is `{"text": "…"}`, with `null` when nothing plays. A source that fails (no player, no network, a failing command) answers 502 with its message.
+- `POST /api/orf/v1/now-playing/say` says the line, made with the saved settings, in a joined room (`{"room": "…"}`, 404 when we are not in it) or to a user (`{"user": "…"}`), as the room and private message routes do. The answer is the same `{"text": …}`; `null` means nothing played and nothing was sent.
+
 ## Deployment
 
 - **Docker**: image `ghcr.io/m0rf30/orf`, the release `orfd` on `gcr.io/distroless/cc-debian13:nonroot`, running as UID 65532 (`nonroot`). The data directory `/app` (`orf.toml`, `slskd.yml`, `orf.db`, `downloads/`) is owned by that UID, so a bind-mounted volume must be writable by 65532, not slskd's 1000. The root `Dockerfile` builds a static musl image on `scratch` from source, as UID 1000.

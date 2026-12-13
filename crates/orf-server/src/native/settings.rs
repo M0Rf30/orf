@@ -20,6 +20,8 @@ pub fn shown(daemon: &Daemon) -> Result<Value, ApiError> {
         .map_err(|error| ApiError::internal(error.to_string()))?;
     if let Value::Object(map) = &mut value {
         map.remove("password");
+        // The daemon's own settings are not the engine's; `/integrations` shows what they hold.
+        map.remove("daemon");
         // The window's own settings take effect without a restart, so the file is the truth.
         let saved = settings_file::load(&daemon.paths.orf_toml)?;
         let ui = saved
@@ -29,6 +31,7 @@ pub fn shown(daemon: &Daemon) -> Result<Value, ApiError> {
         map.insert("ui".to_owned(), ui);
     }
     settings_file::redact_automation(&mut value);
+    settings_file::redact_now_playing(&mut value);
     Ok(value)
 }
 
@@ -47,6 +50,7 @@ pub async fn change(
     identity.require_login_admin()?;
     settings_file::edit(&daemon.paths.orf_toml, |table| {
         settings_file::restore_automation_secrets(&mut patch, table);
+        settings_file::restore_now_playing_secret(&mut patch, table);
         settings_file::merge(table, &patch).map_err(ApiError::bad_request)?;
         settings_file::validate(table).map_err(ApiError::bad_request)?;
         Ok(())

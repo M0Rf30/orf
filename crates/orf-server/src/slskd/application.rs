@@ -18,11 +18,12 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{Reply, empty, json};
+use crate::SLSKD_VERSION;
 use crate::auth::{self, Identity};
 use crate::daemon::Daemon;
 use crate::error::ApiError;
-use crate::events::EVENT_VALUES;
-use crate::{SLSKD_VERSION, ids, time};
+use orf_hooks::events::EVENT_VALUES;
+use orf_hooks::{ids, time};
 
 /// `Soulseek.SoulseekClientStates`, as .NET writes the flags.
 fn client_states(connected: bool) -> &'static str {

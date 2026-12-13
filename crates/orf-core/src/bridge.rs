@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, Weak};
 use std::time::{Duration, Instant};
 
 use orf_api::{
@@ -27,9 +27,11 @@ use soulseek_rs::{
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::AbortHandle;
 
+use crate::chat_filter;
 use crate::error::{Error, Result};
 use crate::event::EngineEvent;
 use crate::relay::RelayGate;
+use crate::settings::HelperSettings;
 use crate::uploads::{NetworkFilter, StandardUploadPolicy};
 
 /// How often the thread looks up from the channel to see whether its client is gone, and how
@@ -47,6 +49,8 @@ pub(crate) struct Shared {
     pub routes: Routes,
     /// The ban and ignore lists, once a session that serves shares has opened them.
     pub filter: OnceLock<Arc<NetworkFilter>>,
+    /// The built-in chat helpers in force; replaced whole when the settings change.
+    pub helpers: RwLock<HelperSettings>,
 }
 
 impl Shared {
@@ -57,6 +61,14 @@ impl Shared {
         self.filter
             .get()
             .is_some_and(|filter| filter.is_ignored(user, None))
+    }
+
+    /// A copy of the chat helpers in force.
+    pub fn helpers(&self) -> HelperSettings {
+        self.helpers
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     pub fn emit(&self, event: EngineEvent) {
@@ -522,10 +534,16 @@ impl Bridge {
         let shared = &self.shared;
         match event {
             ClientEvent::PrivateMessage(message) => {
-                if !shared.is_ignored(message.username()) {
+                if !shared.is_ignored(message.username())
+                    && let Some(text) = chat_filter::incoming_private(
+                        &shared.helpers(),
+                        message.username(),
+                        message.message(),
+                    )
+                {
                     shared.emit(EngineEvent::PrivateMessage {
                         user: message.username().to_owned(),
-                        text: message.message().to_owned(),
+                        text: text.into_owned(),
                         timestamp: message.timestamp(),
                         new: message.is_new(),
                     });
@@ -535,6 +553,36 @@ impl Bridge {
                 RoomEvent::Message { ref username, .. }
                 | RoomEvent::GlobalMessage { ref username, .. },
             ) if shared.is_ignored(username) => {}
+            ClientEvent::Room(RoomEvent::Message {
+                room,
+                username,
+                message,
+            }) => {
+                if let Some(text) =
+                    chat_filter::incoming_room(&shared.helpers(), &room, &username, &message)
+                {
+                    shared.emit(EngineEvent::Room(RoomEvent::Message {
+                        room,
+                        username,
+                        message: text.into_owned(),
+                    }));
+                }
+            }
+            ClientEvent::Room(RoomEvent::GlobalMessage {
+                room,
+                username,
+                message,
+            }) => {
+                if let Some(text) =
+                    chat_filter::incoming_room(&shared.helpers(), &room, &username, &message)
+                {
+                    shared.emit(EngineEvent::Room(RoomEvent::GlobalMessage {
+                        room,
+                        username,
+                        message: text.into_owned(),
+                    }));
+                }
+            }
             ClientEvent::Room(event) => shared.emit(EngineEvent::Room(event)),
             ClientEvent::SearchResponse { query, result } => {
                 shared.routes.search_response(

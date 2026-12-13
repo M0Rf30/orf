@@ -26,9 +26,10 @@ use crate::backend::Backend;
 use crate::log::{LogHub, now_ms};
 use crate::model::Clear;
 use crate::model::{
-    Buddy, Command, Conn, Dir, Event, Interests, ItemInsight, Level, Lists, LogLine, Notice,
-    NoticeKind, Player, PortReport, Presence, PrivateMessage, Profile, Recommendations, RoomChange,
-    RoomEntry, Scored, Settings, ShareRoot, Statistics, StreamRow, Transfer, Wish, XferState,
+    Buddy, ChatTarget, Command, Conn, Dir, Event, Interests, ItemInsight, Level, Lists, LogLine,
+    Notice, NoticeKind, Player, PortReport, Presence, PrivateMessage, Profile, Recommendations,
+    RoomChange, RoomEntry, Scored, Settings, ShareRoot, Statistics, StreamRow, Transfer, Wish,
+    XferState,
 };
 
 /// Where the work of a backend runs: the runtime of the desktop app, or the browser's event
@@ -575,10 +576,20 @@ pub fn settings_from_json(value: &Value) -> Settings {
         ui_scale: at(value, &["ui", "scale"])
             .and_then(Value::as_u64)
             .and_then(|percent| u16::try_from(percent).ok()),
-        automation: at(value, &["automation"])
-            .and_then(|section| serde_json::from_value(section.clone()).ok())
-            .unwrap_or_default(),
+        automation: section(value, "automation"),
+        helpers: section(value, "helpers"),
+        now_playing: section(value, "now_playing"),
+        // `GET /integrations` has them; they are put in when the settings are loaded.
+        integrations: v1::Integrations::default(),
     }
+}
+
+/// One section of the daemon's settings as its form; the defaults when it is absent.
+fn section<T: serde::de::DeserializeOwned + Default>(value: &Value, key: &str) -> T {
+    value
+        .get(key)
+        .and_then(|section| serde_json::from_value(section.clone()).ok())
+        .unwrap_or_default()
 }
 
 /// The merge patch (`PATCH /settings`) that sets the form's values.
@@ -623,6 +634,10 @@ pub fn settings_patch(settings: &Settings) -> Value {
         "ui": {"scale": settings.ui_scale},
         // Unset folders are `null`, which removes the key from the file.
         "automation": serde_json::to_value(&settings.automation).unwrap_or_else(|_| json!({})),
+        "helpers": serde_json::to_value(&settings.helpers).unwrap_or_else(|_| json!({})),
+        // The Last.fm key comes back as the daemon's placeholder when it was not edited, and
+        // the daemon keeps the saved one for it.
+        "now_playing": serde_json::to_value(&settings.now_playing).unwrap_or_else(|_| json!({})),
     });
     if !settings.password.is_empty() {
         patch["password"] = json!(settings.password);
@@ -1257,8 +1272,20 @@ impl Inner {
                 vec![Event::UploadsPaused(queue.paused)]
             });
         }
-        let (settings, downloads, uploads, buddies, lists, wishes, interests, joined, convos) = futures::join!(
+        let (
+            settings,
+            integrations,
+            downloads,
+            uploads,
+            buddies,
+            lists,
+            wishes,
+            interests,
+            joined,
+            convos,
+        ) = futures::join!(
             client.settings(),
+            client.integrations(),
             client.downloads(),
             client.uploads(),
             client.list(ListKind::Buddies),
@@ -1270,7 +1297,11 @@ impl Inner {
         );
         match settings {
             Ok(json) => {
-                let settings = settings_from_json(&json);
+                let mut settings = settings_from_json(&json);
+                match integrations {
+                    Ok(integrations) => settings.integrations = integrations,
+                    Err(error) => self.failed("Could not read the integrations", &error),
+                }
                 self.apply(|state| {
                     // Saved changes that wait for a restart stay in front of what runs.
                     let pending = state.settings_saved_run == Some(state.started_at);
@@ -1718,6 +1749,22 @@ impl Inner {
                     self.failed("Message not sent", &error);
                 }
             }
+            Command::SayNowPlaying { target } => self.say_now_playing(target).await,
+            Command::PreviewNowPlaying { settings } => {
+                let tree = serde_json::to_value(&settings).unwrap_or(Value::Null);
+                match self.client.preview_now_playing(Some(&tree)).await {
+                    Ok(playing) => self.send_all(&[Event::NowPlayingPreview(Ok(playing.text))]),
+                    Err(error) => self.answer_failed(&error, Event::NowPlayingPreview),
+                }
+            }
+            Command::RefreshDeliveries => self.refresh_deliveries().await,
+            Command::TestWebhook { webhook } => {
+                match self.client.test_webhook(&webhook).await {
+                    Ok(delivery) => self.send_all(&[Event::WebhookTested(Ok(delivery))]),
+                    Err(error) => self.answer_failed(&error, Event::WebhookTested),
+                }
+                self.refresh_deliveries().await;
+            }
             Command::RefreshRooms => match self.client.available_rooms().await {
                 Ok(rooms) => self.set_rooms(rooms),
                 Err(error) => self.failed("Could not read the room list", &error),
@@ -1963,8 +2010,63 @@ impl Inner {
         }
     }
 
+    /// Says the track playing now where `target` says; the daemon reads it on its own host.
+    async fn say_now_playing(&self, target: ChatTarget) {
+        let wire = match &target {
+            ChatTarget::Room(room) => v1::NowPlayingTarget::Room(room.clone()),
+            ChatTarget::User(user) => v1::NowPlayingTarget::User(user.clone()),
+        };
+        match self.client.say_now_playing(&wire).await {
+            Ok(v1::NowPlayingText { text: Some(_) }) => {
+                // A room line comes back with the room's own messages; a private one is read
+                // from the conversation.
+                if let ChatTarget::User(user) = &target
+                    && let Ok(messages) = self.client.messages(user).await
+                {
+                    for message in &messages {
+                        self.private(message);
+                    }
+                }
+            }
+            Ok(v1::NowPlayingText { text: None }) => {
+                self.notice(NoticeKind::Info, "Now playing", "Nothing is playing");
+            }
+            Err(error) => self.failed("Now playing", &error),
+        }
+    }
+
+    /// Reports a failed call whose answer an event carries: a refused login ends the session,
+    /// anything else is the answer's error.
+    fn answer_failed<T>(&self, error: &ApiError, event: fn(Result<T, String>) -> Event) {
+        if matches!(error, ApiError::Status { status: 401, .. }) {
+            self.sign_out();
+        } else {
+            self.send_all(&[event(Err(message_of(error)))]);
+        }
+    }
+
+    async fn refresh_deliveries(&self) {
+        match self.client.webhook_deliveries().await {
+            Ok(deliveries) => self.send_all(&[Event::Deliveries(deliveries)]),
+            Err(error) => self.failed("Could not read the deliveries", &error),
+        }
+    }
+
     /// Writes the settings to the daemon; whether it took them.
     async fn save(&self, settings: Settings) -> bool {
+        // The webhooks and scripts have their own call, and it checks them more strictly: first.
+        let integrations_changed = lock(&self.state)
+            .settings
+            .as_ref()
+            .is_some_and(|loaded| loaded.integrations != settings.integrations);
+        if integrations_changed
+            && let Err(error) = self.client.set_integrations(&settings.integrations).await
+        {
+            let message = message_of(&error);
+            self.send_all(&[Event::SettingsSaved(Err(message))]);
+            self.failed("Could not save the settings", &error);
+            return false;
+        }
         let patch = settings_patch(&settings);
         match self.client.patch_settings(&patch).await {
             Ok(_) => {
@@ -2142,6 +2244,62 @@ mod tests {
         assert_eq!(patch["automation"]["on_conflict"], "overwrite");
         // A target without a password sends none, rather than a `null` inside the array.
         assert!(patch["automation"]["mpd"][0].get("password").is_none());
+    }
+
+    #[test]
+    fn helpers_and_now_playing_round_trip_and_keep_the_hidden_lastfm_key() {
+        let daemon = json!({
+            "helpers": {
+                "anti_shout": {"enabled": true, "max_caps_percent": 40},
+                "spam_filter": {"phrases": ["buy now"]},
+                "leech_detector": {"enabled": true, "min_files": 5},
+                "auto_browse": {"enabled": true, "users": ["bob"]},
+                "now_playing_sender": {"enabled": true, "rooms": ["lounge"]}
+            },
+            "now_playing": {
+                "source": "lastfm",
+                "username": "me",
+                "lastfm_api_key": "*****",
+                "format": "$a - $t"
+            }
+        });
+        let settings = settings_from_json(&daemon);
+        assert!(settings.helpers.anti_shout.enabled);
+        assert_eq!(settings.helpers.anti_shout.max_caps_percent, 40);
+        // What the section lacks keeps its default.
+        assert_eq!(
+            settings.helpers.anti_shout.min_length,
+            crate::model::AntiShoutPrefs::default().min_length
+        );
+        assert_eq!(settings.helpers.spam_filter.phrases, ["buy now"]);
+        assert_eq!(settings.helpers.leech_detector.min_files, 5);
+        assert_eq!(settings.helpers.auto_browse.users, ["bob"]);
+        assert_eq!(settings.helpers.now_playing_sender.rooms, ["lounge"]);
+        assert_eq!(
+            settings.now_playing.source,
+            crate::model::NowPlayingSource::Lastfm
+        );
+        assert_eq!(
+            settings.now_playing.lastfm_api_key.as_deref(),
+            Some("*****")
+        );
+
+        // The patch names the keys of orf.toml, and sends the placeholder back for the daemon
+        // to replace with the key it keeps.
+        let patch = settings_patch(&settings);
+        assert_eq!(patch["helpers"]["leech_detector"]["min_files"], 5);
+        assert_eq!(
+            patch["helpers"]["now_playing_sender"]["rooms"],
+            json!(["lounge"])
+        );
+        assert_eq!(patch["now_playing"]["source"], "lastfm");
+        assert_eq!(patch["now_playing"]["lastfm_api_key"], "*****");
+        assert_eq!(patch["now_playing"]["format"], "$a - $t");
+
+        // A daemon without the sections gives the defaults.
+        let bare = settings_from_json(&json!({}));
+        assert_eq!(bare.helpers, crate::model::HelperPrefs::default());
+        assert_eq!(bare.now_playing, crate::model::NowPlayingPrefs::default());
     }
 
     #[test]

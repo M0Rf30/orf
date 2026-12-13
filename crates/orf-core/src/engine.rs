@@ -13,6 +13,7 @@ use soulseek_rs::{
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 use crate::bridge::{Bridge, Shared};
+use crate::chat_filter;
 use crate::config::{Config, Credentials};
 use crate::download::{self, Download, DownloadRequest, Partial};
 use crate::error::{Error, Result};
@@ -20,6 +21,7 @@ use crate::event::EngineEvent;
 use crate::nat::{PortMapper, PortStatus, check_port};
 use crate::relay::RelayGate;
 use crate::search::{self, SearchStream};
+use crate::settings::HelperSettings;
 use crate::shares::{ScanReport, Shares};
 use crate::sharing::Sharing;
 use crate::store::Store;
@@ -138,6 +140,7 @@ impl Engine {
 
     fn build(config: Config, reconnect: ReconnectPolicy, serve_shares: bool) -> Self {
         let (events, _) = broadcast::channel(1024);
+        let helpers = config.helpers.clone();
         let (lost, lost_events) = mpsc::unbounded_channel();
         Self {
             inner: Arc::new(Inner {
@@ -151,6 +154,7 @@ impl Engine {
                     events,
                     routes: crate::bridge::Routes::default(),
                     filter: std::sync::OnceLock::new(),
+                    helpers: RwLock::new(helpers),
                 }),
                 session: RwLock::new(None),
                 store: Mutex::new(None),
@@ -340,9 +344,28 @@ impl Engine {
             })
     }
 
-    /// Sends a private message; a reply arrives as [`EngineEvent::PrivateMessage`].
+    /// Replaces the built-in chat helpers (`[helpers]`: anti-shout and the spam filter on what
+    /// arrives, multipaste on what is sent), at once. [`Engine::config`] keeps the settings the
+    /// engine started with.
+    pub fn set_helpers(&self, helpers: HelperSettings) {
+        *self
+            .inner
+            .shared
+            .helpers
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = helpers;
+    }
+
+    /// Sends a private message; a reply arrives as [`EngineEvent::PrivateMessage`]. With
+    /// multipaste on, each line of a longer text is a message of its own.
     pub fn send_private_message(&self, user: &str, text: &str) -> Result<()> {
-        Ok(self.inner.client()?.send_private_message(user, text)?)
+        let client = self.inner.client()?;
+        let helpers = self.inner.shared.helpers();
+        let max = helpers.multipaste.max_private_lines;
+        for line in chat_filter::outgoing(&helpers.multipaste, text, max) {
+            client.send_private_message(user, line)?;
+        }
+        Ok(())
     }
 
     /// Joins a chat room, creating it when it does not exist; what happens there arrives as
@@ -355,8 +378,16 @@ impl Engine {
         Ok(self.inner.client()?.leave_room(room)?)
     }
 
+    /// Says something in a room. With multipaste on, each line of a longer text is a message of
+    /// its own.
     pub fn say_in_room(&self, room: &str, text: &str) -> Result<()> {
-        Ok(self.inner.client()?.say_in_room(room, text)?)
+        let client = self.inner.client()?;
+        let helpers = self.inner.shared.helpers();
+        let max = helpers.multipaste.max_public_lines;
+        for line in chat_filter::outgoing(&helpers.multipaste, text, max) {
+            client.say_in_room(room, line)?;
+        }
+        Ok(())
     }
 
     /// Asks the server to keep us told about a user's status and statistics.

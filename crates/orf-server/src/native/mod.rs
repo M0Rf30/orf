@@ -6,6 +6,8 @@
 
 mod automation;
 mod chat;
+mod integrations;
+mod now_playing;
 mod scripts;
 mod search;
 mod session;
@@ -184,6 +186,20 @@ fn routes() -> RouteSet {
         .add("patch", "/scripts/{name}", patch(scripts::set))
         .add("get", "/settings", get(settings::show))
         .add("patch", "/settings", patch(settings::change))
+        .add("get", "/integrations", get(integrations::show))
+        .add("put", "/integrations", put(integrations::replace))
+        .add(
+            "get",
+            "/integrations/deliveries",
+            get(integrations::deliveries),
+        )
+        .add(
+            "post",
+            "/integrations/webhooks/test",
+            post(integrations::test),
+        )
+        .add("post", "/now-playing/preview", post(now_playing::preview))
+        .add("post", "/now-playing/say", post(now_playing::say))
         .add("get", "/events", get(settings::events))
         .add("get", "/ws", get(ws::upgrade))
 }

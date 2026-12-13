@@ -12,6 +12,7 @@
 //! This crate never depends on a UI crate; CI checks `cargo tree -p orf-core` for gpui and wgpu.
 
 mod bridge;
+mod chat_filter;
 pub mod config;
 mod download;
 mod engine;

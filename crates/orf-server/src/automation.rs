@@ -11,14 +11,12 @@ use std::time::Duration;
 use orf_api::SearchResponse;
 use orf_api::v1::{CandidateFile, JobStage, ServerEvent};
 use orf_automation::{Event, Host, convert};
-use orf_core::store::{JobRecord, WantRecord};
-use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::daemon::Daemon;
 use crate::searches::SearchParams;
-use crate::time;
 use crate::transfers::{Batch, FileRequest};
+use orf_hooks::{payload, time};
 
 /// How long a wishlist search collects responses.
 const WISHLIST_TIMEOUT: Duration = Duration::from_secs(60);
@@ -86,7 +84,7 @@ impl Host for DaemonHost {
             .to_owned();
         // An absolute destination replaces the download directory when the two are joined.
         let batch = Batch {
-            id: crate::ids::random_guid(),
+            id: orf_hooks::ids::random_guid(),
             search_id: None,
             username: user.to_owned(),
             created_at_ms: time::now_ms(),
@@ -189,7 +187,10 @@ impl Announced {
                 });
                 let fresh = time::now_secs() - want.added_at <= FRESH_SECS;
                 if fresh && self.wants.insert(want.id) {
-                    daemon.bus.raise("WantAdded", want_fields(&want)).await;
+                    daemon
+                        .bus
+                        .raise("WantAdded", payload::want_fields(&want))
+                        .await;
                 }
             }
             Event::WantRemoved(id) => {
@@ -207,7 +208,7 @@ impl Announced {
                 if job.stage.is_final() {
                     self.stages.remove(&job.id);
                 }
-                let fields = job_fields(&job);
+                let fields = payload::job_fields(&job);
                 daemon
                     .bus
                     .raise("AutomationJobUpdated", fields.clone())
@@ -245,32 +246,4 @@ impl Announced {
             }
         }
     }
-}
-
-fn want_fields(want: &WantRecord) -> Value {
-    json!({
-        "wantId": want.id,
-        "kind": want.kind.as_str(),
-        "target": want.target,
-        "title": want.title,
-        "artist": want.artist,
-        "date": want.date,
-        "enabled": want.enabled,
-        "parentId": want.parent_id,
-    })
-}
-
-fn job_fields(job: &JobRecord) -> Value {
-    json!({
-        "jobId": job.id,
-        "wantId": job.want_id,
-        "kind": job.kind.as_str(),
-        "title": job.title,
-        "artist": job.artist,
-        "date": job.date,
-        "stage": job.stage.as_str(),
-        "candidate": job.candidate,
-        "error": job.error,
-        "libraryDir": job.library_dir.as_ref().map(|dir| dir.to_string_lossy().into_owned()),
-    })
 }

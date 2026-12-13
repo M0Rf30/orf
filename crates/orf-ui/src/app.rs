@@ -286,6 +286,10 @@ struct ToastItem {
     text: String,
 }
 
+/// How long auto-browse waits after a user comes online: their shares need a moment to be ready,
+/// and the server may send a wrong port at first (Nicotine+ waits the same).
+const AUTO_BROWSE_DELAY: Duration = Duration::from_secs(30);
+
 /// The one window of the app.
 pub struct OrfApp {
     pub(crate) backend: Arc<dyn Backend>,
@@ -313,6 +317,10 @@ pub struct OrfApp {
     pub(crate) streams: Vec<crate::model::StreamRow>,
     pub(crate) buddies: Vec<Buddy>,
     pub(crate) presence: HashMap<String, Presence>,
+    /// The users auto-browse has seen come online this session, each with the number of the
+    /// visit, so a timer of an earlier visit does nothing.
+    auto_browse: HashMap<String, u64>,
+    auto_browse_visits: u64,
     pub(crate) lists: Lists,
     pub(crate) wishes: Vec<Wish>,
     pub(crate) stats: Statistics,
@@ -444,6 +452,8 @@ impl OrfApp {
             streams: Vec::new(),
             buddies: Vec::new(),
             presence: HashMap::new(),
+            auto_browse: HashMap::new(),
+            auto_browse_visits: 0,
             lists: Lists::default(),
             wishes: Vec::new(),
             stats: Statistics::default(),
@@ -551,6 +561,7 @@ impl OrfApp {
                 self.connect.on_conn(&conn, was_online);
                 if !conn.is_online() && was_online {
                     self.search.on_offline();
+                    self.auto_browse.clear();
                 }
                 if conn.is_online() && !was_online {
                     self.send(Command::CheckPort);
@@ -565,7 +576,11 @@ impl OrfApp {
                         self.go(back, cx);
                     }
                 }
+                let came_online = conn.is_online() && !was_online;
                 self.conn = conn;
+                if came_online {
+                    self.watch_auto_browse();
+                }
             }
             Event::SearchStarted { id, query } => self.search.on_started(id, &query, cx),
             Event::SearchResponse { id, response } => {
@@ -617,6 +632,7 @@ impl OrfApp {
                 presence,
                 privileged: _,
             } => {
+                self.auto_browse_presence(&user, presence, cx);
                 self.presence.insert(user, presence);
             }
             Event::UserStats {
@@ -652,6 +668,24 @@ impl OrfApp {
             Event::AutomationStatus(status) => self.automation.status = Some(status),
             Event::AutomationError(error) => self.automation.set_error(error),
             Event::Scripts(result) => self.prefs_view.scripts.set(result),
+            Event::NowPlayingPreview(result) => self.prefs_view.now_playing.on_preview(result),
+            Event::Deliveries(deliveries) => self.prefs_view.integrations.on_deliveries(deliveries),
+            Event::WebhookTested(result) => {
+                match &result {
+                    Ok(d) if d.ok => self.toast(
+                        Icon::Check,
+                        t!("toast-webhook-ok", name = d.name.clone()),
+                        cx,
+                    ),
+                    Ok(d) => self.toast(
+                        Icon::Alert,
+                        t!("toast-webhook-failed", name = d.name.clone()),
+                        cx,
+                    ),
+                    Err(error) => self.toast(Icon::Alert, error.clone(), cx),
+                }
+                self.prefs_view.integrations.on_tested(result);
+            }
             Event::Interests(interests) => self.interests.on_interests(interests),
             Event::Recommendations(result) => self.interests.on_recommendations(result),
             Event::ItemInsight { item, result } => self.interests.on_item_insight(item, result),
@@ -664,6 +698,11 @@ impl OrfApp {
                 }
                 self.settings = *settings;
                 self.settings_loaded = true;
+                if self.settings.helpers.auto_browse.enabled {
+                    self.watch_auto_browse();
+                } else {
+                    self.auto_browse.clear();
+                }
                 self.prefs_view.load(&self.settings, cx);
                 self.connect.load(&self.settings, cx);
                 self.auto_connect();
@@ -683,6 +722,51 @@ impl OrfApp {
         }
         let _ = window;
         cx.notify();
+    }
+
+    /// Auto-browse: asks to be told when the users of its list come online, if it is on and
+    /// the connection is up.
+    fn watch_auto_browse(&self) {
+        let auto = &self.settings.helpers.auto_browse;
+        if !auto.enabled || !self.conn.is_online() {
+            return;
+        }
+        for user in &auto.users {
+            self.send(Command::WatchUser { user: user.clone() });
+        }
+    }
+
+    /// Auto-browse: a user of its list that comes online is browsed after a pause, once per
+    /// session; one that goes offline is forgotten.
+    fn auto_browse_presence(&mut self, user: &str, presence: Presence, cx: &mut Context<Self>) {
+        if presence == Presence::Offline {
+            self.auto_browse.remove(user);
+            return;
+        }
+        if !self.auto_browse_listed(user) || self.auto_browse.contains_key(user) {
+            return;
+        }
+        self.auto_browse_visits += 1;
+        let visit = self.auto_browse_visits;
+        self.auto_browse.insert(user.to_owned(), visit);
+        let user = user.to_owned();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(AUTO_BROWSE_DELAY).await;
+            this.update(cx, |app, cx| {
+                if app.auto_browse.get(&user) == Some(&visit) && app.auto_browse_listed(&user) {
+                    app.browse.open_in_background(&user, &app.backend, cx);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Whether auto-browse is on, in the saved settings, and `user` is in its list.
+    fn auto_browse_listed(&self, user: &str) -> bool {
+        let auto = &self.settings.helpers.auto_browse;
+        auto.enabled && auto.users.iter().any(|listed| listed == user)
     }
 
     fn auto_connect(&mut self) {

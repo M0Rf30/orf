@@ -51,17 +51,6 @@ impl WishScreen {
     }
 }
 
-/// "just now", "4 min ago", "3 h ago", or the date.
-fn ago(then: i64, now: i64) -> String {
-    let secs = (now - then).max(0);
-    match secs {
-        0..=59 => t!("ago-now"),
-        60..=3599 => t!("ago-minutes", n = secs / 60),
-        3600..=86_399 => t!("ago-hours", n = secs / 3600),
-        _ => fmt::date(then),
-    }
-}
-
 impl OrfApp {
     pub(crate) fn render_wishlist(
         &mut self,
@@ -203,7 +192,7 @@ impl OrfApp {
                                 div().text_color(t.warn).child(t!("wish-paused"))
                             } else {
                                 div().text_color(t.muted).child(match w.last_searched {
-                                    Some(at) => ago(at, now),
+                                    Some(at) => fmt::ago(at, now),
                                     None => t!("wish-never"),
                                 })
                             };
@@ -461,15 +450,5 @@ impl OrfApp {
         self.overlay = Overlay::None;
         self.send(Command::AddWish { query });
         self.toast(Icon::Star, t!("toast-wish-added"), cx);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn recent_runs_read_as_minutes() {
-        assert_eq!(super::ago(100, 130), "just now");
-        assert_eq!(super::ago(0, 4 * 60 + 5), "4 min ago");
-        assert_eq!(super::ago(0, 3 * 3600 + 5), "3 h ago");
     }
 }

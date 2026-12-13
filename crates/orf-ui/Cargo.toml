@@ -30,6 +30,10 @@ orf-core.workspace = true
 orf-automation.workspace = true
 # The scripts the local engine runs.
 orf-script.workspace = true
+# The built-in helpers (now-playing sender, leech detector) and the webhooks and scripts the local
+# engine runs.
+orf-helpers.workspace = true
+orf-hooks.workspace = true
 gpui_platform.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros"] }
 dirs.workspace = true
