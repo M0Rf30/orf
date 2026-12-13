@@ -23,6 +23,10 @@ const BACKOFF_MAX: Duration = Duration::from_secs(30);
 const SCRIPTS_AT_ONCE: usize = 8;
 /// How long a script may run before it is killed.
 const SCRIPT_TIMEOUT: Duration = Duration::from_secs(300);
+/// How many webhook deliveries are in flight at once; a burst of events waits its turn.
+const WEBHOOKS_AT_ONCE: usize = 32;
+/// The most a script's `SLSKD_SCRIPT_DATA` holds: one environment string may not pass 128 KiB.
+const SCRIPT_DATA_MAX: usize = 100 * 1024;
 /// How much of a script's stderr is kept for the log.
 const STDERR_KEPT: u64 = 64 * 1024;
 
@@ -39,6 +43,20 @@ pub fn spawn(daemon: &Arc<Daemon>) {
     let mut events = daemon.bus.subscribe();
     let daemon = daemon.clone();
     let running = Arc::new(Semaphore::new(SCRIPTS_AT_ONCE));
+    let sending = Arc::new(Semaphore::new(WEBHOOKS_AT_ONCE));
+    let mut hooks = Vec::new();
+    for hook in &daemon.settings.webhooks {
+        match reqwest::Client::builder()
+            .timeout(Duration::from_millis(hook.timeout_ms))
+            .danger_accept_invalid_certs(hook.ignore_certificate_errors)
+            .build()
+        {
+            Ok(client) => hooks.push((hook.clone(), client)),
+            Err(error) => {
+                tracing::error!(webhook = %hook.name, %error, "cannot build the webhook's HTTP client");
+            }
+        }
+    }
     tokio::spawn(async move {
         loop {
             let event = match events.recv().await {
@@ -49,13 +67,13 @@ pub fn spawn(daemon: &Arc<Daemon>) {
                 }
                 Err(RecvError::Closed) => return,
             };
-            for hook in daemon
-                .settings
-                .webhooks
-                .iter()
-                .filter(|h| wants(&h.on, &event))
-            {
-                tokio::spawn(call_webhook(hook.clone(), event.clone()));
+            for (hook, client) in hooks.iter().filter(|(h, _)| wants(&h.on, &event)) {
+                tokio::spawn(call_webhook(
+                    hook.clone(),
+                    client.clone(),
+                    event.clone(),
+                    sending.clone(),
+                ));
             }
             for script in daemon
                 .settings
@@ -69,17 +87,15 @@ pub fn spawn(daemon: &Arc<Daemon>) {
     });
 }
 
-async fn call_webhook(hook: Webhook, event: Arc<Event>) {
-    let client = match reqwest::Client::builder()
-        .timeout(Duration::from_millis(hook.timeout_ms))
-        .danger_accept_invalid_certs(hook.ignore_certificate_errors)
-        .build()
-    {
-        Ok(client) => client,
-        Err(error) => {
-            tracing::error!(webhook = %hook.name, %error, "cannot build the webhook's HTTP client");
-            return;
-        }
+async fn call_webhook(
+    hook: Webhook,
+    client: reqwest::Client,
+    event: Arc<Event>,
+    sending: Arc<Semaphore>,
+) {
+    // The semaphore is never closed.
+    let Ok(_turn) = sending.acquire_owned().await else {
+        return;
     };
     let body = event.json();
     let mut delay = BACKOFF_START;
@@ -134,8 +150,20 @@ async fn run_script(script: Script, event: Arc<Event>, running: Arc<Semaphore>) 
             command
         }
     };
+    let mut data = event.json().to_string();
+    if data.len() > SCRIPT_DATA_MAX {
+        // The system would refuse to start the script with it.
+        tracing::warn!(script = %script.name, event = %event.kind, bytes = data.len(), "the event is too big for the script's environment; it gets the type only");
+        data = serde_json::json!({
+            "id": event.id,
+            "type": event.kind,
+            "version": 0,
+            "truncated": true,
+        })
+        .to_string();
+    }
     command
-        .env("SLSKD_SCRIPT_DATA", event.json().to_string())
+        .env("SLSKD_SCRIPT_DATA", data)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())

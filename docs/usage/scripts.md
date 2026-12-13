@@ -82,7 +82,7 @@ Searches (`search_started` and the rest) include the ones scripts start themselv
 | `search(query)` | Starts a global search, as a user would. Its responses arrive as `search_response` events. |
 | `download(user, path)`, `download(user, path, size)` | Queues a download (`size` is optional). It lands in the download directory like any other. |
 | `username()` | The account that is logged in, or `()` (nothing). |
-| `log(value)`, `warn(value)`, `error(value)` | Write to the script's log (the Scripts page, and orf's own log). `print` and `debug` do the same. |
+| `log(value)`, `warn(value)`, `error(value)` | Write to the script's log (the Scripts page, and orf's own log). `print` and `debug` do the same. A script may write 600 lines a minute; the rest are dropped. |
 | `set_timeout(ms, \|\| ...)`, `set_interval(ms, \|\| ...)` | Run a closure later (once, or every period, at least 100 ms); they return an id for `clear_timer(id)`. A script has at most 64 timers. |
 
 An action that cannot be done (not connected, not in that room, a blank text) throws an error the script can catch with `try { … } catch (error) { … }`. The work itself goes on in the background, so a failure of the download or the message after that point is in orf's log, not in the script.
@@ -92,7 +92,7 @@ An action that cannot be done (not connected, not in that room, a blank text) th
 | Limit | |
 |---|---|
 | Time | A call of a handler, a timer, or the load of the script may run `timeout_ms` (1 s by default). After that it is stopped, whatever it does, and counted as an error; the script goes on with the next event. A script cannot catch this. |
-| Memory | `memory_limit_mb` per script (32) caps the size of its strings, arrays and maps, and the depth of its calls and expressions. A script that exceeds it fails the call that did. |
+| Memory | `memory_limit_mb` per script (32) caps the size of each string, array and map (a value, not the script's total memory), and the depth of its calls and expressions. A script that exceeds it fails the call that did. |
 | Actions | `actions_per_minute` per script (60). Calls beyond that throw. |
 | Text | An action's text is at most 8 KiB. |
 | Queue | A script that cannot keep up loses the events that arrive while 256 wait; they are counted as errors. |

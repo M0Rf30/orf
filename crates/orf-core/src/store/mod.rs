@@ -74,6 +74,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/001_initial.sql"),
     include_str!("migrations/002_automation.sql"),
     include_str!("migrations/003_loved_wants.sql"),
+    include_str!("migrations/004_dismissed_wants.sql"),
 ];
 
 /// The state database.

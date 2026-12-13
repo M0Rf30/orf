@@ -103,10 +103,27 @@ fn report(imported: &Imported, settings_path: &Path, dry_run: bool) -> Result<()
         eprintln!("orf: note: {note}");
     }
     if dry_run {
-        let text = imported
-            .config
-            .to_toml()
-            .map_err(|e| into_failure(e.into()))?;
+        // The same secrets the daemon's settings API hides.
+        let mut shown = imported.config.clone();
+        let hide = |secret: &mut String| {
+            if !secret.is_empty() {
+                *secret = "*****".to_owned();
+            }
+        };
+        if shown.password.is_some() {
+            shown.password = Some("*****".to_owned());
+        }
+        hide(&mut shown.automation.acoustid_key);
+        hide(&mut shown.automation.lastfm_api_key);
+        for target in &mut shown.automation.mpd {
+            if target.password.is_some() {
+                target.password = Some("*****".to_owned());
+            }
+        }
+        for target in &mut shown.automation.opensubsonic {
+            hide(&mut target.password);
+        }
+        let text = shown.to_toml().map_err(|e| into_failure(e.into()))?;
         println!("# {}\n{text}", settings_path.display());
         println!(
             "# would import {} buddies, {} list entries, {} wishlist entries, {} transfers",

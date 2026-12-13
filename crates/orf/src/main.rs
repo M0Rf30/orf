@@ -316,10 +316,18 @@ async fn run(cli: Cli) -> Result<(), Failure> {
         .map_err(|error| {
         Failure::new(Exit::Failure, format!("cannot listen for SIGTERM: {error}"))
     })?;
+    // Stopping a server is how it ends; any other command stopped that way did not finish.
+    let serving = matches!(command, Command::Serve { .. });
     let outcome = tokio::select! {
         outcome = commands::run(&engine, command) => outcome,
         _ = tokio::signal::ctrl_c() => Err(Failure::new(Exit::Interrupted, "interrupted")),
-        _ = terminate.recv() => Ok(()),
+        _ = terminate.recv() => {
+            if serving {
+                Ok(())
+            } else {
+                Err(Failure::new(Exit::Interrupted, "terminated"))
+            }
+        }
     };
     engine.shutdown().await;
     outcome

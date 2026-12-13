@@ -15,7 +15,7 @@ The `orf` binary is a pure gpui (gpui-ce) app. It covers everything Nicotine+ ha
 
 - **Search filters** are the Nicotine+ ones: include and exclude terms, size, bitrate, country, file type and length. Excluded phrases and search history are kept too.
 - **Interests** keeps your likes and dislikes on the server account, so they persist across restarts and clients. It lists what the server recommends for you (and what it would not), the most liked items overall, and users with a similar taste. Click a recommended item to see the items related to it and the users who like it; the magnifier searches for it and the heart adds it to your likes. Every user row opens the profile, and has buttons to browse their files or message them. The browser build and `orfd` expose the same through `GET /recommendations` and `GET /recommendations/{item}`.
-- **Chat commands** start with `/` and follow the Nicotine+ `core_commands` set (`join`, `pm`, `browse`, `whois`, `ban`, `search`, …).
+- **Chat commands** start with `/` and follow the Nicotine+ `core_commands` set (`join`, `leave`, `pm`, `browse`, `whois`, `ban`, `unban`, `ignore`, `unignore`, `buddy`, `unbuddy`).
 - **Built-in helpers** replace the useful bundled Nicotine+ plugins: anti_shout, spamfilter, leech_detector, auto_user_browse, now_playing_sender and multipaste. The now-playing sender reads MPRIS from aulos or rmpd.
 - **Scripts** (*Preferences → Scripts*) lists the Rhai scripts of the scripts folder with a switch for each; see [scripts](scripts.md).
 - **Play in aulos** and **Add to rmpd** hand a file to the player through the [streaming](streaming.md) gateway.

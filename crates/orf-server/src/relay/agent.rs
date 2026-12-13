@@ -383,6 +383,8 @@ async fn connected(
     let mut ping = tokio::time::interval(Duration::from_secs(15));
     let mut heard = Instant::now();
     loop {
+        // Finished tasks are collected as they go, not when the session ends.
+        while tasks.try_join_next().is_some() {}
         for frame in backlog.drain(..) {
             match frame {
                 Frame::Ping => {}

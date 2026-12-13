@@ -699,17 +699,18 @@ async fn a_wanted_release_is_downloaded_tagged_imported_and_announced() {
     );
     let stored = env.store.want(want.id).unwrap().unwrap();
     assert!(stored.fulfilled_at.is_some());
-    let events = env.host.events();
-    assert!(
-        events
+    // The job is stored before its events are emitted.
+    eventually("the done and fulfilled events", || {
+        let events = env.host.events();
+        let done = events
             .iter()
-            .any(|event| matches!(event, Event::Job { job, .. } if job.stage == JobStage::Done))
-    );
-    assert!(
-        events
+            .any(|event| matches!(event, Event::Job { job, .. } if job.stage == JobStage::Done));
+        let fulfilled = events
             .iter()
-            .any(|event| matches!(event, Event::Want(want) if want.fulfilled_at.is_some()))
-    );
+            .any(|event| matches!(event, Event::Want(want) if want.fulfilled_at.is_some()));
+        (done && fulfilled).then_some(())
+    })
+    .await;
 
     // The search left its mark on the global limit, and nothing is left to do.
     let status = automation.status().unwrap();
@@ -824,8 +825,12 @@ async fn a_failed_disc_folder_fails_the_whole_candidate_and_cancels_the_other_di
         .add_want(WantKind::Release, DISC_RELEASE_ID)
         .await
         .unwrap();
-    let job = env.downloading(want.id).await;
-    assert_eq!(job.transfer_ids.len(), 5);
+    // Each disc folder is queued and saved in turn: wait for both.
+    let job = env
+        .job_where(want.id, "both discs to be queued", |job| {
+            job.stage == JobStage::Downloading && job.transfer_ids.len() == 5
+        })
+        .await;
 
     // The second disc's files stop; the first disc's are still going.
     for id in &job.transfer_ids[3..] {

@@ -27,6 +27,12 @@ pub enum Buddy {
         /// Tell me when they come online.
         #[arg(long)]
         notify: bool,
+        /// Stop serving their uploads first.
+        #[arg(long, conflicts_with = "prioritized")]
+        no_prioritized: bool,
+        /// Stop telling me when they come online.
+        #[arg(long, conflicts_with = "notify")]
+        no_notify: bool,
     },
     /// Take a user off the buddy list, flags and note included.
     Remove { user: String },
@@ -90,12 +96,14 @@ pub fn buddy(store: &Store, action: Buddy) -> Result<Vec<String>, Failure> {
             trusted,
             prioritized,
             notify,
+            no_prioritized,
+            no_notify,
         } => {
             let mut entry = existing(&user)?.unwrap_or_else(|| UserEntry::buddy(&user));
             entry.buddy = true;
             entry.trusted |= trusted;
-            entry.prioritized |= prioritized;
-            entry.notify |= notify;
+            entry.prioritized = (entry.prioritized || prioritized) && !no_prioritized;
+            entry.notify = (entry.notify || notify) && !no_notify;
             if let Some(note) = note {
                 entry.note = note;
             }
@@ -132,7 +140,11 @@ pub fn buddy(store: &Store, action: Buddy) -> Result<Vec<String>, Failure> {
                 } else {
                     flags.join(",")
                 };
-                format!("{}\t{flags}\t{}", entry.username, entry.note)
+                format!(
+                    "{}\t{flags}\t{}",
+                    entry.username,
+                    crate::commands::flat(&entry.note)
+                )
             })
             .collect()),
         Buddy::Note { user, text } => {
@@ -231,6 +243,8 @@ mod tests {
             trusted,
             prioritized: false,
             notify: false,
+            no_prioritized: false,
+            no_notify: false,
         }
     }
 
@@ -270,6 +284,29 @@ mod tests {
         .unwrap();
         buddy(&store, Buddy::Remove { user: "bob".into() }).unwrap();
         assert_eq!(buddy(&store, Buddy::List).unwrap(), ["amy\t-\tfrom IRC"]);
+    }
+
+    #[test]
+    fn a_buddy_flag_can_be_switched_off_again() {
+        let store = store();
+        let mut flagged = add("amy", None, false);
+        if let Buddy::Add {
+            prioritized,
+            notify,
+            ..
+        } = &mut flagged
+        {
+            *prioritized = true;
+            *notify = true;
+        }
+        buddy(&store, flagged).unwrap();
+        let mut off = add("amy", None, false);
+        if let Buddy::Add { no_notify, .. } = &mut off {
+            *no_notify = true;
+        }
+        buddy(&store, off).unwrap();
+        let amy = store.user("amy").unwrap().unwrap();
+        assert!(amy.prioritized && !amy.notify);
     }
 
     #[test]

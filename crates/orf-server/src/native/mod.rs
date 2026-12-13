@@ -217,4 +217,46 @@ pub fn router(daemon: &Arc<Daemon>) -> Router {
         .merge(protected)
         .with_state(daemon.clone())
         .fallback(|| async { (StatusCode::NOT_FOUND, "not found") })
+        .layer(axum::middleware::from_fn(json_errors))
+}
+
+/// The most of a plain-text error that is taken into its message.
+const ERROR_TEXT_MAX: usize = 4096;
+
+/// Turns the errors the framework makes itself (a body or parameter that does not parse, a wrong
+/// method, an unknown path) into `{"error": "..."}`, as every other error of this API is.
+async fn json_errors(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let response = next.run(request).await;
+    let status = response.status();
+    let is_json = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("application/json"));
+    if !(status.is_client_error() || status.is_server_error()) || is_json {
+        return response;
+    }
+    let (mut parts, body) = response.into_parts();
+    let bytes = axum::body::to_bytes(body, ERROR_TEXT_MAX)
+        .await
+        .unwrap_or_default();
+    let text = String::from_utf8_lossy(&bytes).trim().to_owned();
+    let message = if text.is_empty() {
+        status.canonical_reason().unwrap_or("error").to_owned()
+    } else {
+        text
+    };
+    parts.headers.remove(header::CONTENT_TYPE);
+    parts.headers.remove(header::CONTENT_LENGTH);
+    let mut response = (
+        status,
+        axum::Json(orf_api::v1::ApiErrorBody { error: message }),
+    )
+        .into_response();
+    // Allow, Retry-After, WWW-Authenticate and the like stay.
+    response.headers_mut().extend(parts.headers);
+    response
 }

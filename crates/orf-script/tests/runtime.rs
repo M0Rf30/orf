@@ -253,6 +253,19 @@ async fn a_syntax_error_or_a_throw_at_load_is_reported() {
 }
 
 #[tokio::test]
+async fn a_script_cannot_register_handlers_without_end() {
+    let f = fixture(
+        &[("many.rhai", "loop { on(\"connected\", |e| {}); }")],
+        settings(&["many.rhai"]),
+    )
+    .await;
+    let many = info(&f.scripts, "many.rhai");
+    assert_eq!(many.state, ScriptState::Failed);
+    let e = many.error.unwrap();
+    assert!(e.contains("event handlers"), "{e}");
+}
+
+#[tokio::test]
 async fn a_script_sees_no_files_network_processes_or_modules() {
     let f = fixture(
         &[

@@ -165,23 +165,33 @@ async fn add(
     if value.is_empty() {
         return Err(ApiError::bad_request("the value must not be blank").into());
     }
-    let reason = entry.reason.unwrap_or_default();
+    let given = entry.reason;
     let at = time::now_secs();
-    let (name, note) = (value.clone(), reason.clone());
-    daemon
+    let (name, note) = (value.clone(), given.clone().unwrap_or_default());
+    let kept = daemon
         .db(move |store| match board {
             Board::Buddies => {
                 let mut user = store
                     .user(&name)?
                     .unwrap_or_else(|| UserEntry::buddy(&name));
                 user.buddy = true;
-                user.note = note;
-                store.save_user(&user)
+                // Adding someone again without a reason keeps the note they have.
+                if given.is_some() {
+                    user.note = note;
+                }
+                let kept = user.note.clone();
+                store.save_user(&user)?;
+                Ok(kept)
             }
-            Board::Bans => store.add_list_entry(ListKind::BannedUsers, &name, &note, at),
-            Board::Ignores => store.add_list_entry(ListKind::IgnoredUsers, &name, &note, at),
+            Board::Bans => store
+                .add_list_entry(ListKind::BannedUsers, &name, &note, at)
+                .map(|()| note),
+            Board::Ignores => store
+                .add_list_entry(ListKind::IgnoredUsers, &name, &note, at)
+                .map(|()| note),
         })
         .await?;
+    let reason = kept;
     daemon
         .engine
         .refresh_lists()

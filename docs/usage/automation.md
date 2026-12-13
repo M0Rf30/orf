@@ -77,6 +77,6 @@ orf want search-release "ok computer" [--json]   # MusicBrainz hits to add with 
 orf want search-artist radiohead [--json]
 ```
 
-A release or artist is looked up on MusicBrainz (at `[automation] musicbrainz_url`) for its title, artist and date, and a ListenBrainz or Last.fm user on that service; adding a want that exists prints it again. A job that is running is not stopped by `disable` or `rm`; cancel it from the Automation screen or the API. Exit codes are the CLI's: 2 for an id that is not an MBID or URL, an empty query or an unknown want, 4 when MusicBrainz does not know the release or artist or a search finds nothing, 1 for any other failure (a user the loved-tracks service does not know, a service that does not answer).
+A release or artist is looked up on MusicBrainz (at `[automation] musicbrainz_url`) for its title, artist and date, and a ListenBrainz or Last.fm user on that service; adding a want that exists prints it again. A release or loved track that a followed artist or user brought and that you removed is not added again by later checks; adding it yourself brings it back. A job that is running is not stopped by `disable` or `rm`; cancel it from the Automation screen or the API. Exit codes are the CLI's: 2 for an id that is not an MBID or URL, an empty query or an unknown want, 4 when MusicBrainz does not know the release or artist or a search finds nothing, 1 for any other failure (a user the loved-tracks service does not know, a service that does not answer).
 
 Back to the [documentation index](../README.md).

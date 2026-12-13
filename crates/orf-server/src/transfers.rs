@@ -77,6 +77,19 @@ pub struct Batch {
     pub destination: Option<String>,
 }
 
+/// How many reported directories are remembered before the memory starts over.
+const REPORTED_MAX: usize = 10_000;
+
+/// The key a directory's completion is remembered under: `user\0batch\0dir`.
+fn directory_key(record: &TransferRecord) -> String {
+    format!(
+        "{}\0{}\0{}",
+        record.username,
+        record.batch_id.as_deref().unwrap_or(""),
+        remote_directory(&record.remote_path)
+    )
+}
+
 fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -304,16 +317,30 @@ impl Daemon {
     fn spawn_download(self: &Arc<Self>, record: TransferRecord, after_login: bool) {
         let control = Arc::new(Control::default());
         locked(&self.transfers.active).insert(record.id, control.clone());
+        // A download that starts again makes its folder's completion news again.
+        locked(&self.transfers.reported).remove(&directory_key(&record));
         let daemon = self.clone();
         tokio::spawn(async move {
             let id = record.id;
             if after_login && !daemon.wait_for_login(id, &control).await {
-                locked(&daemon.transfers.active).remove(&id);
+                daemon.release(id, &control);
                 return;
             }
             daemon.run_download(record, &control).await;
-            locked(&daemon.transfers.active).remove(&id);
+            daemon.release(id, &control);
         });
+    }
+
+    /// Forgets the handle of a finished download task, unless a retry has already put its own
+    /// under the same id.
+    fn release(&self, id: i64, control: &Arc<Control>) {
+        let mut active = locked(&self.transfers.active);
+        if active
+            .get(&id)
+            .is_some_and(|current| Arc::ptr_eq(current, control))
+        {
+            active.remove(&id);
+        }
     }
 
     /// Waits until the session is up. False when the download was cancelled or paused meanwhile
@@ -569,9 +596,15 @@ impl Daemon {
         if siblings.is_empty() || !siblings.iter().all(|row| row.state.is_succeeded()) {
             return;
         }
-        let key = format!("{user}\0{}\0{remote_dir}", batch.as_deref().unwrap_or(""));
-        if !locked(&self.transfers.reported).insert(key) {
-            return;
+        let key = directory_key(record);
+        {
+            let mut reported = locked(&self.transfers.reported);
+            if reported.len() >= REPORTED_MAX {
+                reported.clear();
+            }
+            if !reported.insert(key) {
+                return;
+            }
         }
         let local = self.target_directory(record);
         self.bus

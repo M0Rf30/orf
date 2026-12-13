@@ -190,6 +190,10 @@ impl Engine {
         if self.inner.closed.load(Ordering::Acquire) {
             return Err(shut_down());
         }
+        // A live session stays: a second login would displace it and strand what it carries.
+        if self.is_connected() {
+            return Ok(());
+        }
         let username = self.inner.establish().await?;
         // `shutdown` may have run while the login was under way, and found no session to end.
         if self.inner.closed.load(Ordering::Acquire) {

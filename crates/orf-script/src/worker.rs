@@ -39,6 +39,10 @@ const LOG_LINE_MAX: usize = 1000;
 const ACTION_TEXT_MAX: usize = 8 * 1024;
 /// How many timers a script may have at once.
 const TIMERS_MAX: usize = 64;
+/// How many handlers a script may register with `on`.
+const HANDLERS_MAX: usize = 64;
+/// How many log lines a script may write per minute; the rest are dropped.
+const LOG_PER_MINUTE: u32 = 600;
 /// The shortest period of an interval.
 const INTERVAL_MIN: Duration = Duration::from_millis(100);
 /// The longest delay of a timer.
@@ -307,6 +311,7 @@ struct Natives {
     host: Arc<dyn Host>,
     shared: Arc<Shared>,
     bucket: RefCell<Bucket>,
+    log_bucket: RefCell<Bucket>,
     timers: Rc<RefCell<Timers>>,
     handlers: Handlers,
 }
@@ -328,6 +333,11 @@ impl Natives {
     }
 
     fn log(&self, level: &str, text: &str) {
+        if !self.log_bucket.borrow_mut().take() {
+            return;
+        }
+        let text = clip(text);
+        let text = text.as_str();
         match level {
             "warn" => tracing::warn!(script = %self.name, "{text}"),
             "error" => tracing::error!(script = %self.name, "{text}"),
@@ -376,8 +386,14 @@ impl Natives {
                         names.join(", ")
                     )));
                 };
+                let mut handlers = me.handlers.borrow_mut();
+                if handlers.len() >= HANDLERS_MAX {
+                    return Err(error(format!(
+                        "a script may have {HANDLERS_MAX} event handlers"
+                    )));
+                }
                 me.shared.subscribed.fetch_or(kind.bit(), Ordering::Relaxed);
-                me.handlers.borrow_mut().push((kind, handler));
+                handlers.push((kind, handler));
                 Ok(())
             },
         );
@@ -510,6 +526,7 @@ impl Vm {
             host,
             shared: shared.clone(),
             bucket: RefCell::new(Bucket::new(limits.actions_per_minute)),
+            log_bucket: RefCell::new(Bucket::new(LOG_PER_MINUTE)),
             timers: timers.clone(),
             handlers: handlers.clone(),
         };

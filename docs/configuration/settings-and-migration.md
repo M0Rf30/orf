@@ -209,7 +209,7 @@ The command changes `orf.toml` only where Nicotine+ has a setting, so an existin
 | `enablefilters`, `downloadfilters` | `[downloads] filters`, as case-insensitive expressions for the whole file name (only when the filters are on) |
 | `[userinfo]` `descr`, `pic` | `[profile] description`, `picture` |
 | `[searches]` `maxresults` | `[search] incoming_max_results` |
-| `downloads.json`, `uploads.json` | the transfer history: finished transfers stay finished, "Paused" and "Aborted" become cancelled, the rest becomes failed |
+| `downloads.json`, `uploads.json` | the transfer history: finished transfers stay finished, "Paused" and "Aborted" stay paused (queued, to be resumed), "Filtered" is rejected, the rest becomes failed |
 
 Not imported: the search history, bandwidth-based upload limits (`useupslots = False`; orf keeps its own slot count), and the settings of the interface. The geo-block countries are imported, but the geo-block stays off: it needs a country database (`[uploads.geoblock] database`) before it can be turned on.
 

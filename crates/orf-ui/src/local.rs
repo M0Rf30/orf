@@ -447,12 +447,9 @@ impl Inner {
                 user,
                 text,
                 timestamp,
-                new,
+                new: _,
             } => {
                 lock(&self.state).counters.messages_in += 1;
-                if new {
-                    self.notice(NoticeKind::Message, user.clone(), text.clone());
-                }
                 self.emit(Event::PrivateMessage(PrivateMessage {
                     user,
                     text,

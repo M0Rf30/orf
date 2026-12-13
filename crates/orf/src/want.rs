@@ -9,8 +9,8 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand};
 use orf_api::v1::{JobInfo, JobStage, MusicBrainzHit, WantInfo, WantKind};
 use orf_automation::convert::{job_info, progress, want_info};
-use orf_automation::loved::{self, Service};
 use orf_automation::musicbrainz;
+use orf_automation::target;
 use orf_core::settings::AutomationSettings;
 use orf_core::store::{NewWant, Store, StoreError, WantRecord, now};
 use orf_core::{Config, Error};
@@ -180,22 +180,14 @@ fn changed(changed: bool, id: i64, done: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Asks the service whether it knows `user` (and `settings` hold what it needs), so that a feed
-/// is not followed for nothing.
-fn check_user(settings: &AutomationSettings, kind: WantKind, user: &str) -> Result<(), Failure> {
-    let service = if kind == WantKind::ListenBrainz {
-        Service::ListenBrainz(&settings.listenbrainz_url)
-    } else {
-        Service::LastFm {
-            url: &settings.lastfm_url,
-            key: &settings.lastfm_api_key,
-        }
-    };
-    // This runs on a thread that may block, so the runtime that started it can be waited on.
-    tokio::runtime::Handle::current()
-        .block_on(loved::fetch(service, user, 1))
-        .map(drop)
-        .map_err(|message| Failure::new(Exit::Failure, message))
+/// How a failed add ends the command.
+fn want_failure(error: orf_automation::Error) -> Failure {
+    use orf_automation::Error;
+    match error {
+        Error::Invalid(message) => Failure::new(Exit::Usage, message),
+        Error::MusicBrainz(message) => musicbrainz_failure(&message),
+        other => Failure::new(Exit::Failure, other.to_string()),
+    }
 }
 
 fn add(
@@ -226,59 +218,19 @@ fn add(
         } => (WantKind::Query, input),
         _ => return Err(Failure::new(Exit::Usage, "say what to want")),
     };
-    let target = match kind {
-        WantKind::Query => {
-            let text = input.split_whitespace().collect::<Vec<_>>().join(" ");
-            if text.is_empty() {
-                return Err(Failure::new(Exit::Usage, "a query want needs some text"));
-            }
-            text
-        }
-        WantKind::ListenBrainz | WantKind::LastFm => {
-            let user = input.trim();
-            if user.is_empty() {
-                return Err(Failure::new(Exit::Usage, "a feed needs a user name"));
-            }
-            user.to_owned()
-        }
-        WantKind::Release | WantKind::Artist => {
-            musicbrainz::parse_mbid(&input).ok_or_else(|| {
-                Failure::new(
-                    Exit::Usage,
-                    format!(
-                        "'{}' is not a MusicBrainz {} id or URL",
-                        input.trim(),
-                        kind.as_str()
-                    ),
-                )
-            })?
-        }
-    };
+    let target = target::normalize(kind, &input).map_err(want_failure)?;
     let want = match store.want_by_target(kind, &target).map_err(store_failure)? {
         Some(existing) => existing,
         None => {
-            let (title, artist, date) = match kind {
-                WantKind::Query => (target.clone(), String::new(), String::new()),
-                WantKind::Release => {
-                    let (_, expected) =
-                        musicbrainz::release(&target).map_err(|e| musicbrainz_failure(&e))?;
-                    (expected.album, expected.artist, expected.date)
-                }
-                WantKind::Artist => {
-                    let name =
-                        musicbrainz::artist_name(&target).map_err(|e| musicbrainz_failure(&e))?;
-                    (name.clone(), name, String::new())
-                }
-                WantKind::ListenBrainz | WantKind::LastFm => {
-                    check_user(settings, kind, &target)?;
-                    let service = if kind == WantKind::ListenBrainz {
-                        "ListenBrainz"
-                    } else {
-                        "Last.fm"
-                    };
-                    (target.clone(), service.to_owned(), String::new())
-                }
-            };
+            // This runs on a thread that may block, so the runtime that started it can be
+            // waited on.
+            let target::Description {
+                title,
+                artist,
+                date,
+            } = tokio::runtime::Handle::current()
+                .block_on(target::describe(kind, &target, settings))
+                .map_err(want_failure)?;
             let new = NewWant {
                 kind,
                 target: target.clone(),

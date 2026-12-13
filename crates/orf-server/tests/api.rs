@@ -106,6 +106,130 @@ async fn every_native_route_is_in_the_spec_and_back() {
     assert_eq!(served, documented);
 }
 
+/// The spec's operation for `method` at `path`.
+fn operation<'a>(
+    spec: &'a openapiv3::OpenAPI,
+    method: &str,
+    path: &str,
+) -> &'a openapiv3::Operation {
+    let Some(openapiv3::ReferenceOr::Item(item)) = spec.paths.paths.get(path) else {
+        panic!("{path} is not in the spec");
+    };
+    item.iter()
+        .find(|(name, _)| *name == method)
+        .map(|(_, operation)| operation)
+        .unwrap_or_else(|| panic!("{method} {path} is not in the spec"))
+}
+
+fn query_names(operation: &openapiv3::Operation) -> BTreeSet<String> {
+    operation
+        .parameters
+        .iter()
+        .filter_map(|parameter| match parameter {
+            openapiv3::ReferenceOr::Item(openapiv3::Parameter::Query {
+                parameter_data, ..
+            }) => Some(parameter_data.name.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// What the routes answer is what the spec promises: the status code is a documented one, and
+/// every query parameter the request carries is declared.
+#[tokio::test]
+async fn answers_match_the_documented_status_codes_and_queries() {
+    let spec: openapiv3::OpenAPI =
+        yaml_serde::from_str(orf_server::native::OPENAPI).expect("the spec parses");
+    let dir = tempfile::tempdir().expect("a directory");
+    let daemon = daemon(dir.path()).await;
+    let app = orf_server::server::app(&daemon);
+    let calls: [(&str, &str, &str, Option<Value>); 8] = [
+        ("get", "/session", "/session", None),
+        ("post", "/session/disconnect", "/session/disconnect", None),
+        ("post", "/shares/rescan", "/shares/rescan", None),
+        ("get", "/events", "/events?after=0&limit=5", None),
+        ("get", "/transfers/downloads", "/transfers/downloads", None),
+        (
+            "delete",
+            "/transfers/{id}",
+            "/transfers/9999?remove=true",
+            None,
+        ),
+        (
+            "post",
+            "/transfers/downloads",
+            "/transfers/downloads",
+            Some(json!({"user": "peer", "files": []})),
+        ),
+        ("get", "/transfers/{id}", "/transfers/9999", None),
+    ];
+    for (method, template, uri, body) in calls {
+        let operation = operation(&spec, method, template);
+        let (status, _) = call(
+            &app,
+            &method.to_uppercase(),
+            &format!("/api/orf/v1{uri}"),
+            body,
+        )
+        .await;
+        let documented = operation
+            .responses
+            .responses
+            .contains_key(&openapiv3::StatusCode::Code(status.as_u16()));
+        // A failure is covered by `default`; a success has to be listed.
+        assert!(
+            documented || (!status.is_success() && operation.responses.default.is_some()),
+            "{method} {template} answered {status}, which the spec does not list"
+        );
+        if status.is_success() {
+            assert!(documented, "{method} {template} answered {status}");
+        }
+        let declared = query_names(operation);
+        if let Some((_, query)) = uri.split_once('?') {
+            for pair in query.split('&') {
+                let name = pair.split('=').next().unwrap_or_default();
+                assert!(
+                    declared.contains(name),
+                    "{method} {template} takes ?{name}, which the spec does not declare"
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn framework_errors_are_json_like_the_rest() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let daemon = daemon(dir.path()).await;
+    let app = orf_server::server::app(&daemon);
+    let cases = [
+        (
+            "POST",
+            "/api/orf/v1/transfers/downloads",
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "GET",
+            "/api/orf/v1/transfers/not-a-number",
+            StatusCode::BAD_REQUEST,
+        ),
+        ("PUT", "/api/orf/v1/session", StatusCode::METHOD_NOT_ALLOWED),
+        ("GET", "/api/orf/v1/nowhere", StatusCode::NOT_FOUND),
+    ];
+    for (method, uri, expected) in cases {
+        // A body that is not JSON for the first; none is needed for the others.
+        let body = (method == "POST").then(|| Value::String("x".to_owned()));
+        let (status, text) = call(&app, method, uri, body).await;
+        assert!(
+            status == expected || status == StatusCode::BAD_REQUEST,
+            "{method} {uri}: {status}"
+        );
+        let parsed: Value = serde_json::from_str(&text)
+            .unwrap_or_else(|_| panic!("{method} {uri} answered {text:?}, not JSON"));
+        assert!(parsed["error"].is_string(), "{method} {uri}: {text}");
+    }
+}
+
 #[tokio::test]
 async fn the_routers_build_and_answer() {
     let dir = tempfile::tempdir().expect("a directory");

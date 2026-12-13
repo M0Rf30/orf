@@ -33,6 +33,7 @@ pub mod release;
 pub mod runner;
 pub mod spectrum;
 pub mod tag;
+pub mod target;
 pub mod verify;
 
 pub use error::{Error, Result};

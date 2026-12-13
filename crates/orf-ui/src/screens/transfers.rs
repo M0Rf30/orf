@@ -1327,12 +1327,7 @@ impl OrfApp {
         }
         match self.backend.endpoint() {
             None => true,
-            Some(host) => {
-                let host = host.split("://").last().unwrap_or(&host);
-                host.starts_with("127.")
-                    || host.starts_with("localhost")
-                    || host.starts_with("[::1]")
-            }
+            Some(label) => is_loopback_host(&label),
         }
     }
 
@@ -1851,5 +1846,56 @@ mod tests {
         assert!(XferFilter::Failed.admits(&XferState::Cancelled));
         assert!(XferFilter::Failed.admits(&XferState::TimedOut));
         assert!(XferFilter::All.admits(&XferState::Done));
+    }
+}
+
+/// Whether the host of `host:port/base` (or a URL) is exactly `localhost` or a loopback IP.
+fn is_loopback_host(label: &str) -> bool {
+    let rest = label.split_once("://").map_or(label, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let authority = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    let host = match authority.strip_prefix('[') {
+        Some(inner) => match inner.split_once(']') {
+            Some((host, _)) => host,
+            None => return false,
+        },
+        None => authority
+            .rsplit_once(':')
+            .map_or(authority, |(host, _)| host),
+    };
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
+#[cfg(test)]
+mod loopback_tests {
+    use super::is_loopback_host;
+
+    #[test]
+    fn only_exact_loopback_hosts() {
+        for ok in [
+            "127.0.0.1:8080",
+            "localhost:7000/x",
+            "[::1]:80",
+            "http://127.0.0.2/",
+            "u:p@localhost:1",
+        ] {
+            assert!(is_loopback_host(ok), "{ok}");
+        }
+        for bad in [
+            "localhost.evil.com:80",
+            "127.evil.com",
+            "127.0.0.1.evil.com:1",
+            "[::1",
+            "nas.lan:7000",
+            "evil.com/127.0.0.1",
+            "x@evil.com:1/localhost",
+        ] {
+            assert!(!is_loopback_host(bad), "{bad}");
+        }
     }
 }

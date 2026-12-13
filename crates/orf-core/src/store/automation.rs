@@ -172,9 +172,36 @@ fn path_text(path: Option<&PathBuf>) -> Option<String> {
 }
 
 impl Store {
-    /// Adds a want; `None` when one of that kind and target is there already.
+    /// Adds a want the user asked for; `None` when one of that kind and target is there
+    /// already. Asking for a want the user once removed from a feed lifts the removal.
     pub fn add_want(&self, want: &NewWant) -> StoreResult<Option<i64>> {
         let conn = self.lock();
+        conn.execute(
+            "DELETE FROM dismissed_wants WHERE kind = ?1 AND target = ?2",
+            rusqlite::params![want.kind.as_str(), want.target],
+        )?;
+        Self::insert_want(&conn, want)
+    }
+
+    /// Adds a want a followed artist or user brought; `None` when it is there already or the
+    /// user removed it from the feed before.
+    pub fn add_feed_want(&self, want: &NewWant) -> StoreResult<Option<i64>> {
+        let conn = self.lock();
+        let dismissed = conn
+            .query_row(
+                "SELECT 1 FROM dismissed_wants WHERE kind = ?1 AND target = ?2",
+                rusqlite::params![want.kind.as_str(), want.target],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        if dismissed {
+            return Ok(None);
+        }
+        Self::insert_want(&conn, want)
+    }
+
+    fn insert_want(conn: &rusqlite::Connection, want: &NewWant) -> StoreResult<Option<i64>> {
         let added = conn.execute(
             "INSERT OR IGNORE INTO wants (kind, target, title, artist, date, parent_id, added_at) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -264,12 +291,16 @@ impl Store {
     }
 
     /// Removes a want with its jobs and their candidates. Release wants a followed artist added
-    /// stay, without a parent.
+    /// stay, without a parent. A want a feed added is remembered as removed, so the feed does
+    /// not add it again.
     pub fn remove_want(&self, id: i64) -> StoreResult<bool> {
-        Ok(self
-            .lock()
-            .execute("DELETE FROM wants WHERE id = ?1", [id])?
-            > 0)
+        let conn = self.lock();
+        conn.execute(
+            "INSERT OR IGNORE INTO dismissed_wants (kind, target) \
+             SELECT kind, target FROM wants WHERE id = ?1 AND parent_id IS NOT NULL",
+            [id],
+        )?;
+        Ok(conn.execute("DELETE FROM wants WHERE id = ?1", [id])? > 0)
     }
 
     /// Starts a job for `want_id`, queued.
@@ -493,6 +524,22 @@ mod tests {
             parent_id: None,
             added_at: 10,
         }
+    }
+
+    #[test]
+    fn a_feed_does_not_re_add_a_want_the_user_removed() {
+        let store = Store::open_in_memory().unwrap();
+        let feed = store
+            .add_want(&new_want(WantKind::Artist, "artist"))
+            .unwrap()
+            .unwrap();
+        let mut child = new_want(WantKind::Release, "album");
+        child.parent_id = Some(feed);
+        let id = store.add_feed_want(&child).unwrap().unwrap();
+        assert!(store.remove_want(id).unwrap());
+        assert_eq!(store.add_feed_want(&child).unwrap(), None);
+        // Asking for it by hand lifts the removal.
+        assert!(store.add_want(&child).unwrap().is_some());
     }
 
     #[test]

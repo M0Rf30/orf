@@ -493,7 +493,7 @@ impl Core {
             for new in found {
                 let stored = core
                     .store
-                    .add_want(&new)
+                    .add_feed_want(&new)
                     .map_err(|error| error.to_string())?;
                 if let Some(new_id) = stored {
                     added.extend(core.store.want(new_id).map_err(|error| error.to_string())?);
@@ -741,35 +741,7 @@ impl Automation {
     /// scheduler.
     pub async fn add_want(&self, kind: WantKind, target: &str) -> Result<WantRecord> {
         let core = self.core();
-        let target = match kind {
-            WantKind::Query => {
-                let text = target.split_whitespace().collect::<Vec<_>>().join(" ");
-                if text.is_empty() {
-                    return Err(Error::Invalid("a query want needs some text".to_owned()));
-                }
-                text
-            }
-            WantKind::ListenBrainz | WantKind::LastFm => {
-                let user = target.trim();
-                if user.is_empty() {
-                    return Err(Error::Invalid("a feed needs a user name".to_owned()));
-                }
-                user.to_owned()
-            }
-            WantKind::Release | WantKind::Artist => {
-                musicbrainz::parse_mbid(target).ok_or_else(|| {
-                    Error::Invalid(format!(
-                        "'{}' is not a MusicBrainz {} id or URL",
-                        target.trim(),
-                        if kind == WantKind::Release {
-                            "release"
-                        } else {
-                            "artist"
-                        }
-                    ))
-                })?
-            }
-        };
+        let target = crate::target::normalize(kind, target)?;
         let store = core.store.clone();
         let existing = {
             let target = target.clone();
@@ -778,44 +750,11 @@ impl Automation {
         if let Some(existing) = existing {
             return Ok(existing);
         }
-        let (title, artist, date) = match kind {
-            WantKind::Query => (target.clone(), String::new(), String::new()),
-            WantKind::Release => {
-                let mbid = target.clone();
-                let (_, expected) = blocking(move || musicbrainz::release(&mbid))
-                    .await?
-                    .map_err(Error::MusicBrainz)?;
-                (expected.album, expected.artist, expected.date)
-            }
-            WantKind::Artist => {
-                let mbid = target.clone();
-                let name = blocking(move || musicbrainz::artist_name(&mbid))
-                    .await?
-                    .map_err(Error::MusicBrainz)?;
-                (name.clone(), name, String::new())
-            }
-            WantKind::ListenBrainz | WantKind::LastFm => {
-                // One track is enough to know that the user exists and the key works.
-                let (service, label) = if kind == WantKind::ListenBrainz {
-                    (
-                        Service::ListenBrainz(&core.settings.listenbrainz_url),
-                        "ListenBrainz",
-                    )
-                } else {
-                    (
-                        Service::LastFm {
-                            url: &core.settings.lastfm_url,
-                            key: &core.settings.lastfm_api_key,
-                        },
-                        "Last.fm",
-                    )
-                };
-                loved::fetch(service, &target, 1)
-                    .await
-                    .map_err(Error::Service)?;
-                (target.clone(), label.to_owned(), String::new())
-            }
-        };
+        let crate::target::Description {
+            title,
+            artist,
+            date,
+        } = crate::target::describe(kind, &target, &core.settings).await?;
         let new = NewWant {
             kind,
             target,
@@ -972,7 +911,11 @@ impl Automation {
         }
         match core.control_of(id) {
             Some(control) => {
-                control.request_skip().await;
+                if !control.request_skip().await {
+                    return Err(Error::Invalid(format!(
+                        "job {id} did not give up its candidate in time; try again"
+                    )));
+                }
             }
             None => {
                 return Err(Error::Invalid(format!(

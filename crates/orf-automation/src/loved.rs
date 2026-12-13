@@ -69,7 +69,10 @@ pub async fn fetch(
     // Entries the service sent so far, which is where ListenBrainz's next page starts.
     let mut consumed = 0usize;
     let mut page = 1u32;
-    while tracks.len() < limit as usize {
+    // Pages that add nothing (entries without metadata, duplicates) are skipped, but a service
+    // that never ends its pages is not followed for ever.
+    let max_pages = limit.div_ceil(per_page) + EXTRA_PAGES;
+    while tracks.len() < limit as usize && page <= max_pages {
         let (url, name) = match service {
             Service::ListenBrainz(base) => (
                 format!(
@@ -116,6 +119,9 @@ pub async fn fetch(
     tracks.truncate(limit as usize);
     Ok(tracks)
 }
+
+/// Pages read beyond the ones `limit` tracks need, for pages that add no track.
+const EXTRA_PAGES: u32 = 20;
 
 async fn get(client: &reqwest::Client, url: &str, name: &str, user: &str) -> Result<Value, String> {
     let response = client

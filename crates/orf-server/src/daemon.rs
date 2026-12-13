@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 
 use orf_api::v1::{ServerEvent, SessionInfo};
 use orf_core::{Config, Engine, Store, StoreError, StreamManager};
-use tokio::sync::{Notify, broadcast};
+use tokio::sync::broadcast;
 
 use crate::auth::{Lockouts, Revocations};
 use crate::automation::DaemonHost;
@@ -62,7 +62,7 @@ pub struct Daemon {
     /// Set while a share scan runs.
     pub scanning: AtomicBool,
     /// Signals the process to stop.
-    pub stop: Notify,
+    stop: tokio::sync::watch::Sender<bool>,
     /// Whether the stop is a restart request (the supervisor starts the process again).
     pub restart: AtomicBool,
     /// Whether a setting changed that only a restart applies.
@@ -115,7 +115,7 @@ impl Daemon {
             logs,
             http_requests: AtomicU64::new(0),
             scanning: AtomicBool::new(false),
-            stop: Notify::new(),
+            stop: tokio::sync::watch::channel(false).0,
             restart: AtomicBool::new(false),
             pending_restart: AtomicBool::new(false),
             relay: crate::relay::Relay::default(),
@@ -173,6 +173,11 @@ impl Daemon {
     pub fn request_stop(&self, restart: bool) {
         self.restart
             .store(restart, std::sync::atomic::Ordering::Relaxed);
-        self.stop.notify_one();
+        self.stop.send_replace(true);
+    }
+
+    /// Resolves once the process is asked to stop, however many ask and however late.
+    pub async fn stopped(&self) {
+        let _ = self.stop.subscribe().wait_for(|stop| *stop).await;
     }
 }

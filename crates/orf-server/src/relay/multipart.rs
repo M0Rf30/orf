@@ -257,6 +257,13 @@ impl<S: Stream<Item = io::Result<Bytes>> + Unpin> Reader<S> {
                 if self.buffer.len() >= after + 2 {
                     break after;
                 }
+            } else if self.buffer.len() > MAX_HEADERS + self.delimiter.len() {
+                // Nothing but a preamble so far: a body without a boundary is not worth
+                // holding on to.
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "no multipart boundary where one is due",
+                ));
             }
             if !self.fill().await? {
                 return Err(truncated());

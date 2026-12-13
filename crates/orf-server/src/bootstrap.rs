@@ -136,7 +136,7 @@ async fn keep_connecting(daemon: Arc<Daemon>) {
         }
         tokio::select! {
             () = tokio::time::sleep(Duration::from_secs(30)) => {}
-            () = daemon.stop.notified() => return,
+            () = daemon.stopped() => return,
         }
     }
 }
@@ -169,7 +169,7 @@ pub async fn run(loaded: Loaded, logs: LogBuffer) -> Result<bool, String> {
     let signals = daemon.clone();
     tokio::spawn(async move {
         wait_for_signal().await;
-        signals.stop.notify_one();
+        signals.request_stop(false);
     });
     let served = crate::server::serve(daemon.clone()).await;
     if let Some(connecting) = connecting {

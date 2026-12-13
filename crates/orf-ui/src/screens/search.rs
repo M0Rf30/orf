@@ -699,6 +699,8 @@ impl OrfApp {
         }
         if !self.conn.is_online() {
             self.toast(Icon::WifiOff, t!("search-offline-toast"), cx);
+            self.go(Screen::Search, cx);
+            return;
         }
         self.go(Screen::Search, cx);
         if new_tab && !self.search.tab().query.is_empty() {

@@ -691,6 +691,11 @@ pub enum ServerEvent {
         job_id: i64,
         candidates: Vec<CandidateInfo>,
     },
+    /// An event a newer daemon added. Only this stream is forward compatible: a newer daemon's
+    /// want kinds, job stages and candidate states fail to decode, so upgrade the client and
+    /// the daemon together.
+    #[serde(other)]
+    Unknown,
 }
 
 /// What a want asks automation for.
@@ -1010,7 +1015,7 @@ pub struct ScriptInfo {
     pub state: ScriptState,
     /// Why it could not be loaded, or what its latest handler failed with.
     pub error: Option<String>,
-    /// The events its handlers subscribed to (`privateMessage`, …).
+    /// The events its handlers subscribed to (`private_message`, …).
     pub events: Vec<String>,
     /// How many events its handlers ran for since it was loaded.
     pub handled: u64,

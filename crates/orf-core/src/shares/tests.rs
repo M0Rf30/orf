@@ -466,7 +466,7 @@ fn the_watcher_picks_up_new_and_deleted_files() {
 }
 
 #[test]
-fn watching_a_missing_root_fails_with_its_path() {
+fn watching_a_missing_root_is_skipped() {
     let fx = fixture(&ShareSettings::default());
     let dir = fx.dir.path().join("m");
     put(&dir, "a.mp3", 1);
@@ -474,10 +474,7 @@ fn watching_a_missing_root_fails_with_its_path() {
         .set_roots(&[root(&dir, "M", PermissionLevel::Public)])
         .unwrap();
     fs::remove_dir_all(&dir).unwrap();
-    assert!(matches!(
-        fx.shares.watch(Duration::from_millis(10), || {}),
-        Err(ShareError::Watch { path, .. }) if path == dir
-    ));
+    assert!(fx.shares.watch(Duration::from_millis(10), || {}).is_ok());
 }
 
 #[test]

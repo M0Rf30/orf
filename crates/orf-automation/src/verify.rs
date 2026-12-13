@@ -43,7 +43,8 @@ pub struct Checked {
 ///   `SymphoniaDecoder` without an error and without `truncated()`;
 /// - with `settings.verify_spectrum`, a majority of the lossless files (FLAC, WAV, ALAC, ...)
 ///   must not have the sharp ceiling of lossy audio in their spectrum ([`spectrum`]), which
-///   the same decode pass measures, even when `verify_decode` is off;
+///   the same decode pass measures; with `verify_decode` off, a lossless file that cannot be
+///   decoded is left out of the measure instead of failing the folder;
 /// - with an `acoustid_key` and recording ids in `expected`, each file's fingerprint is
 ///   looked up and a majority of the files must match their track's recording; a lookup
 ///   that fails on the network is logged and skipped, not held against the folder.
@@ -93,7 +94,18 @@ pub fn verify(
         let mut ceilings: Vec<(&Path, u32)> = Vec::new();
         for file in &checked {
             let analyse = settings.verify_spectrum && is_lossless(&file.path);
-            let ceiling = decode_to_end(&file.path, &mut buffer, analyse)?;
+            if !analyse && !settings.verify_decode {
+                continue;
+            }
+            let ceiling = match decode_to_end(&file.path, &mut buffer, analyse) {
+                Ok(ceiling) => ceiling,
+                // The decode check is off: a file that cannot be measured is not measured.
+                Err(error) if !settings.verify_decode => {
+                    tracing::warn!(file = %file.path.display(), "spectrum check skipped: {error}");
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
             if analyse {
                 measured += 1;
             }
@@ -123,6 +135,17 @@ pub fn verify(
     if !settings.acoustid_key.is_empty() {
         check_fingerprints(&checked, expected, &settings.acoustid_key)?;
     }
+    Ok(checked)
+}
+
+/// Loads `files` and puts them in track order, without any check against a release: for
+/// resuming an import whose first files already moved.
+pub(crate) fn load_in_order(files: &[PathBuf]) -> Result<Vec<Checked>, String> {
+    let mut checked = files
+        .iter()
+        .map(|path| load(path))
+        .collect::<Result<Vec<_>, _>>()?;
+    sort_in_track_order(&mut checked);
     Ok(checked)
 }
 

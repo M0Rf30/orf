@@ -203,6 +203,9 @@ struct Run {
     shown: Option<(u64, u64)>,
     /// A skip is being carried out and its caller waits for it.
     skip_pending: bool,
+    /// Skip requests since the last download started: one that comes while the download is
+    /// still being prepared is seen when it starts.
+    skips: watch::Receiver<u32>,
     /// How many times each transfer of the current candidate was started again.
     retries: HashMap<i64, u32>,
 }
@@ -246,6 +249,7 @@ impl Run {
         want: Option<WantRecord>,
     ) -> Self {
         Self {
+            skips: control.skip_requests(),
             core,
             control,
             job,
@@ -320,7 +324,7 @@ impl Run {
             // Found in these stages after a restart, the tags and files are not in memory.
             JobStage::Tagging if self.checked.is_empty() => self.enter(JobStage::Verifying).await,
             JobStage::Tagging => self.tag().await,
-            JobStage::Importing if self.tagged.is_empty() => self.enter(JobStage::Verifying).await,
+            JobStage::Importing if self.tagged.is_empty() => self.resume_import().await,
             JobStage::Importing => self.import().await,
             JobStage::Notifying if self.job.library_dir.is_none() => {
                 self.enter(JobStage::Verifying).await
@@ -659,7 +663,7 @@ impl Run {
             0 => None,
             minutes => Some(Duration::from_secs(minutes.saturating_mul(60))),
         };
-        let mut skips = self.control.skip_requests();
+        let mut skips = mem::replace(&mut self.skips, self.control.skip_requests());
         let mut last_move = Instant::now();
         let mut seen: Option<Vec<(u64, u32)>> = None;
         loop {
@@ -920,6 +924,25 @@ impl Run {
         }
     }
 
+    /// Found importing after a restart: some files may already be in the library. The ones still
+    /// in staging are tagged and imported again; with none left, everything was imported.
+    async fn resume_import(&mut self) -> Step<()> {
+        let staged = self.staged_files().await?;
+        let remaining: Vec<PathBuf> = staged.into_iter().filter(|path| path.is_file()).collect();
+        if remaining.is_empty() {
+            let library = self.core.settings.library_dir(&self.core.download_dir);
+            self.job.library_dir = Some(library);
+            return self.enter(JobStage::Notifying).await;
+        }
+        match blocking(move || verify::load_in_order(&remaining)).await? {
+            Ok(checked) => {
+                self.checked = checked;
+                self.enter(JobStage::Tagging).await
+            }
+            Err(error) => Err(Stop::Job(format!("the import cannot resume: {error}"))),
+        }
+    }
+
     async fn tag(&mut self) -> Step<()> {
         let loaded = self.loaded().await?;
         let checked = mem::take(&mut self.checked);
@@ -1092,7 +1115,11 @@ fn by_folder(files: &[CandidateFile], dir: &Path) -> Vec<Part> {
             let name = if plain && !used.contains(&name.to_lowercase()) {
                 name.to_owned()
             } else {
-                format!("folder {}", index + 1)
+                let mut n = index + 1;
+                while used.contains(&format!("folder {n}")) {
+                    n += 1;
+                }
+                format!("folder {n}")
             };
             used.push(name.to_lowercase());
             Part {

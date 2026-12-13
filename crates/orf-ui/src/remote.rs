@@ -843,13 +843,6 @@ impl Inner {
                 ]
             }),
             ServerEvent::PrivateMessage { message } => {
-                if message.incoming {
-                    self.notice(
-                        NoticeKind::Message,
-                        message.user.clone(),
-                        message.text.clone(),
-                    );
-                }
                 self.private(&message);
             }
             ServerEvent::RoomMessage { message } => self.apply(|state| {
@@ -902,6 +895,8 @@ impl Inner {
             ServerEvent::AutomationCandidates { job_id, candidates } => {
                 self.send_all(&[Event::Candidates { job_id, candidates }]);
             }
+            // An event a newer daemon added.
+            ServerEvent::Unknown => {}
         }
     }
 
@@ -1980,7 +1975,10 @@ impl Inner {
                 self.apply(|state| {
                     state.settings = Some(shown.clone());
                     state.settings_saved_run = Some(state.started_at);
-                    vec![Event::SettingsSaved(Ok(()))]
+                    vec![
+                        Event::Settings(Box::new(shown.clone())),
+                        Event::SettingsSaved(Ok(())),
+                    ]
                 });
                 self.notice(
                     NoticeKind::Info,

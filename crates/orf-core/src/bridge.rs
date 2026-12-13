@@ -161,6 +161,13 @@ impl Routes {
         lock(&self.searches).push(route);
     }
 
+    /// Whether a search other than `id` is running for the same `query` text.
+    pub fn query_shared(&self, id: u32, query: &str) -> bool {
+        lock(&self.searches)
+            .iter()
+            .any(|route| route.id != id && route.query == query)
+    }
+
     /// Hands a response to the searches for `query`.
     fn search_response(
         &self,

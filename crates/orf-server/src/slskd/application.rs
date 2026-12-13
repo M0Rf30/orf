@@ -319,7 +319,7 @@ pub async fn events(State(daemon): State<Arc<Daemon>>, Query(query): Query<Event
     }
     let (offset, limit) = (
         usize::try_from(query.offset).unwrap_or(0),
-        usize::try_from(query.limit).unwrap_or(100),
+        usize::try_from(query.limit.min(1000)).unwrap_or(100),
     );
     let (rows, total) = daemon
         .db(move |store| Ok((store.events_newest(offset, limit)?, store.count_events()?)))

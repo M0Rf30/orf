@@ -55,12 +55,11 @@ impl ShareWatcher {
                 source,
             })?;
         for (_, root) in &roots {
-            watcher
-                .watch(root, RecursiveMode::Recursive)
-                .map_err(|source| ShareError::Watch {
-                    path: root.clone(),
-                    source,
-                })?;
+            // A root that is gone (an unmounted drive) must not stop the others from being
+            // watched; the scan reports it as unreadable.
+            if let Err(error) = watcher.watch(root, RecursiveMode::Recursive) {
+                tracing::warn!(root = %root.display(), %error, "cannot watch a share root");
+            }
         }
         let worker = std::thread::Builder::new()
             .name("share-watcher".to_owned())

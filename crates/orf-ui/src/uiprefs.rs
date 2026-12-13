@@ -40,6 +40,17 @@ pub struct UiPrefs {
     pub recent_searches: Vec<String>,
     /// The daemon to attach to.
     pub remote: RemotePrefs,
+    /// What the `ORF_UI_*` variables replaced, so a save does not make them permanent.
+    #[serde(skip)]
+    run_only: RunOnly,
+}
+
+/// The saved value and the one set for this run, per overridden field.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct RunOnly {
+    screen: Option<(String, String)>,
+    theme: Option<(String, String)>,
+    scale: Option<(Option<u16>, Option<u16>)>,
 }
 
 impl Default for UiPrefs {
@@ -53,6 +64,7 @@ impl Default for UiPrefs {
             log_level: "info".into(),
             recent_searches: Vec::new(),
             remote: RemotePrefs::default(),
+            run_only: RunOnly::default(),
         }
     }
 }
@@ -77,13 +89,14 @@ impl UiPrefs {
     #[cfg(not(target_arch = "wasm32"))]
     fn with_env_overrides(mut self) -> Self {
         if let Ok(screen) = std::env::var("ORF_UI_SCREEN") {
-            self.screen = screen;
+            self.run_only.screen =
+                Some((screen.clone(), std::mem::replace(&mut self.screen, screen)));
         }
         if let Ok(theme) = std::env::var("ORF_UI_THEME") {
-            self.theme = theme;
+            self.run_only.theme = Some((theme.clone(), std::mem::replace(&mut self.theme, theme)));
         }
         if let Some(scale) = scale_override() {
-            self.scale = Some(scale);
+            self.run_only.scale = Some((Some(scale), self.scale.replace(scale)));
         }
         self
     }
@@ -95,7 +108,24 @@ impl UiPrefs {
 
     /// Writes the preferences; a failure is logged, not shown.
     pub fn save(&self) {
-        match serde_json::to_vec_pretty(self) {
+        let mut kept = self.clone();
+        let run_only = &self.run_only;
+        if let Some((set, saved)) = &run_only.screen
+            && *set == self.screen
+        {
+            kept.screen.clone_from(saved);
+        }
+        if let Some((set, saved)) = &run_only.theme
+            && *set == self.theme
+        {
+            kept.theme.clone_from(saved);
+        }
+        if let Some((set, saved)) = run_only.scale
+            && set == self.scale
+        {
+            kept.scale = saved;
+        }
+        match serde_json::to_vec_pretty(&kept) {
             Ok(json) => {
                 if let Err(error) = store::write(&json) {
                     tracing::warn!("cannot save the preferences: {error}");

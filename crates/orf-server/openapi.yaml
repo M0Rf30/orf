@@ -3,13 +3,14 @@ info:
   title: orf daemon API
   version: 1.0.0
   description: |
-    The native API of orfd. Fields are snake_case. Authenticate with `X-API-Key`, a Bearer token from `/session/login`, or the `orf_session` cookie (with `X-CSRF-Token` on writes). Errors are `{"error": "..."}`. Writes need the readwrite role, reads any.
+    The native API of orfd. Fields are snake_case. Authenticate with `X-API-Key`, a Bearer token from `/session/login`, or the `orf_session` cookie (with `X-CSRF-Token` on writes). Errors are `{"error": "..."}`, including the ones for a malformed body or parameter, a wrong method and an unknown path. Writes need the readwrite role, reads any role; adding or removing share roots, changing `PATCH /settings` and the scripts need the administrator role, and the settings and script routes need a login (token or cookie), not an API key.
   license: {name: GPL-3.0-or-later}
 servers:
   - url: /api/orf/v1
 security:
   - apiKey: []
   - bearer: []
+  - cookie: []
 paths:
   /session/login:
     post:
@@ -75,12 +76,8 @@ paths:
       summary: "Close the Soulseek session"
       tags: [session]
       responses:
-        '200':
+        '204':
           description: "Close the Soulseek session"
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SessionInfo'
         default:
           description: "An error"
           content:
@@ -240,7 +237,7 @@ paths:
             schema:
               $ref: '#/components/schemas/EnqueueRequest'
       responses:
-        '200':
+        '201':
           description: "Queue downloads"
           content:
             application/json:
@@ -275,7 +272,7 @@ paths:
       summary: "One transfer"
       tags: [transfers]
       parameters:
-        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
       responses:
         '200':
           description: "One transfer"
@@ -293,7 +290,8 @@ paths:
       summary: "Cancel a transfer, or remove a finished one"
       tags: [transfers]
       parameters:
-        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+        - {name: remove, in: query, required: false, description: "Take the transfer off the list, cancelling it first if it is running", schema: {type: boolean, default: false}}
       responses:
         '204':
           description: "Cancel a transfer, or remove a finished one"
@@ -308,7 +306,7 @@ paths:
       summary: "Try a failed transfer again"
       tags: [transfers]
       parameters:
-        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
       responses:
         '200':
           description: "Try a failed transfer again"
@@ -342,7 +340,7 @@ paths:
       summary: "Pause a download and keep what arrived"
       tags: [transfers]
       parameters:
-        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
       responses:
         '200':
           description: "Pause a download and keep what arrived"
@@ -361,7 +359,7 @@ paths:
       summary: "Continue a paused download from what arrived"
       tags: [transfers]
       parameters:
-        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
       responses:
         '200':
           description: "Continue a paused download from what arrived"
@@ -593,12 +591,8 @@ paths:
       summary: "Scan the shares"
       tags: [shares]
       responses:
-        '200':
+        '204':
           description: "Scan the shares"
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ShareStatus'
         default:
           description: "An error"
           content:
@@ -1675,11 +1669,14 @@ paths:
   /events:
     get:
       operationId: get_events
-      summary: "Recorded events, newest first"
+      summary: "Recorded events, oldest first, after a cursor"
       tags: [events]
+      parameters:
+        - {name: after, in: query, required: false, description: "Only events with an id above this one; pass the last id seen to page forward", schema: {type: integer, format: int64, default: 0}}
+        - {name: limit, in: query, required: false, description: "How many events, 1 to 1000", schema: {type: integer, minimum: 1, maximum: 1000, default: 100}}
       responses:
         '200':
-          description: "Recorded events, newest first"
+          description: "Recorded events, oldest first, after a cursor"
           content:
             application/json:
               schema:
@@ -1721,6 +1718,7 @@ components:
   securitySchemes:
     apiKey: {type: apiKey, in: header, name: X-API-Key}
     bearer: {type: http, scheme: bearer}
+    cookie: {type: apiKey, in: cookie, name: orf_session}
   schemas:
     ApiErrorBody:
       type: object
@@ -1776,9 +1774,12 @@ components:
       properties:
         id: {type: string}
         query: {type: string}
-        status: {type: string}
-        responses: {type: integer}
-        files: {type: integer}
+        status: {type: string, enum: [running, completed, cancelled, timed_out, response_limit_reached, file_limit_reached, failed]}
+        started_at: {type: integer, format: int64}
+        ended_at: {type: integer, format: int64, nullable: true}
+        response_count: {type: integer}
+        file_count: {type: integer}
+        locked_file_count: {type: integer}
     SearchResponse: {type: object, additionalProperties: true}
     TransferInfo:
       type: object
@@ -1790,6 +1791,12 @@ components:
         direction: {type: string, enum: [download, upload]}
         state: {type: object, additionalProperties: true, description: "Flattened into the transfer: state is queued, running, paused, completed, failed, cancelled or timed_out, with bytes and total for running and paused"}
         bytes_transferred: {type: integer}
+        average_speed: {type: integer}
+        queue_position: {type: integer, nullable: true}
+        local_path: {type: string, nullable: true}
+        requested_at: {type: integer, format: int64}
+        started_at: {type: integer, format: int64, nullable: true}
+        ended_at: {type: integer, format: int64, nullable: true}
     TransferBatch:
       type: object
       required: [action, ids]
@@ -1865,8 +1872,13 @@ components:
     UserStatus:
       type: object
       properties:
-        presence: {type: string}
+        user: {type: string}
+        presence: {type: string, enum: [offline, away, online]}
         privileged: {type: boolean}
+        average_speed: {type: integer, nullable: true}
+        uploads: {type: integer, nullable: true}
+        files: {type: integer, nullable: true}
+        directories: {type: integer, nullable: true}
     UserEndpoint: {type: object, additionalProperties: true}
     UserProfile: {type: object, additionalProperties: true}
     SharedListing: {type: object, additionalProperties: true}

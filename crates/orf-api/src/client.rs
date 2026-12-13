@@ -697,19 +697,26 @@ impl Client {
         } else if let Some(rest) = url.strip_prefix("http://") {
             url = format!("ws://{rest}");
         }
-        // Browsers cannot set headers on a WebSocket, so the credential rides in the query.
-        match &self.auth {
-            Auth::None => {}
-            Auth::ApiKey(key) => {
-                let _ = write!(url, "?api_key={}", enc(key));
+        // Browsers cannot set headers on a WebSocket, so there the credential rides in the query;
+        // natively it goes in the handshake's headers, out of the URL that proxies log.
+        #[cfg(target_arch = "wasm32")]
+        {
+            match &self.auth {
+                Auth::ApiKey(key) => {
+                    let _ = write!(url, "?api_key={}", enc(key));
+                }
+                Auth::Bearer(token) => {
+                    let _ = write!(url, "?token={}", enc(token));
+                }
+                // The browser sends the cookie with the handshake.
+                Auth::None | Auth::Cookie => {}
             }
-            Auth::Bearer(token) => {
-                let _ = write!(url, "?token={}", enc(token));
-            }
-            // The browser sends the cookie with the handshake.
-            Auth::Cookie => {}
+            connect_ws(&url).await
         }
-        connect_ws(&url).await
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            connect_ws(&url, &self.auth).await
+        }
     }
 }
 
@@ -816,12 +823,27 @@ fn parse_event(text: &str) -> Result<ServerEvent> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-async fn connect_ws(url: &str) -> Result<EventStream> {
+async fn connect_ws(url: &str, auth: &Auth) -> Result<EventStream> {
     use futures_util::SinkExt as _;
     use tokio::time::timeout;
     use tokio_tungstenite::tungstenite::Message;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 
-    let (socket, _) = timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(url))
+    let mut request = url
+        .into_client_request()
+        .map_err(|e| Error::Transport(e.to_string()))?;
+    let credential = match auth {
+        Auth::ApiKey(key) => Some(("x-api-key", key.clone())),
+        Auth::Bearer(token) => Some(("authorization", format!("Bearer {token}"))),
+        Auth::None | Auth::Cookie => None,
+    };
+    if let Some((name, value)) = credential {
+        let value = value.parse().map_err(|_| {
+            Error::Transport("the credential is not a valid header value".to_owned())
+        })?;
+        request.headers_mut().insert(name, value);
+    }
+    let (socket, _) = timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(request))
         .await
         .map_err(|_| Error::Transport("the connection timed out".to_owned()))?
         .map_err(|e| Error::Transport(e.to_string()))?;

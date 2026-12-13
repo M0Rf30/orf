@@ -74,7 +74,7 @@ impl Inner {
                 }
             }
         };
-        let Some((loaded, _)) = spawned else {
+        let Some((loaded, shared)) = spawned else {
             return;
         };
         let outcome = loaded
@@ -83,7 +83,13 @@ impl Inner {
         if let Err(error) = outcome {
             tracing::warn!(script = name, %error, "a script could not be loaded");
             let mut state = self.state();
-            if let Some(slot) = state.slots.get_mut(name) {
+            // Only the worker that failed: a newer one may have replaced it while it loaded.
+            if let Some(slot) = state.slots.get_mut(name)
+                && slot
+                    .running
+                    .as_ref()
+                    .is_some_and(|worker| Arc::ptr_eq(&worker.shared, &shared))
+            {
                 slot.running = None;
                 slot.failure = Some(error);
             }

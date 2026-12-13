@@ -27,7 +27,7 @@ The routes, JSON field names and enum values match slskd at commit `f373cd3`. Th
    - plus `session` (JWT login) and the `X-API-Key` header.
 2. **The other controllers** that slskd-api wraps: conversations, rooms, shares, files (base64 paths), options/yaml, events, logs, server and telemetry.
 
-Configuration also works the slskd way: `slskd.yml`, the `SLSKD_*` environment variables, ports 5030 (HTTP), 5031 (HTTPS) and 50300 (Soulseek), and the `/app` volume layout. See [settings and migration](../configuration/settings-and-migration.md). slskd's SignalR hubs and its React UI are not supported: the web UI is orf's own gpui interface ([desktop and browser](desktop-and-web.md)).
+Configuration also works the slskd way: `slskd.yml`, the `SLSKD_*` environment variables, ports 5030 (HTTP) and 50300 (Soulseek; slskd's 5031 HTTPS port is parsed but nothing listens on it, see below), and the `/app` volume layout. See [settings and migration](../configuration/settings-and-migration.md). slskd's SignalR hubs and its React UI are not supported: the web UI is orf's own gpui interface ([desktop and browser](desktop-and-web.md)).
 
 ## Authentication
 
@@ -35,7 +35,7 @@ Configuration also works the slskd way: `slskd.yml`, the `SLSKD_*` environment v
 - JWT login for scripts; cookie sessions with a CSRF header for the web UI.
 - Lockout after repeated failed logins. Only wrong credentials count: an expired or unknown session token is refused without counting against the address.
 - Logging out ends the session token on the daemon, not just in the browser, and an open event stream closes when its token expires or is logged out.
-- Changing what is shared (adding or removing a share root) needs the `administrator` role; so does `PATCH /settings`, which also needs a login rather than an API key.
+- Changing what is shared (adding or removing a share root) needs the `administrator` role; so does `PATCH /settings`, which also needs a login rather than an API key. The same login-only rule covers the slskd routes that stop or restart the daemon (`DELETE` and `PUT /api/v0/application`), and those that change `/options` or the YAML file; an administrator API key gets 403 there, unlike in slskd.
 
 ## Behind a reverse proxy
 
@@ -126,5 +126,5 @@ ORF_USERNAME=me ORF_PASSWORD=secret orfd      # HTTP on :5030, peers on :50300
 - **Settings.** The Soulseek settings come from `orf.toml` if it exists, otherwise from `slskd.yml` and the `SLSKD_*` variables (the slskd importer). The daemon's own settings (`web`: port, url base, authentication, CORS, webhooks, scripts) layer as defaults, `slskd.yml`, the `[daemon]` table of `orf.toml`, then `SLSKD_*`.
 - **APIs.** `/api/orf/v1` is the native REST and WebSocket API; its spec is `crates/orf-server/openapi.yaml`, served at `/api/orf/v1/openapi.yaml`, and `orf-api` is the typed client (it builds for wasm32). `/api/v0` is the slskd-compatible API (phases 1 and 2: session, application, options, server, searches, transfers, users, rooms, conversations, shares, files, telemetry), checked end to end with `slskd-api` 0.2.4 running Soularr's call sequence (`ORF_E2E=1 just e2e`). `/metrics` is Prometheus text.
 - **Authentication.** API keys (`X-API-Key`), JWT (`POST /api/v0/session` or `/api/orf/v1/session/login`), and a session cookie with a CSRF header. Five failed logins from one address lock it out for 15 minutes. With no password set, a random one is generated and printed once on the daemon's standard error (not in the log the API serves). The default role of an API key is not administrator; set `role: administrator` where one is needed.
-- **Differences from slskd.** No HTTPS listener (use a reverse proxy), no default `slskd`/`slskd` credentials, `queueLength` is 0, `/users/{u}/endpoint` and share-scan cancel are unsupported, search batches are kept in memory, the reported version is a compatibility constant, and `/options` returns a reduced subset.
+- **Differences from slskd.** No HTTPS listener (use a reverse proxy), shutdown, restart, options and YAML writes need an administrator login rather than an API key, no default `slskd`/`slskd` credentials, `queueLength` is 0, `/users/{u}/endpoint` and share-scan cancel are unsupported, search batches are kept in memory, the reported version is a compatibility constant, and `/options` returns a reduced subset.
 - **Packaging.** `packaging/Dockerfile.release` (the published image: distroless, UID 65532, ports 5030, 5031 and 50300, data in `/app`), `Dockerfile` (the same layout built from source: static musl on scratch, UID 1000), `resources/systemd/orfd.service` (system, with `resources/sysusers.d/orfd.conf`) and `orfd.user.service` (user). Releases are bare semver tags; the workflow publishes Linux x86_64 and aarch64 tarballs with `.sha256` files, Flatpak bundles and `ghcr.io/m0rf30/orf`.
