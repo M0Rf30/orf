@@ -334,29 +334,35 @@ impl OrfApp {
                 .on_click(cx.listener(|app, _, _, cx| app.sign_in(cx)))
                 .into_any_element(),
             div().h(px(1.0)).bg(t.border).into_any_element(),
+            // The question on its own line and the two buttons sharing the card's width: side by
+            // side they are wider than the card, in English already and more so in Italian.
             div()
                 .flex()
-                .items_center()
+                .flex_col()
                 .gap(px(8.0))
+                .child(div().text_color(t.muted).child(t!("connect-other-client")))
                 .child(
                     div()
-                        .flex_1()
-                        .text_color(t.muted)
-                        .child(t!("connect-other-client")),
-                )
-                .child(
-                    Button::new("import-nicotine", t!("connect-import-nicotine"))
-                        .small()
-                        .on_click(cx.listener(|app, _, _, _| {
-                            app.send(Command::Import(ImportSource::Nicotine))
-                        })),
-                )
-                .child(
-                    Button::new("import-slskd", t!("connect-import-slskd"))
-                        .small()
-                        .on_click(cx.listener(|app, _, _, _| {
-                            app.send(Command::Import(ImportSource::Slskd))
-                        })),
+                        .flex()
+                        .gap(px(8.0))
+                        .child(
+                            div().flex_1().min_w_0().child(
+                                Button::new("import-nicotine", t!("connect-import-nicotine"))
+                                    .full()
+                                    .on_click(cx.listener(|app, _, _, _| {
+                                        app.send(Command::Import(ImportSource::Nicotine))
+                                    })),
+                            ),
+                        )
+                        .child(
+                            div().flex_1().min_w_0().child(
+                                Button::new("import-slskd", t!("connect-import-slskd"))
+                                    .full()
+                                    .on_click(cx.listener(|app, _, _, _| {
+                                        app.send(Command::Import(ImportSource::Slskd))
+                                    })),
+                            ),
+                        ),
                 )
                 .into_any_element(),
         ];

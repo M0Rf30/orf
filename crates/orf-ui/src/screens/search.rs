@@ -999,7 +999,9 @@ impl OrfApp {
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(if phone { 280.0 } else { 200.0 }))
+                    // Wide enough for the placeholder and the key hint: a narrower window moves
+                    // the buttons to the next line instead of squeezing the box.
+                    .min_w(px(if phone { 280.0 } else { 340.0 }))
                     .child(
                         TextField::new(&self.search.query)
                             .large()

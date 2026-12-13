@@ -98,15 +98,9 @@ impl RenderOnce for Banner {
             .text_size(px(size::SM))
             .text_color(t.fg)
             .child(icon(self.icon, 16.0, accent))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .children(self.children),
-            )
+            // A block, not a flex row: text in a flex row keeps its one-line width and runs
+            // under the actions when the window narrows; in a block it wraps.
+            .child(div().flex_1().min_w_0().children(self.children))
             .children(self.actions)
     }
 }
@@ -201,8 +195,7 @@ impl RenderOnce for EmptyState {
             .items_center()
             .justify_center()
             .gap(px(10.0))
-            .p(px(pad))
-            .text_center();
+            .p(px(pad));
         if self.lyre {
             el = el.child(
                 div()
@@ -216,7 +209,11 @@ impl RenderOnce for EmptyState {
         el = el.child(
             div()
                 .serif()
-                .max_w_full()
+                // Centred inside its own full-width box: gpui aligns text within the width it was
+                // measured against, so a box that shrinks to its text would be centred twice and
+                // sit off to the right once the window narrows.
+                .w_full()
+                .text_center()
                 .text_size(px(size::XL))
                 .line_height(relative(1.15))
                 .text_color(t.fg)
@@ -227,6 +224,7 @@ impl RenderOnce for EmptyState {
                 div()
                     .w_full()
                     .max_w(px(420.0))
+                    .text_center()
                     .text_size(px(size::BASE))
                     .line_height(relative(1.5))
                     .text_color(t.muted)
