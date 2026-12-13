@@ -56,6 +56,11 @@ struct Cli {
     )]
     remote_api_key: Option<String>,
 
+    /// `slsk://user/path` links to browse in the desktop window (the desktop file passes the
+    /// ones the system hands to orf); an open window takes them and this launch ends.
+    #[arg(value_name = "LINK", value_parser = slsk_link)]
+    links: Vec<String>,
+
     /// Without a command the desktop window opens.
     #[command(subcommand)]
     command: Option<Command>,
@@ -240,6 +245,11 @@ fn desktop(
         .with(log.layer().with_filter(tracing_subscriber::EnvFilter::new(
             "info,orf_core=debug,orf_ui=debug",
         )))
+        .with(serve.then(|| {
+            server_log
+                .layer()
+                .with_filter(tracing_subscriber::EnvFilter::new("info"))
+        }))
         .init();
     // One desktop window per session: a launch while another is open hands it the links, or just
     // asks it to come forward, and ends.
