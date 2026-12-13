@@ -5177,7 +5177,7 @@ dependencies = [
 
 [[package]]
 name = "orf"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "clap",
  "orf-api",
@@ -5193,7 +5193,7 @@ dependencies = [
 
 [[package]]
 name = "orf-api"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "futures-util",
  "gloo-net",
@@ -5207,7 +5207,7 @@ dependencies = [
 
 [[package]]
 name = "orf-automation"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "getrandom 0.4.4",
  "md-5 0.11.0",
@@ -5227,7 +5227,7 @@ dependencies = [
 
 [[package]]
 name = "orf-core"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "dirs 7.0.0",
  "getrandom 0.4.4",
@@ -5252,7 +5252,7 @@ dependencies = [
 
 [[package]]
 name = "orf-script"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "orf-api",
  "orf-core",
@@ -5267,7 +5267,7 @@ dependencies = [
 
 [[package]]
 name = "orf-server"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -5307,7 +5307,7 @@ dependencies = [
 
 [[package]]
 name = "orf-ui"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "ashpd 0.14.3",
  "chrono",
@@ -5341,14 +5341,14 @@ dependencies = [
 
 [[package]]
 name = "orf-web"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "orf-ui",
 ]
 
 [[package]]
 name = "orfd"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "orf-core",
  "orf-server",
