@@ -6,7 +6,7 @@
 use crate::theme::px;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, Styled, div};
-use orf_core::settings::NAMING_PRESETS;
+use orf_api::naming::NAMING_PRESETS;
 
 use super::prefs::{field, note, section_title, split};
 use crate::app::{OrfApp, act_on_index};

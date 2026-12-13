@@ -11,6 +11,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod naming;
 pub mod v1;
 
 #[cfg(feature = "client")]

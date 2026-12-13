@@ -441,9 +441,6 @@ pub struct AutomationPrefs {
     pub opensubsonic: Vec<SubsonicPrefs>,
 }
 
-/// The naming script of a library without one of its own (`DEFAULT_NAMING` of orf-core).
-pub const DEFAULT_NAMING: &str = "$if2(%albumartist%,%artist%)/%album%$if(%date%, \\($left(%date%,4)\\))/$if($gt(%totaldiscs%,1),%discnumber%-,)$num(%tracknumber%,2) %title%";
-
 impl Default for AutomationPrefs {
     /// What `orf.toml` gets without an `[automation]` section.
     fn default() -> Self {
@@ -451,7 +448,7 @@ impl Default for AutomationPrefs {
             enabled: false,
             library_dir: None,
             staging_dir: None,
-            naming: DEFAULT_NAMING.to_owned(),
+            naming: orf_api::naming::DEFAULT_NAMING.to_owned(),
             on_conflict: OnConflict::default(),
             queries: vec!["%artist% %album%".to_owned(), "%album%".to_owned()],
             excluded_phrases: Vec::new(),
