@@ -10,7 +10,8 @@ use crate::theme::px;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, uniform_list,
+    ScrollStrategy, StatefulInteractiveElement, Styled, UniformListScrollHandle, Window, div,
+    uniform_list,
 };
 use orf_api::{SharedFile, SharedListing};
 
@@ -118,6 +119,65 @@ pub struct BrowseTab {
     filter: InputField,
     seen_filter: String,
     expand_all: bool,
+    /// What a `slsk://` link asked for, until the share list is there to find it in.
+    goal: Option<Goal>,
+    /// The next frame brings the folder and file picked by a link into view.
+    scroll_to_pick: bool,
+    tree_scroll: UniformListScrollHandle,
+    files_scroll: UniformListScrollHandle,
+}
+
+/// The place in a share list that a `slsk://` link names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Goal {
+    /// The Soulseek path, parts joined with `\`.
+    path: String,
+    /// The link said it is a folder.
+    folder: bool,
+}
+
+/// `path` as the tree keys write it: its parts joined with `\`, none empty.
+fn tree_key(path: &str) -> String {
+    path.split('\\')
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("\\")
+}
+
+/// The folder and the file (an index into `files`) that `goal` names: the file when the path is
+/// one, unless the link says folder, else the folder. Spelling is matched exactly first, then in
+/// any case.
+fn locate(
+    files: &[(SharedFile, bool)],
+    nodes: &BTreeMap<String, Node>,
+    goal: &Goal,
+) -> Option<(String, Option<usize>)> {
+    let lower = goal.path.to_lowercase();
+    let same = |key: &str, fold: bool| {
+        if fold {
+            key.to_lowercase() == lower
+        } else {
+            key == goal.path
+        }
+    };
+    let file = |fold: bool| {
+        files
+            .iter()
+            .position(|(f, _)| same(&tree_key(&f.path), fold))
+    };
+    let file = if goal.folder {
+        None
+    } else {
+        file(false).or_else(|| file(true))
+    };
+    let dir = match file.and_then(|ix| files.get(ix)) {
+        Some((f, _)) => tree_key(fmt::folder(&f.path)),
+        None => {
+            let key = |fold: bool| nodes.keys().find(|key| same(key, fold));
+            key(false).or_else(|| key(true))?.clone()
+        }
+    };
+    nodes.contains_key(&dir).then_some((dir, file))
 }
 
 impl BrowseTab {
@@ -136,10 +196,36 @@ impl BrowseTab {
             filter: InputField::new(cx),
             seen_filter: String::new(),
             expand_all: false,
+            goal: None,
+            scroll_to_pick: false,
+            tree_scroll: UniformListScrollHandle::new(),
+            files_scroll: UniformListScrollHandle::new(),
         }
     }
 
-    fn set_listing(&mut self, listing: SharedListing) {
+    /// Opens the folders down to what `goal` names and picks it: the file when the path is one
+    /// (unless the link says folder), else the folder. Whether the list has it.
+    fn reveal(&mut self, goal: &Goal) -> bool {
+        let Some((dir, file)) = locate(&self.files, &self.nodes, goal) else {
+            return false;
+        };
+        let mut open = String::new();
+        for part in dir.split('\\') {
+            if !open.is_empty() {
+                open.push('\\');
+            }
+            open.push_str(part);
+            self.expanded.insert(open.clone());
+        }
+        self.selected_dir = Some(dir);
+        self.selected_file = file;
+        self.rows_dirty = true;
+        self.scroll_to_pick = true;
+        true
+    }
+
+    /// Takes the share list in. `true` when a link asked for a place in it that it does not have.
+    fn set_listing(&mut self, listing: SharedListing) -> bool {
         let SharedListing {
             files,
             locked_files,
@@ -171,6 +257,8 @@ impl BrowseTab {
         }
         self.selected_file = None;
         self.rows_dirty = true;
+        // A link that asked for a place in the list: not finding it leaves the first folder.
+        self.goal.take().is_some_and(|goal| !self.reveal(&goal))
     }
 
     fn rebuild_rows(&mut self, filter: &str) {
@@ -311,11 +399,64 @@ impl BrowseScreen {
         });
     }
 
-    pub fn on_result(&mut self, user: &str, result: Result<SharedListing, String>) {
-        if let Some(tab) = self.tabs.iter_mut().find(|t| t.user == user) {
-            match result {
-                Ok(listing) => tab.set_listing(listing),
-                Err(error) => tab.load = Load::Failed(error),
+    /// Opens the tab of the user a `slsk://` link names, and picks the folder or file it names
+    /// once the share list is there (at once when it already is). `true` when the list is there
+    /// and does not have that place.
+    pub fn open_link(
+        &mut self,
+        link: &fmt::SlskLink,
+        backend: &Arc<dyn Backend>,
+        cx: &mut gpui::App,
+    ) -> bool {
+        let goal = (!link.path.is_empty()).then(|| Goal {
+            path: link.path.clone(),
+            folder: link.folder,
+        });
+        let at = self.tabs.iter().position(|t| t.user == link.user);
+        let Some(at) = at else {
+            let mut tab = BrowseTab::new(&link.user, cx);
+            tab.goal = goal;
+            self.tabs.push(tab);
+            self.active = Some(self.tabs.len() - 1);
+            backend.send(Command::Browse {
+                user: link.user.clone(),
+            });
+            backend.send(Command::WatchUser {
+                user: link.user.clone(),
+            });
+            return false;
+        };
+        self.active = Some(at);
+        let Some(tab) = self.tabs.get_mut(at) else {
+            return false;
+        };
+        match tab.load {
+            Load::Ready => goal.is_some_and(|goal| !tab.reveal(&goal)),
+            Load::Waiting => {
+                tab.goal = goal.or(tab.goal.take());
+                false
+            }
+            Load::Failed(_) => {
+                tab.load = Load::Waiting;
+                tab.goal = goal;
+                backend.send(Command::Browse {
+                    user: link.user.clone(),
+                });
+                false
+            }
+        }
+    }
+
+    /// Takes a share list in; `true` when a link asked for a place in it that it does not have.
+    pub fn on_result(&mut self, user: &str, result: Result<SharedListing, String>) -> bool {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.user == user) else {
+            return false;
+        };
+        match result {
+            Ok(listing) => tab.set_listing(listing),
+            Err(error) => {
+                tab.load = Load::Failed(error);
+                false
             }
         }
     }
@@ -401,6 +542,25 @@ impl OrfApp {
             && (tb.rows_dirty || tb.seen_filter != filter)
         {
             tb.rebuild_rows(&filter);
+        }
+        // A link picked a folder, and maybe a file: bring them into view.
+        if let Some(tb) = self.browse.current_mut()
+            && tb.scroll_to_pick
+        {
+            tb.scroll_to_pick = false;
+            let row = tb
+                .rows
+                .iter()
+                .position(|row| Some(&row.path) == tb.selected_dir.as_ref());
+            if let Some(row) = row {
+                tb.tree_scroll.scroll_to_item(row, ScrollStrategy::Center);
+            }
+            let file = tb
+                .selected_file
+                .and_then(|file| tb.dir_files().iter().position(|&ix| ix == file));
+            if let Some(file) = file {
+                tb.files_scroll.scroll_to_item(file, ScrollStrategy::Center);
+            }
         }
         let Some(tb) = self.browse.current() else {
             return root.into_any_element();
@@ -670,6 +830,7 @@ impl OrfApp {
         let filter = tb.filter.clone();
         let expand_all = tb.expand_all;
         let tree_count = tb.rows.len();
+        let tree_scroll = tb.tree_scroll.clone();
         let phone = self.browse.phone;
         let tree = div()
             .flex()
@@ -723,6 +884,7 @@ impl OrfApp {
                             .collect::<Vec<_>>()
                     }),
                 )
+                .track_scroll(&tree_scroll)
                 .flex_1()
                 .min_h_0(),
             );
@@ -859,7 +1021,7 @@ impl OrfApp {
                     entries.push(MenuEntry::new(
                         Icon::Link,
                         t!("menu-copy-link"),
-                        Act::Copy(fmt::slsk_link(&user, &menu)),
+                        Act::Copy(fmt::slsk_folder_link(&user, &menu)),
                     ));
                     app.open_menu(ev.position, entries, cx);
                 }),
@@ -925,6 +1087,7 @@ impl OrfApp {
                 )
                 .into_any_element();
         }
+        let files_scroll = tb.files_scroll.clone();
         let n = node.files.len();
         let size: u64 = node.files.iter().map(|&i| tb.files[i].0.size).sum();
         let path = dir.unwrap_or_default().replace('\\', " / ");
@@ -968,6 +1131,7 @@ impl OrfApp {
                             .collect::<Vec<_>>()
                     }),
                 )
+                .track_scroll(&files_scroll)
                 .flex_1()
                 .min_h_0(),
             )
@@ -1165,5 +1329,46 @@ mod tests {
         assert_eq!(nodes["Music"].children.len(), 2);
         assert_eq!(nodes["Music\\Rock"].files, [0, 1]);
         assert_eq!(nodes["Private"].locked, 1);
+    }
+
+    fn goal(path: &str, folder: bool) -> Goal {
+        Goal {
+            path: path.into(),
+            folder,
+        }
+    }
+
+    #[test]
+    fn a_link_finds_its_file_or_folder() {
+        let files = vec![
+            file("@@x\\Music\\Rock\\a.mp3", false),
+            file("@@x\\Music\\Rock\\Rock", false),
+            file("@@x\\Music\\Folk\\Song.flac", false),
+        ];
+        let (nodes, _) = build_tree(&files);
+        let found = |path, folder| locate(&files, &nodes, &goal(path, folder));
+        // A file is picked with its folder.
+        assert_eq!(
+            found("@@x\\Music\\Folk\\Song.flac", false),
+            Some(("@@x\\Music\\Folk".into(), Some(2)))
+        );
+        // Any case finds it; the exact spelling wins.
+        assert_eq!(
+            found("@@x\\music\\folk\\SONG.FLAC", false),
+            Some(("@@x\\Music\\Folk".into(), Some(2)))
+        );
+        // A folder, with or without the link saying so.
+        assert_eq!(
+            found("@@x\\Music\\Rock", false),
+            Some(("@@x\\Music\\Rock".into(), None))
+        );
+        assert_eq!(
+            found("@@x\\Music\\Rock", true),
+            Some(("@@x\\Music\\Rock".into(), None))
+        );
+        // What the link says is a folder is not looked up as a file.
+        assert_eq!(found("@@x\\Music\\Rock\\Rock", true), None);
+        assert_eq!(found("@@x\\Music\\Jazz", false), None);
+        assert_eq!(found("@@x\\Music\\Rock\\a.mp3\\more", false), None);
     }
 }

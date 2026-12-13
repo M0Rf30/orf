@@ -29,7 +29,7 @@ use exit::{Exit, Failure};
 /// Exit codes: 0 ok, 1 failure, 2 usage or settings, 3 server unreachable, 4 nothing found,
 /// 5 timeout, 6 transfer failed, 7 session lost, 8 login refused, 130 interrupted.
 #[derive(Debug, Parser)]
-#[command(name = "orf", version)]
+#[command(name = "orf", version, subcommand_precedence_over_arg = true)]
 struct Cli {
     /// Read this settings file instead of orf.toml in the XDG config directory; give it before
     /// the command (`orf import nicotine` has a `--config` of its own, for Nicotine+'s file).
@@ -59,6 +59,15 @@ struct Cli {
     /// Without a command the desktop window opens.
     #[command(subcommand)]
     command: Option<Command>,
+}
+
+/// A command line argument that is not a command has to be a `slsk://` link; the window reads
+/// the rest of it and says when the link names nobody.
+fn slsk_link(argument: &str) -> Result<String, String> {
+    match argument.get(..7) {
+        Some(scheme) if scheme.eq_ignore_ascii_case("slsk://") => Ok(argument.to_owned()),
+        _ => Err("not a command, and not a slsk:// link".to_owned()),
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -160,7 +169,11 @@ fn main() -> ExitCode {
         Err(error) => error.exit(),
     };
     if cli.command.is_none() {
-        return desktop(cli.config, cli.remote, cli.remote_api_key);
+        return desktop(cli.config, cli.remote, cli.remote_api_key, cli.links);
+    }
+    if !cli.links.is_empty() {
+        eprintln!("orf: links open in the desktop window and go without a command");
+        return Exit::Usage.into();
     }
     // The desktop window is the only thing that attaches to an orfd. A variable exported in the
     // shell is left alone, but the option on a command line would be silently ignored.
@@ -196,18 +209,26 @@ fn main() -> ExitCode {
 }
 
 /// Opens the desktop window over an in-process engine, or over an orfd when `--remote` or the
-/// saved preferences say so.
+/// saved preferences say so. With `serve` in the preferences the engine runs as the API and web
+/// UI server of this process and the window attaches to it.
 #[cfg(feature = "gui")]
 fn desktop(
     config_path: Option<PathBuf>,
     remote: Option<String>,
     api_key: Option<String>,
+    links: Vec<String>,
 ) -> ExitCode {
     use tracing_subscriber::Layer as _;
     use tracing_subscriber::layer::SubscriberExt as _;
     use tracing_subscriber::util::SubscriberInitExt as _;
 
+    let prefs = orf_ui::uiprefs::UiPrefs::load();
+    let attach = remote.is_some() || (prefs.remote.enabled && !prefs.remote.url.is_empty());
+    // Attaching to an orfd wins over serving: the window is then only a window.
+    let serve = prefs.serve && !attach;
     let log = orf_ui::log::LogHub::new();
+    // The server's own log, which its API shows, is filled only while there is a server.
+    let server_log = orf_server::logs::LogBuffer::new();
     let console = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn"));
     tracing_subscriber::registry()
@@ -220,8 +241,16 @@ fn desktop(
             "info,orf_core=debug,orf_ui=debug",
         )))
         .init();
-    let saved = orf_ui::uiprefs::UiPrefs::load().remote;
-    let attach = remote.is_some() || (saved.enabled && !saved.url.is_empty());
+    // One desktop window per session: a launch while another is open hands it the links, or just
+    // asks it to come forward, and ends.
+    let links = match orf_ui::instance::claim(links) {
+        Ok(orf_ui::instance::Claim::Owner(links)) => links,
+        Ok(orf_ui::instance::Claim::Forwarded) => return Exit::Ok.into(),
+        Err(message) => {
+            eprintln!("orf: {message}");
+            return Exit::Failure.into();
+        }
+    };
     let config = if attach {
         None
     } else {
@@ -254,19 +283,74 @@ fn desktop(
                 origin: None,
                 url: remote,
                 api_key,
+                served: None,
             },
             log,
             runtime.handle().clone(),
+            links,
         );
         return Exit::Ok.into();
     };
+    let mut serve_error = None;
+    if serve {
+        match serve_from_here(&runtime, config_path.clone(), server_log) {
+            // The engine lives in the server; the window attaches to it like to any orfd, and
+            // the server ends, closing the Soulseek session, when the window has closed.
+            Ok((server, served)) => {
+                orf_ui::run_remote(
+                    orf_ui::Boot {
+                        served: Some(served),
+                        ..orf_ui::Boot::default()
+                    },
+                    log,
+                    runtime.handle().clone(),
+                    links,
+                );
+                runtime.block_on(server.stop());
+                return Exit::Ok.into();
+            }
+            // Two engines on one database would take the same transfers twice, so the window
+            // runs the engine itself this time and says why.
+            Err(error) => {
+                eprintln!("orf: the API and web UI are not served this time: {error}");
+                serve_error = Some(error);
+            }
+        }
+    }
     orf_ui::run(
         config,
         config_path.or_else(Config::path),
         log,
         runtime.handle().clone(),
+        links,
+        serve_error,
     );
     Exit::Ok.into()
+}
+
+/// Starts the server of this desktop on its `orf.toml` and database, and waits until it listens:
+/// the daemon `orfd` is, inside this process.
+#[cfg(feature = "gui")]
+fn serve_from_here(
+    runtime: &tokio::runtime::Runtime,
+    config_path: Option<PathBuf>,
+    logs: orf_server::logs::LogBuffer,
+) -> Result<(orf_server::bootstrap::Embedded, orf_ui::backend::Served), String> {
+    let orf_toml = config_path
+        .or_else(Config::path)
+        .ok_or("there is no folder for orf.toml")?;
+    let (server, serving) =
+        runtime.block_on(orf_server::bootstrap::Embedded::start(orf_toml, logs))?;
+    let served = orf_ui::backend::Served {
+        url: format!("http://{}{}", serving.local, serving.url_base),
+        port: serving.listening.port(),
+        open_to_network: serving.open_to_network(),
+        url_base: serving.url_base,
+        api_key: serving.api_key,
+        username: serving.username,
+        generated_password: serving.generated_password,
+    };
+    Ok((server, served))
 }
 
 #[cfg(not(feature = "gui"))]
@@ -274,6 +358,7 @@ fn desktop(
     _config: Option<PathBuf>,
     _remote: Option<String>,
     _api_key: Option<String>,
+    _links: Vec<String>,
 ) -> ExitCode {
     eprintln!("orf: this build has no desktop window; give a command (see --help)");
     Exit::Usage.into()

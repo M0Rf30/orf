@@ -330,6 +330,13 @@ pub struct OrfApp {
     next_toast: u64,
     /// The toast that counts the downloads finished in a row, and how many it counts.
     finished_toast: Option<(u64, i64)>,
+    /// The `slsk://` links that wait for the connection: browsing needs the session.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) waiting_links: Vec<crate::fmt::SlskLink>,
+    /// Why this run does not serve the API and the web UI though the preferences ask for it
+    /// (the port is in use, say).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) serve_error: Option<String>,
 
     pub(crate) connect: ConnectScreen,
     pub(crate) search: SearchScreen,
@@ -461,6 +468,10 @@ impl OrfApp {
             toasts: Vec::new(),
             next_toast: 0,
             finished_toast: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            waiting_links: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            serve_error: None,
             connect: ConnectScreen::new(cx),
             search: SearchScreen::new(cx),
             transfers_view: TransfersScreen::new(cx),
@@ -580,6 +591,8 @@ impl OrfApp {
                 self.conn = conn;
                 if came_online {
                     self.watch_auto_browse();
+                    #[cfg(not(target_arch = "wasm32"))]
+                    self.open_waiting_links(cx);
                 }
             }
             Event::SearchStarted { id, query } => self.search.on_started(id, &query, cx),
@@ -607,7 +620,11 @@ impl OrfApp {
                 self.transfers_view.dirty = true;
             }
             Event::Speeds { down, up } => self.speeds = (down, up),
-            Event::Browse { user, result } => self.browse.on_result(&user, result),
+            Event::Browse { user, result } => {
+                if self.browse.on_result(&user, result) {
+                    self.toast(Icon::Info, t!("toast-link-missing", user = user), cx);
+                }
+            }
             Event::Profile { user, result } => self.user.on_profile(&user, result),
             Event::PrivateMessage(message) => {
                 let from = message.user.clone();
@@ -804,6 +821,14 @@ impl OrfApp {
             return;
         }
         self.toast(icon, text, cx);
+    }
+
+    /// Says why the desktop does not serve this run, once, and keeps it for the Daemon page.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn say_serve_failed(&mut self, error: Option<String>, cx: &mut Context<Self>) {
+        let Some(error) = error else { return };
+        self.toast(Icon::Alert, t!("serve-failed", error = error.clone()), cx);
+        self.serve_error = Some(error);
     }
 
     pub(crate) fn toast(&mut self, icon: Icon, text: impl Into<String>, cx: &mut Context<Self>) {
@@ -1028,10 +1053,11 @@ impl OrfApp {
             .conn
             .user()
             .map_or_else(|| self.settings.username.clone(), str::to_owned);
-        let engine_name = self.backend.endpoint().map_or_else(
-            || t!("engine-local"),
-            |host| crate::t!("engine-remote", host = host),
-        );
+        let engine_name = match (self.backend.served(), self.backend.endpoint()) {
+            (Some(_), Some(host)) => crate::t!("engine-served", host = host),
+            (_, Some(host)) => crate::t!("engine-remote", host = host),
+            (_, None) => t!("engine-local"),
+        };
         let (dot_color, engine_text) = match &self.conn {
             Conn::Online { .. } => (t.success, engine_name),
             Conn::Connecting | Conn::Reconnecting { .. } => (t.warn, engine_name),

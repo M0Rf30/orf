@@ -27,7 +27,7 @@ A desktop client on par with Nicotine+, an slskd-compatible daemon with a web UI
 orf is a Soulseek client for Linux and the browser. It is written in Rust on [gpui-ce](https://github.com/gpui-ce/gpui-ce) and [soulseek-rs-lib](https://github.com/michel/soulseek-rs).
 
 - The desktop app does everything Nicotine+ does.
-- `orfd` runs the same engine without a window, as a drop-in replacement for slskd. It serves the same interface compiled to WebAssembly.
+- `orfd` runs the same engine without a window, as a drop-in replacement for slskd. It serves the same interface compiled to WebAssembly, and the desktop app can serve it too from its own engine ([desktop and browser](docs/usage/desktop-and-web.md#serving-the-web-ui-and-api-from-the-desktop)).
 - Downloads can go on their own from a wanted list to a tagged library that rmpd and your OpenSubsonic server pick up.
 - Any file on the network can play before its download finishes.
 
@@ -55,7 +55,7 @@ orf serve                                          # log in and serve uploads un
 orf buddy add friend --trusted --note "from IRC"   # edit the lists; a running serve reads them at SIGHUP
 ```
 
-`orf` with no command opens the desktop window (a gpui-ce interface over the same in-process engine; build with `--no-default-features` for the command line only). The window has the Search, Downloads and Uploads, Browse Shares, User Info, Chat Rooms and Private Chat, Buddies, Interests, Wishlist, Preferences, Log and Statistics screens; Streams is a placeholder until its milestone. The tray icon, desktop notifications, single-instance activation and acting on a `slsk://` link are not implemented yet (the desktop file does not claim the scheme until they are); `resources/` has the desktop file, AppStream metadata, icons and systemd units. A download can be paused and resumed from the partial file it left; the transfer lists survive a restart, and the downloads that were not over start again when the session is up. Uploads cannot be paused one by one: *Hold uploads* stops the queue from starting new ones.
+`orf` with no command opens the desktop window (a gpui-ce interface over the same in-process engine; build with `--no-default-features` for the command line only). The window has the Search, Downloads and Uploads, Browse Shares, User Info, Chat Rooms and Private Chat, Buddies, Interests, Wishlist, Preferences, Log and Statistics screens; Streams is a placeholder until its milestone. A second `orf` launch hands its `slsk://` links to the open window (it browses the user and picks the folder or file the link names) and exits; the desktop file claims the scheme. The tray icon and desktop notifications are not implemented yet; `resources/` has the desktop file, AppStream metadata, icons and systemd units. A download can be paused and resumed from the partial file it left; the transfer lists survive a restart, and the downloads that were not over start again when the session is up. Uploads cannot be paused one by one: *Hold uploads* stops the queue from starting new ones.
 
 `login`, `search`, `get` and `browse` leave the shared folders alone, so they start as fast as the server answers; pass `--share` to scan and announce them for the length of the command. `serve` always shares.
 

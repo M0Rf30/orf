@@ -971,3 +971,33 @@ hook-args-hint = Separati da spazi. Metti tra virgolette doppie un argomento che
 hook-libraries = Server della libreria
 hook-libraries-note = I server MPD, rmpd e OpenSubsonic si impostano nella pagina Automazione: lì vengono avvisati degli album conclusi.
 hook-open-automation = Apri Automazione
+
+# Link slsk://
+toast-link-invalid = Non è un link Soulseek: { $link }
+toast-link-waiting = In attesa della connessione per aprire il link
+toast-link-missing = { $user } non condivide ciò che il link indica
+
+# Servire l'interfaccia web e l'API da questo computer
+engine-served = Questo computer · { $host }
+serve-failed = Questa volta l'interfaccia web e l'API non sono servite: { $error }
+hook-applies-served = Il server di questo computer applica i webhook e gli script al riavvio di orf.
+pref-serve-title = Interfaccia web e API
+pref-serve-about = orf può servire l'interfaccia web e l'API di orfd da questo computer, così un browser o un'app su un altro dispositivo raggiunge il motore che gira qui. La finestra si collega poi a quel server.
+pref-serve = Servi l'interfaccia web e l'API da questo computer
+pref-serve-hint = Si applica al riavvio di orf.
+pref-serve-port = Porta
+pref-serve-port-hint = Se vuota è 5030. Si applica al riavvio di orf.
+pref-serve-user = Utente web
+pref-serve-user-hint = Se vuoto è orf. Si applica al riavvio di orf.
+pref-serve-password = Password web
+pref-serve-password-hint = Se vuota resta quella salvata. Se non ce n'è una, orf ne inventa una a ogni avvio e la mostra in questa pagina.
+pref-serve-password-keep = Invariata
+pref-serve-remote-wins = La finestra è impostata per collegarsi a un orfd, e questo ha la precedenza: finché è attivo, questo computer non serve nulla.
+pref-served = Questa finestra usa il server di questo computer: il motore, le ricerche e i download vivono lì, e anche altri dispositivi possono usarlo. Un cambio di porta, di account web o di questa impostazione si applica al riavvio di orf.
+pref-served-address = Indirizzo
+pref-served-address-hint = Aprilo in un browser e accedi con l'account web.
+pref-served-user = Account web
+pref-served-generated = Password generata
+pref-served-generated-hint = Non c'è una password salvata, quindi orf ne ha inventata una per questa esecuzione. Impostane una nelle impostazioni per tenerla.
+pref-stop-serving = Smetti di servire
+pref-stop-serving-hint = Dal prossimo avvio il motore gira solo nella finestra.

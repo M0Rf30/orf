@@ -15,6 +15,8 @@ use super::helpers_prefs::HelpersForm;
 use super::integrations_prefs::IntegrationsForm;
 use super::nowplaying_prefs::NowPlayingForm;
 use crate::app::{Act, MenuEntry, OrfApp};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::backend::Served;
 use crate::i18n;
 use crate::model::{Command, ImportSource, Settings, ShareRoot};
 use crate::system_look;
@@ -158,6 +160,10 @@ pub struct PrefsScreen {
     /// The orfd the desktop attaches to on its next start.
     remote_url: InputField,
     remote_key: SecretField,
+    /// The port and the account the desktop serves the web UI and the API with.
+    web_port: InputField,
+    web_user: InputField,
+    web_password: SecretField,
     pub(super) automation: AutomationForm,
     pub(crate) helpers: HelpersForm,
     pub(crate) now_playing: NowPlayingForm,
@@ -201,6 +207,9 @@ impl PrefsScreen {
             ignore_add: InputField::new(cx),
             remote_url: InputField::new(cx),
             remote_key: SecretField::new(cx),
+            web_port: InputField::new(cx),
+            web_user: InputField::new(cx),
+            web_password: SecretField::new(cx),
             automation: AutomationForm::new(cx),
             helpers: HelpersForm::new(cx),
             now_playing: NowPlayingForm::new(cx),
@@ -239,6 +248,12 @@ impl PrefsScreen {
         self.file_limit.set_text(&s.file_limit.to_string(), cx);
         self.description.set_text(&s.description, cx);
         self.auto_join.set_text(&s.auto_join.join(", "), cx);
+        self.web_port.set_text(
+            &s.web.port.map(|port| port.to_string()).unwrap_or_default(),
+            cx,
+        );
+        self.web_user.set_text(&s.web.username, cx);
+        self.web_password.set_text("", cx);
         self.automation.load(&s.automation, cx);
         self.helpers.load(&s.helpers, cx);
         self.now_playing.load(&s.now_playing, cx);
@@ -276,6 +291,20 @@ impl PrefsScreen {
         s.file_limit = small(&self.file_limit, s.file_limit);
         s.description = self.description.text(cx).trim().to_owned();
         s.auto_join = split(&self.auto_join.text(cx));
+        // Empty is the default port; what is no port leaves the one that is saved.
+        let typed = self.web_port.text(cx);
+        let typed = typed.trim();
+        s.web.port = if typed.is_empty() {
+            None
+        } else {
+            typed
+                .parse::<u16>()
+                .ok()
+                .filter(|port| *port != 0)
+                .or(s.web.port)
+        };
+        s.web.username = self.web_user.text(cx).trim().to_owned();
+        s.web.password = self.web_password.text();
         s.automation = self.automation.collect(&self.draft.automation, cx);
         s.helpers = self.helpers.collect(&self.draft.helpers, cx);
         s.now_playing = self.now_playing.collect(&self.draft.now_playing, cx);
@@ -315,6 +344,9 @@ fn changes(a: &Settings, b: &Settings) -> usize {
         a.file_limit != b.file_limit,
         a.description != b.description,
         a.auto_join != b.auto_join,
+        a.web.port != b.web.port,
+        a.web.username != b.web.username,
+        !b.web.password.is_empty(),
         a.automation != b.automation,
         a.helpers != b.helpers,
         a.now_playing != b.now_playing,
@@ -1259,6 +1291,10 @@ impl OrfApp {
     /// The daemon the window talks to: signing out of it, or attaching the desktop to one.
     fn pref_daemon(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let page = self.page(t!("pref-daemon"), t);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(served) = self.backend.served().cloned() {
+            return self.pref_served(page, &served, t, cx);
+        }
         let Some(host) = self.backend.endpoint() else {
             return self.pref_attach(page, t, cx);
         };
@@ -1274,6 +1310,10 @@ impl OrfApp {
                 t,
             )));
         #[cfg(not(target_arch = "wasm32"))]
+        let page = page.when(self.prefs.serve, |page| {
+            page.child(note(t!("pref-serve-remote-wins"), t))
+        });
+        #[cfg(not(target_arch = "wasm32"))]
         let page = page.child(div().flex().flex_col().child(field(
             t!("pref-use-local"),
             t!("pref-use-local-hint"),
@@ -1287,6 +1327,132 @@ impl OrfApp {
             t,
         )));
         page.into_any_element()
+    }
+
+    /// The window over the server of this computer: where it answers and how to stop serving.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn pref_served(
+        &mut self,
+        page: Div,
+        served: &Served,
+        t: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut addresses = vec![format!(
+            "http://localhost:{}{}",
+            served.port, served.url_base
+        )];
+        if served.open_to_network {
+            addresses.push(format!(
+                "http://{}:{}{}",
+                gethostname::gethostname().to_string_lossy(),
+                served.port,
+                served.url_base
+            ));
+        }
+        let stop = Button::new("pref-stop-serving", t!("pref-stop-serving")).on_click(cx.listener(
+            |app, _, _, cx| {
+                app.prefs.serve = false;
+                app.prefs.save();
+                app.toast(Icon::Check, t!("pref-restart-to-apply"), cx);
+            },
+        ));
+        let mut rows = div()
+            .flex()
+            .flex_col()
+            .child(field(
+                t!("pref-served-address"),
+                t!("pref-served-address-hint"),
+                div().flex().flex_col().gap(px(2.0)).children(
+                    addresses
+                        .into_iter()
+                        .map(|address| div().text_color(t.fg).child(address)),
+                ),
+                t,
+            ))
+            .child(field(
+                t!("pref-served-user"),
+                "",
+                div().text_color(t.fg).child(served.username.clone()),
+                t,
+            ));
+        if let Some(generated) = &served.generated_password {
+            rows = rows.child(field(
+                t!("pref-served-generated"),
+                t!("pref-served-generated-hint"),
+                div().text_color(t.fg).child(generated.clone()),
+                t,
+            ));
+        }
+        page.child(note(t!("pref-served"), t))
+            .child(rows)
+            .child(div().flex().flex_col().child(field(
+                t!("pref-stop-serving"),
+                t!("pref-stop-serving-hint"),
+                stop,
+                t,
+            )))
+            .into_any_element()
+    }
+
+    /// The switch and the web account of the server this desktop can run from its own engine.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn serve_section(&mut self, t: &Theme, cx: &mut Context<Self>) -> Div {
+        let switch =
+            Switch::new("pref-serve", self.prefs.serve).on_click(cx.listener(|app, _, _, cx| {
+                app.prefs.serve = !app.prefs.serve;
+                app.prefs.save();
+                app.toast(Icon::Check, t!("pref-restart-to-apply"), cx);
+                cx.notify();
+            }));
+        let keep = if self.prefs_view.draft.web.has_password {
+            t!("pref-serve-password-keep")
+        } else {
+            String::new()
+        };
+        let mut section = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .child(section_title(t!("pref-serve-title"), t))
+            .child(note(t!("pref-serve-about"), t));
+        if let Some(error) = &self.serve_error {
+            section = section.child(
+                div()
+                    .text_size(px(size::SM))
+                    .text_color(t.danger)
+                    .child(t!("serve-failed", error = error.clone())),
+            );
+        }
+        if self.prefs.serve && self.prefs.remote.enabled {
+            section = section.child(note(t!("pref-serve-remote-wins"), t));
+        }
+        let v = &self.prefs_view;
+        section
+            .child(field(t!("pref-serve"), t!("pref-serve-hint"), switch, t))
+            .child(field(
+                t!("pref-serve-port"),
+                t!("pref-serve-port-hint"),
+                TextField::new(&v.web_port)
+                    .width(90.0)
+                    .mono()
+                    .placeholder("5030"),
+                t,
+            ))
+            .child(field(
+                t!("pref-serve-user"),
+                t!("pref-serve-user-hint"),
+                TextField::new(&v.web_user).width(220.0).placeholder("orf"),
+                t,
+            ))
+            .child(field(
+                t!("pref-serve-password"),
+                t!("pref-serve-password-hint"),
+                TextField::new(v.web_password.input())
+                    .width(220.0)
+                    .placeholder(keep),
+                t,
+            ))
     }
 
     /// The desktop's choice of an `orfd` to attach to, for the next start.
@@ -1309,7 +1475,9 @@ impl OrfApp {
                 app.prefs.save();
                 app.toast(Icon::Check, t!("pref-restart-to-apply"), cx);
             }));
+        let serve = self.serve_section(t, cx);
         page.child(note(t!("pref-daemon-local"), t))
+            .child(serve)
             .child(
                 div()
                     .flex()

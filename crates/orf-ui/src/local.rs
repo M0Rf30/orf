@@ -35,10 +35,10 @@ use tokio::task::AbortHandle;
 use crate::backend::Backend;
 use crate::log::{LogHub, now_ms};
 use crate::model::{
-    AutomationPrefs, Buddy, ChatTarget, Clear, Command, Conn, Dir, Event, ImportSource, Interests,
-    ItemInsight, Level, Lists, LogLine, Notice, NoticeKind, NowPlayingPrefs, Player, Presence,
-    PrivateMessage, Profile, Recommendations, RoomChange, RoomEntry, Scored, Settings, ShareRoot,
-    Statistics, StreamRow, Transfer, Wish, XferState,
+    AutomationPrefs, Buddy, ChatTarget, Clear, Command, Conn, DaemonWeb, Dir, Event, ImportSource,
+    Interests, ItemInsight, Level, Lists, LogLine, Notice, NoticeKind, NowPlayingPrefs, Player,
+    Presence, PrivateMessage, Profile, Recommendations, RoomChange, RoomEntry, Scored, Settings,
+    ShareRoot, Statistics, StreamRow, Transfer, Wish, XferState,
 };
 
 const SEARCH_WINDOW: Duration = Duration::from_secs(25);
@@ -2633,6 +2633,80 @@ fn set_integrations(config: &mut Config, integrations: &orf_api::v1::Integration
     }
 }
 
+/// The port and the account `[daemon.web]` holds; the password only as whether there is one.
+fn web_of(config: &Config) -> DaemonWeb {
+    let web = config
+        .daemon
+        .as_ref()
+        .and_then(|daemon| daemon.get("web"))
+        .and_then(toml::Value::as_table);
+    let account = web
+        .and_then(|web| web.get("authentication"))
+        .and_then(toml::Value::as_table);
+    DaemonWeb {
+        port: web
+            .and_then(|web| web.get("port"))
+            .and_then(toml::Value::as_integer)
+            .and_then(|port| u16::try_from(port).ok()),
+        username: account
+            .and_then(|account| account.get("username"))
+            .and_then(toml::Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        password: String::new(),
+        has_password: account.is_some_and(|account| account.contains_key("password")),
+    }
+}
+
+/// Lets `edit` change the table `key` of `table`, which is made when it is missing (a value
+/// that is no table is replaced) and removed when nothing is left in it.
+fn edit_table(table: &mut toml::Table, key: &str, edit: impl FnOnce(&mut toml::Table)) {
+    let mut inner = match table.remove(key) {
+        Some(toml::Value::Table(inner)) => inner,
+        _ => toml::Table::new(),
+    };
+    edit(&mut inner);
+    if !inner.is_empty() {
+        table.insert(key.to_owned(), toml::Value::Table(inner));
+    }
+}
+
+/// Makes `web` the port and account of `[daemon.web]` when they differ from what it holds,
+/// leaving the rest of `[daemon]` as it is. An empty field removes its key, and the tables with
+/// nothing left in them go; an empty password keeps the saved one.
+fn set_web(config: &mut Config, web: &DaemonWeb) {
+    let current = web_of(config);
+    if web.port == current.port && web.username == current.username && web.password.is_empty() {
+        return;
+    }
+    let mut daemon = config.daemon.take().unwrap_or_default();
+    edit_table(&mut daemon, "web", |site| {
+        match web.port {
+            Some(port) => {
+                site.insert("port".to_owned(), toml::Value::Integer(port.into()));
+            }
+            None => {
+                site.remove("port");
+            }
+        }
+        edit_table(site, "authentication", |account| {
+            let name = web.username.trim();
+            if name.is_empty() {
+                account.remove("username");
+            } else {
+                account.insert("username".to_owned(), toml::Value::String(name.to_owned()));
+            }
+            if !web.password.is_empty() {
+                account.insert(
+                    "password".to_owned(),
+                    toml::Value::String(web.password.clone()),
+                );
+            }
+        });
+    });
+    config.daemon = (!daemon.is_empty()).then_some(daemon);
+}
+
 fn file_name(path: &str) -> &str {
     path.rsplit(['\\', '/']).next().unwrap_or(path)
 }
@@ -2754,6 +2828,7 @@ pub fn settings_of(config: &Config) -> Settings {
         helpers: convert(&config.helpers).unwrap_or_default(),
         now_playing: convert(&config.now_playing).unwrap_or_default(),
         integrations: integrations_of(config),
+        web: web_of(config),
     }
 }
 
@@ -2803,6 +2878,7 @@ pub fn apply_settings(config: &mut Config, settings: &Settings) {
         config.now_playing = now_playing;
     }
     set_integrations(config, &settings.integrations);
+    set_web(config, &settings.web);
 }
 
 #[cfg(test)]
@@ -2916,6 +2992,7 @@ mod tests {
 
         // With no other key, the table goes with the hooks.
         let mut bare = Config::default();
+        form.web = DaemonWeb::default();
         form.integrations.webhooks = settings_of(&config).integrations.webhooks;
         form.integrations.scripts.push(orf_api::v1::HookScript {
             name: "s".into(),
@@ -2927,6 +3004,49 @@ mod tests {
         apply_settings(&mut bare, &form);
         assert!(bare.daemon.is_some());
         form.integrations = orf_api::v1::Integrations::default();
+        apply_settings(&mut bare, &form);
+        assert_eq!(bare.daemon, None);
+    }
+
+    #[test]
+    fn the_web_account_is_kept_in_the_daemon_table_beside_its_other_keys() {
+        let mut config = Config {
+            daemon: Some("[web]\nurl_base = \"/orf\"\n".parse().unwrap()),
+            ..Config::default()
+        };
+        let mut form = settings_of(&config);
+        assert_eq!(form.web, DaemonWeb::default());
+        let before = config.clone();
+        apply_settings(&mut config, &form);
+        assert_eq!(config, before);
+
+        form.web.port = Some(5040);
+        form.web.username = " me ".into();
+        form.web.password = "secret".into();
+        apply_settings(&mut config, &form);
+        let web = &config.daemon.as_ref().unwrap()["web"];
+        assert_eq!(web["url_base"].as_str(), Some("/orf"));
+        assert_eq!(web["port"].as_integer(), Some(5040));
+        assert_eq!(web["authentication"]["username"].as_str(), Some("me"));
+        assert_eq!(web["authentication"]["password"].as_str(), Some("secret"));
+
+        // The form never gets the password back; saving it empty keeps the saved one.
+        let mut form = settings_of(&config);
+        assert!(form.web.has_password);
+        assert_eq!(form.web.password, "");
+        form.web.port = None;
+        apply_settings(&mut config, &form);
+        let web = &config.daemon.as_ref().unwrap()["web"];
+        assert!(web.get("port").is_none());
+        assert_eq!(web["authentication"]["password"].as_str(), Some("secret"));
+
+        // Nothing but the account was in the table: it goes when the account does.
+        let mut bare = Config::default();
+        let mut form = settings_of(&bare);
+        form.web.username = "me".into();
+        apply_settings(&mut bare, &form);
+        assert!(bare.daemon.is_some());
+        form.web.username.clear();
         apply_settings(&mut bare, &form);
         assert_eq!(bare.daemon, None);
     }

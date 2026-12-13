@@ -12,9 +12,11 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use tokio::net::TcpListener;
 
 use crate::daemon::Daemon;
 use crate::error::Slskd;
+use crate::settings::ServerSettings;
 use crate::{auth, metrics, native, slskd, stream, subsonic, web};
 
 async fn prometheus(State(daemon): State<Arc<Daemon>>, request: Request) -> Response {
@@ -169,9 +171,8 @@ pub fn app(daemon: &Arc<Daemon>) -> Router {
     routed.layer(axum::middleware::from_fn_with_state(daemon.clone(), outer))
 }
 
-/// Serves until the daemon is told to stop.
-pub async fn serve(daemon: Arc<Daemon>) -> std::io::Result<()> {
-    let settings = &daemon.settings;
+/// Takes the address the settings name, so a port in use is known before anything starts.
+pub async fn bind(settings: &ServerSettings) -> std::io::Result<TcpListener> {
     if settings.https.is_some() {
         tracing::warn!("an HTTPS listener is not built in; put a reverse proxy in front for TLS");
     }
@@ -181,8 +182,13 @@ pub async fn serve(daemon: Arc<Daemon>) -> std::io::Result<()> {
             .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED)),
         settings.http_port,
     );
-    let listener = tokio::net::TcpListener::bind(address).await?;
+    let listener = TcpListener::bind(address).await?;
     tracing::info!(%address, "the HTTP API is listening");
+    Ok(listener)
+}
+
+/// Serves on `listener` until the daemon is told to stop.
+pub async fn serve(daemon: Arc<Daemon>, listener: TcpListener) -> std::io::Result<()> {
     let app = app(&daemon);
     let stop = daemon.clone();
     axum::serve(

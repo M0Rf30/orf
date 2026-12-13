@@ -362,6 +362,22 @@ pub struct Settings {
     /// The webhooks and scripts of `[daemon.integration]`. Header values the daemon hides come
     /// as `REDACTED`, and sending that back keeps the saved value.
     pub integrations: orf_api::v1::Integrations,
+    /// Where the web UI and API listen and who may sign in, in `[daemon]` of `orf.toml`. Only
+    /// the desktop's own engine reads and writes it; a daemon's are its own to set.
+    pub web: DaemonWeb,
+}
+
+/// The `[daemon.web]` settings the desktop edits, for when it serves the web UI and the API.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DaemonWeb {
+    /// The port, or none for the daemon's default (5030).
+    pub port: Option<u16>,
+    /// The name the web UI signs in with, or none for the default (`orf`).
+    pub username: String,
+    /// The password to save; empty keeps the saved one (it is never sent back to the form).
+    pub password: String,
+    /// Whether a password is saved.
+    pub has_password: bool,
 }
 
 /// The `[helpers]` settings the desktop edits: field for field what `orf.toml` holds, so the

@@ -242,6 +242,7 @@ impl IntegrationsForm {
 impl OrfApp {
     pub(crate) fn pref_integrations(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let remote = self.backend.endpoint().is_some();
+        let served = self.backend.served().is_some();
         let form = &self.prefs_view.integrations;
         let now = fmt::now_secs();
 
@@ -306,7 +307,9 @@ impl OrfApp {
 
         self.page(t!("pref-integrations"), t)
             .child(note(
-                if remote {
+                if served {
+                    t!("hook-applies-served")
+                } else if remote {
                     t!("hook-applies-remote")
                 } else {
                     t!("hook-applies-local")

@@ -17,6 +17,7 @@
   <launchable type="desktop-id">io.github.m0rf30.orf.desktop</launchable>
   <provides>
     <binary>orf</binary>
+    <mediatype>x-scheme-handler/slsk</mediatype>
   </provides>
   <supports>
     <control>pointing</control>

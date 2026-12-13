@@ -40,6 +40,9 @@ pub struct UiPrefs {
     pub recent_searches: Vec<String>,
     /// The daemon to attach to.
     pub remote: RemotePrefs,
+    /// Whether the desktop serves the API and the web UI from its own engine, so a browser
+    /// or another program can use it too. Attaching to a daemon (`remote`) wins over it.
+    pub serve: bool,
     /// What the `ORF_UI_*` variables replaced, so a save does not make them permanent.
     #[serde(skip)]
     run_only: RunOnly,
@@ -64,6 +67,7 @@ impl Default for UiPrefs {
             log_level: "info".into(),
             recent_searches: Vec::new(),
             remote: RemotePrefs::default(),
+            serve: false,
             run_only: RunOnly::default(),
         }
     }

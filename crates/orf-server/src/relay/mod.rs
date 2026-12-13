@@ -42,6 +42,12 @@ pub struct Relay {
 }
 
 impl Relay {
+    /// Ends the agent's link to its controller, which would otherwise outlive the daemon that
+    /// owns it.
+    pub fn shutdown(&self) {
+        self.agent.stop();
+    }
+
     /// The controller's hub, once the daemon is one.
     #[must_use]
     pub fn hub(&self) -> Option<&Arc<Hub>> {

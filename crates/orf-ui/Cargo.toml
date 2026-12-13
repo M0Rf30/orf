@@ -37,12 +37,19 @@ orf-hooks.workspace = true
 gpui_platform.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros"] }
 dirs.workspace = true
+# The `[daemon]` table of `orf.toml`, which the Daemon page edits.
+toml.workspace = true
+# This computer's name, for the address a browser elsewhere opens.
+gethostname = "1"
 i18n-embed = { workspace = true, features = ["desktop-requester"] }
 
 # The desktop's look from the Settings portal (colour scheme, palette, text scale, fonts). The
 # ashpd 0.14 (zbus 6, which notify-rust already builds); gpui-ce's Linux platform still uses 0.13.
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.14", default-features = false, features = ["async-io", "settings"] }
+# The one desktop window per session and the links forwarded to it: `org.freedesktop.Application`
+# on the session bus. zbus 6 on its own runtime, the one orf-helpers' MPRIS and the portals share.
+zbus = "6"
 
 # The browser: the entry (`run_web`), `tracing` to the console, timers and the page's storage.
 # The page runs everything on its one thread.

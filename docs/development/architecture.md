@@ -56,11 +56,11 @@ flowchart LR
 | `orf-hooks` | slskd's events, webhooks and external scripts: the event bus, the payloads, delivery with the last delivery of each webhook, and the `integration` settings both ways. `orfd` and the desktop's local engine each run it. | native |
 | `orf-helpers` | The built-in helpers that run beside the engine: now playing (MPRIS, ListenBrainz, Last.fm, Libre.fm or a command), the now-playing sender and the leech detector. The chat filters (anti-shout, spam filter, multipaste) are in `orf-core`; auto-browse is in the UI. | native |
 | `orf-script` | The script runtime: sandboxed Rhai scripts that react to engine events. The process supplies a `Host` for what scripts may do; `orfd` and the desktop's local engine each run it. Never depends on a UI crate. | native |
-| `orf-server` | axum 0.8 routes for every [daemon](../usage/daemon.md#routes) path, auth, and the embedded web UI (`rust-embed`) | native |
+| `orf-server` | axum 0.8 routes for every [daemon](../usage/daemon.md#routes) path, auth, and the embedded web UI (`rust-embed`). `bootstrap` loads the settings and runs the daemon: `run` for `orfd` (signals end it), `Embedded` for the desktop (the caller ends it, with a per-run API key for the window). | native |
 | `orf-api` | serde DTOs generated from the OpenAPI spec, plus a typed async client (HTTP and WebSocket). MIT OR Apache-2.0. | native, wasm32 |
-| `orf-ui` | gpui-ce views behind a `Backend` trait. `LocalBackend` runs `orf-core` in-process (native only); `RemoteBackend` goes through `orf-api` (native and wasm32). | native, wasm32 |
+| `orf-ui` | gpui-ce views behind a `Backend` trait. `LocalBackend` runs `orf-core` in-process (native only); `RemoteBackend` goes through `orf-api` (native and wasm32); a desktop that serves the API and web UI attaches its window to its own server through it (`Backend::served`). | native, wasm32 |
 | `orf-web` | The browser entry point: `orf_ui::run_web()`, the trunk config and `index.html`. `just web` builds it; `orfd` embeds the output. | wasm32 |
-| `orf` (bin) | Desktop app plus CLI subcommands (`search`, `get`, `browse`, `import`, …, like soulseek-rs) | native |
+| `orf` (bin) | Desktop app plus CLI subcommands (`search`, `get`, `browse`, `import`, …, like soulseek-rs). With the `gui` feature it also links `orf-server`, to serve the API and web UI from the desktop's engine: the daemon runs in the process and the window attaches to it, so `LocalBackend` is not used then. | native |
 | `orfd` (bin) | Headless daemon; no gpui or wgpu in its dependency tree | native |
 
 ## Engine

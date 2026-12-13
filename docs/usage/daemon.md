@@ -131,7 +131,7 @@ Back to the [documentation index](../README.md).
 
 ## Running `orfd`
 
-`orfd` is the headless daemon (crate `orfd`, library `orf-server`). It has no UI toolkit in its dependency tree; CI and `just orfd-ui-free` check that.
+`orfd` is the headless daemon (crate `orfd`, library `orf-server`). It has no UI toolkit in its dependency tree; CI and `just orfd-ui-free` check that. The desktop app can run the same daemon inside its own process, on its `orf.toml` and database: see [serving from the desktop](desktop-and-web.md#serving-the-web-ui-and-api-from-the-desktop).
 
 ```sh
 SLSKD_USERNAME=admin SLSKD_PASSWORD=change-me \

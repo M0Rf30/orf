@@ -242,6 +242,12 @@ fn random_base62(bytes: usize) -> String {
         .collect()
 }
 
+/// A new random API key, long enough to be accepted as one.
+#[must_use]
+pub fn new_api_key() -> String {
+    random_base62(48)
+}
+
 impl ServerSettings {
     /// The settings of one source, over what is there already. `tree` has slskd's layout:
     /// `web`, `integration`, `metrics`, `instance_name`.
@@ -514,6 +520,21 @@ impl ServerSettings {
         if self.metrics.password.is_empty() {
             self.metrics.password = random_base62(16);
         }
+    }
+
+    /// Adds the API key `key` with every right, usable from this computer only. A key already
+    /// named `name` is replaced.
+    pub fn add_local_key(&mut self, name: &str, key: String) {
+        self.auth.api_keys.retain(|existing| existing.name != name);
+        self.auth.api_keys.push(ApiKey {
+            name: name.to_owned(),
+            key,
+            role: Role::Administrator,
+            cidrs: ["127.0.0.0/8", "::1/128"]
+                .iter()
+                .filter_map(|net| net.parse().ok())
+                .collect(),
+        });
     }
 
     /// The URL base to serve under: empty for the root.

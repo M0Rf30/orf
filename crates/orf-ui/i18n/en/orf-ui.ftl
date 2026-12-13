@@ -971,3 +971,33 @@ hook-args-hint = Separated by spaces. Put an argument with a space in double quo
 hook-libraries = Library servers
 hook-libraries-note = MPD, rmpd and OpenSubsonic servers are set on the Automation page: the finished albums are announced to them there.
 hook-open-automation = Open Automation
+
+# slsk:// links
+toast-link-invalid = Not a Soulseek link: { $link }
+toast-link-waiting = Waiting for the connection to open the link
+toast-link-missing = { $user } does not share what the link names
+
+# Serving the web UI and the API from this computer
+engine-served = This computer · { $host }
+serve-failed = The web UI and API are not served this time: { $error }
+hook-applies-served = The server of this computer applies webhooks and scripts when orf restarts.
+pref-serve-title = Web UI and API
+pref-serve-about = orf can serve the web UI and the API of orfd from this computer, so a browser or an app on another device reaches the engine that runs here. The window then attaches to that server.
+pref-serve = Serve the web UI and API from this computer
+pref-serve-hint = Applies when orf restarts.
+pref-serve-port = Port
+pref-serve-port-hint = Empty is 5030. Applies when orf restarts.
+pref-serve-user = Web username
+pref-serve-user-hint = Empty is orf. Applies when orf restarts.
+pref-serve-password = Web password
+pref-serve-password-hint = Empty keeps the saved one. With none saved, orf makes one up at each start and shows it on this page.
+pref-serve-password-keep = Unchanged
+pref-serve-remote-wins = The window is set to attach to an orfd, and that wins: this computer does not serve while it is on.
+pref-served = This window uses the server of this computer: the engine, the searches and the downloads live there, and other devices can use it too. A change of the port, the web account or this setting applies when orf restarts.
+pref-served-address = Address
+pref-served-address-hint = Open it in a browser and sign in with the web account.
+pref-served-user = Web account
+pref-served-generated = Generated password
+pref-served-generated-hint = No password is saved, so orf made this one up for this run. Set one in the settings to keep it.
+pref-stop-serving = Stop serving
+pref-stop-serving-hint = Run the engine in the window alone from the next start.

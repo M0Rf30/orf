@@ -139,6 +139,82 @@ pub fn slsk_link(user: &str, path: &str) -> String {
     out
 }
 
+/// [`slsk_link`] for a folder: the same, with the trailing `/` that says the path is a folder.
+#[must_use]
+pub fn slsk_folder_link(user: &str, path: &str) -> String {
+    let mut link = slsk_link(user, path);
+    link.push('/');
+    link
+}
+
+/// What a `slsk://` link names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SlskLink {
+    pub user: String,
+    /// The Soulseek path, with `\` between its parts; empty when the link only names the user.
+    pub path: String,
+    /// The link ended in `/`, so the path is a folder; without it the path is a file, or a folder
+    /// when the user shares no such file.
+    pub folder: bool,
+}
+
+/// Reads a `slsk://user/Music/Album/track.flac` link, as Nicotine+ does: the whole link is
+/// unquoted first (so `%2F` separates parts too), the user ends at the first `/`, and the parts
+/// of the path are joined with the Soulseek `\`. `None` when the link is not a `slsk://` link or
+/// names no user.
+#[must_use]
+pub fn parse_slsk_link(link: &str) -> Option<SlskLink> {
+    const SCHEME: &str = "slsk://";
+    let rest = link.trim();
+    let rest = rest
+        .get(..SCHEME.len())
+        .filter(|scheme| scheme.eq_ignore_ascii_case(SCHEME))
+        .map(|_| &rest[SCHEME.len()..])?;
+    let rest = unquote(rest);
+    let (user, path) = rest.split_once('/').unwrap_or((&rest, ""));
+    let user = user.trim();
+    if user.is_empty() {
+        return None;
+    }
+    let path = path
+        .split(['/', '\\'])
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("\\");
+    Some(SlskLink {
+        user: user.to_owned(),
+        folder: !path.is_empty() && rest.ends_with('/'),
+        path,
+    })
+}
+
+/// Percent-decoding; a `%` that is not followed by two hex digits stays as it is, and bytes that
+/// are not UTF-8 become U+FFFD.
+fn unquote(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    let digit = |at: usize| {
+        bytes
+            .get(at)
+            .and_then(|&b| char::from(b).to_digit(16))
+            .and_then(|d| u8::try_from(d).ok())
+    };
+    while let Some(&byte) = bytes.get(at) {
+        match (byte, digit(at + 1), digit(at + 2)) {
+            (b'%', Some(high), Some(low)) => {
+                out.push((high << 4) | low);
+                at += 3;
+            }
+            _ => {
+                out.push(byte);
+                at += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// `14:02:31`: the local time of a Unix millisecond timestamp.
 #[must_use]
 pub fn clock(unix_ms: i64) -> String {
@@ -234,6 +310,100 @@ mod tests {
         assert_eq!(
             slsk_link("velvet_ferry", "Music\\Post Rock\\01 Magnet.flac"),
             "slsk://velvet_ferry/Music/Post%20Rock/01%20Magnet.flac"
+        );
+    }
+
+    fn link(user: &str, path: &str, folder: bool) -> Option<SlskLink> {
+        Some(SlskLink {
+            user: user.to_owned(),
+            path: path.to_owned(),
+            folder,
+        })
+    }
+
+    #[test]
+    fn links_name_a_user_a_path_and_whether_it_is_a_folder() {
+        assert_eq!(
+            parse_slsk_link("slsk://velvet_ferry/Music/Post%20Rock/01%20Magnet.flac"),
+            link("velvet_ferry", "Music\\Post Rock\\01 Magnet.flac", false)
+        );
+        assert_eq!(
+            parse_slsk_link("slsk://velvet_ferry/Music/Post%20Rock/"),
+            link("velvet_ferry", "Music\\Post Rock", true)
+        );
+        assert_eq!(
+            parse_slsk_link("slsk://velvet_ferry"),
+            link("velvet_ferry", "", false)
+        );
+        assert_eq!(
+            parse_slsk_link("slsk://velvet_ferry/"),
+            link("velvet_ferry", "", false)
+        );
+    }
+
+    #[test]
+    fn links_are_unquoted_before_they_are_split() {
+        // As Nicotine+ does: an encoded slash separates parts like a plain one.
+        assert_eq!(
+            parse_slsk_link("slsk://some%20user%2FMusic%2FAlbum%2Ftrack.mp3"),
+            link("some user", "Music\\Album\\track.mp3", false)
+        );
+        assert_eq!(
+            parse_slsk_link("slsk://u/Music%2FAlbum%2F"),
+            link("u", "Music\\Album", true)
+        );
+        assert_eq!(
+            parse_slsk_link("slsk://u/Dir/100%25%20pure%zz%2"),
+            link("u", "Dir\\100% pure%zz%2", false)
+        );
+    }
+
+    #[test]
+    fn links_carry_unicode() {
+        assert_eq!(
+            parse_slsk_link("slsk://m%C3%BCller/Musik/Die%20B%C3%A4nd/%E6%9D%B1%E4%BA%AC.flac"),
+            link("müller", "Musik\\Die Bänd\\東京.flac", false)
+        );
+        assert_eq!(
+            parse_slsk_link("slsk://müller/Musik/東京.flac"),
+            link("müller", "Musik\\東京.flac", false)
+        );
+    }
+
+    #[test]
+    fn links_that_name_no_user_or_are_not_slsk_links_are_refused() {
+        assert_eq!(parse_slsk_link("slsk://"), None);
+        assert_eq!(parse_slsk_link("slsk:///Music/a.flac"), None);
+        assert_eq!(parse_slsk_link("slsk://%20/Music"), None);
+        assert_eq!(parse_slsk_link("https://example.org/user/path"), None);
+        assert_eq!(parse_slsk_link("slsk:user/path"), None);
+        assert_eq!(parse_slsk_link("slskd://user/path"), None);
+        assert_eq!(parse_slsk_link(""), None);
+        assert_eq!(parse_slsk_link("slsk"), None);
+    }
+
+    #[test]
+    fn the_scheme_is_not_case_sensitive() {
+        assert_eq!(
+            parse_slsk_link("SLSK://User/a/b"),
+            link("User", "a\\b", false)
+        );
+        assert_eq!(
+            parse_slsk_link("  slsk://User/a  "),
+            link("User", "a", false)
+        );
+    }
+
+    #[test]
+    fn written_links_read_back() {
+        let path = "@@abc\\Music\\Post Rock\\100% [live] 東京 #1.flac";
+        assert_eq!(
+            parse_slsk_link(&slsk_link("velvet ferry", path)),
+            link("velvet ferry", path, false)
+        );
+        assert_eq!(
+            parse_slsk_link(&slsk_folder_link("velvet ferry", "Music\\Post Rock")),
+            link("velvet ferry", "Music\\Post Rock", true)
         );
     }
 

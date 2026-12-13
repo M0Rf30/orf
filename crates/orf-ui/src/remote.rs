@@ -22,14 +22,14 @@ use orf_api::v1::{
 };
 use serde_json::{Value, json};
 
-use crate::backend::Backend;
+use crate::backend::{Backend, Served};
 use crate::log::{LogHub, now_ms};
 use crate::model::Clear;
 use crate::model::{
-    Buddy, ChatTarget, Command, Conn, Dir, Event, Interests, ItemInsight, Level, Lists, LogLine,
-    Notice, NoticeKind, Player, PortReport, Presence, PrivateMessage, Profile, Recommendations,
-    RoomChange, RoomEntry, Scored, Settings, ShareRoot, Statistics, StreamRow, Transfer, Wish,
-    XferState,
+    Buddy, ChatTarget, Command, Conn, DaemonWeb, Dir, Event, Interests, ItemInsight, Level, Lists,
+    LogLine, Notice, NoticeKind, Player, PortReport, Presence, PrivateMessage, Profile,
+    Recommendations, RoomChange, RoomEntry, Scored, Settings, ShareRoot, Statistics, StreamRow,
+    Transfer, Wish, XferState,
 };
 
 /// Where the work of a backend runs: the runtime of the desktop app, or the browser's event
@@ -212,6 +212,8 @@ struct Inner {
     rt: Rt,
     client: Client,
     endpoint: Endpoint,
+    /// Set when the daemon is the server of this desktop.
+    served: Option<Served>,
     log: LogHub,
     subscribers: Mutex<Vec<UnboundedSender<Event>>>,
     state: Mutex<State>,
@@ -234,13 +236,15 @@ impl Drop for RemoteBackend {
 
 impl RemoteBackend {
     /// Starts following the daemon at `endpoint`: the events begin once the first connection
-    /// is made, and are retried for as long as the backend lives.
+    /// is made, and are retried for as long as the backend lives. `served` says the daemon is
+    /// the server of this desktop.
     #[must_use]
-    pub fn start(endpoint: Endpoint, rt: Rt, log: LogHub) -> Self {
+    pub fn start(endpoint: Endpoint, served: Option<Served>, rt: Rt, log: LogHub) -> Self {
         let inner = Arc::new(Inner {
             rt: rt.clone(),
             client: Client::new(&endpoint.url, endpoint.auth.clone()),
             endpoint,
+            served,
             log: log.clone(),
             subscribers: Mutex::new(Vec::new()),
             state: Mutex::new(State::default()),
@@ -291,6 +295,10 @@ impl Backend for RemoteBackend {
 
     fn endpoint(&self) -> Option<String> {
         Some(self.inner.endpoint.label())
+    }
+
+    fn served(&self) -> Option<&Served> {
+        self.inner.served.as_ref()
     }
 }
 
@@ -581,6 +589,8 @@ pub fn settings_from_json(value: &Value) -> Settings {
         now_playing: section(value, "now_playing"),
         // `GET /integrations` has them; they are put in when the settings are loaded.
         integrations: v1::Integrations::default(),
+        // A daemon's own address and account are set where it runs.
+        web: DaemonWeb::default(),
     }
 }
 
@@ -2082,11 +2092,19 @@ impl Inner {
                         Event::SettingsSaved(Ok(())),
                     ]
                 });
-                self.notice(
-                    NoticeKind::Info,
-                    "Saved on orfd",
-                    "Restart orfd to apply the changes.",
-                );
+                if self.served.is_some() {
+                    self.notice(
+                        NoticeKind::Info,
+                        "Saved",
+                        "Restart orf to apply the changes.",
+                    );
+                } else {
+                    self.notice(
+                        NoticeKind::Info,
+                        "Saved on orfd",
+                        "Restart orfd to apply the changes.",
+                    );
+                }
                 true
             }
             Err(error) => {

@@ -22,10 +22,16 @@ The `orf` binary is a pure gpui (gpui-ce) app. It covers everything Nicotine+ ha
 - **Scripts** (*Preferences → Scripts*) lists the Rhai scripts of the scripts folder with a switch for each; see [scripts](scripts.md).
 - **Play in aulos** and **Add to rmpd** hand a file to the player through the [streaming](streaming.md) gateway.
 - **Desktop integration**:
-  - a tray icon (`ksni`) and notifications (XDG portal);
-  - a single instance with D-Bus activation;
-  - the `slsk://user/path` URL handler (same format as Nicotine+; not implemented yet, so the desktop file does not claim the scheme);
-  - fluent translations, themes and keyboard shortcuts.
+  - a single window per session, and the `slsk://user/path` link handler (same format as Nicotine+); see [links and a single window](#links-and-a-single-window);
+  - fluent translations, themes and keyboard shortcuts;
+  - not implemented yet: a tray icon and desktop notifications (the window shows its own notices).
+
+### Links and a single window
+
+- The first `orf` desktop launch owns the name `io.github.m0rf30.orf` on the D-Bus session bus and serves `org.freedesktop.Application` there. Starting `orf` again hands over to that window and exits with status 0: the window comes forward (the launcher's `XDG_ACTIVATION_TOKEN`, or `DESKTOP_STARTUP_ID`, goes along so the compositor allows it) and opens the links the new launch was given. This holds with `--remote` too, and `orf` commands such as `orf search` never take part. Without a session bus the window runs on its own, and the log says so.
+- `orf slsk://user/Music/Album/track.flac` opens Browse Shares on that user, expands the folders down to the file and selects it. A path that ends in `/` names a folder, and `slsk://user` alone just browses. The link is read as Nicotine+ reads it: percent-decoded (so `%2F` separates parts like `/`), the user ends at the first `/`, and the parts are joined with Soulseek's `\`. *Copy link* in Browse Shares, Downloads and Uploads writes the same format. Several links open several tabs.
+- Browsing needs the session: links that arrive before the connection is up wait and open once it is. A link that is not a `slsk://` link, or names no user, shows a notice in the window; one that names a place the user does not share opens their list on its first folder and says so.
+- The desktop file claims `x-scheme-handler/slsk`, so browsers and file managers hand `slsk://` links to `orf %U`. If another client keeps the scheme, `xdg-mime default io.github.m0rf30.orf.desktop x-scheme-handler/slsk` takes it over. The Flatpak may own its own name on the bus, so it works there too.
 
 ### Scaling
 
@@ -54,7 +60,19 @@ The `orf` binary is a pure gpui (gpui-ce) app. It covers everything Nicotine+ ha
 | `Esc` | Close the dialog, or clear the selection |
 | `Ctrl` + `A`, `Space`, `Delete`, `Enter`, arrows | Select all, toggle, remove, open, move (Downloads, Uploads, Wishlist) |
 
-By default the app runs the engine in its own process, as Nicotine+ does. To attach to a remote `orfd` instead, start it with `orf --remote https://host:5030 --remote-api-key KEY` (or `ORF_REMOTE` and `ORF_REMOTE_API_KEY`), or fill in the Daemon section of Preferences and restart; the choice is remembered, and Preferences has a way back to the local engine. An in-process engine can serve the API and web UI when that is turned on in settings.
+By default the app runs the engine in its own process, as Nicotine+ does. To attach to a remote `orfd` instead, start it with `orf --remote https://host:5030 --remote-api-key KEY` (or `ORF_REMOTE` and `ORF_REMOTE_API_KEY`), or fill in the Daemon section of Preferences and restart; the choice is remembered, and Preferences has a way back to the local engine.
+
+### Serving the web UI and API from the desktop
+
+Preferences → Daemon & API has a switch, *Serve the web UI and API from this computer*, with the port (empty is 5030) and the web account (user name, and a password that stays in `orf.toml`). They are the `[daemon.web]` settings `orfd` reads from `orf.toml`; the switch is a preference of the window, in `ui.json`. All of it applies the next time orf starts.
+
+When it is on, orf starts the same daemon as `orfd` inside its own process, on the same `orf.toml` and database, and the window attaches to it over the loopback address with an API key made up for that run, so the engine runs once. The page then shows the addresses to open in a browser (`http://localhost:5030`, and the computer's name when the daemon listens on the network, which `orfd`'s `web.ip_address` decides, all addresses by default) and the web account. With no password set, orf makes one up for each run and shows it there; set one to keep it. The API, the web UI, the relay, webhooks and scripts are the daemon's: [the daemon page](daemon.md) describes them. *Stop serving* on the same page goes back to the window's own engine at the next start.
+
+- Closing the window stops the server and ends the Soulseek session before orf exits; the ports are released.
+- A restart the daemon asks for (`PUT /api/v0/application`) restarts it inside the process; the window stays open and reattaches. It keeps the port the process started with, so a changed port applies at the next start of orf.
+- If the port is taken, orf says so (in a message and on the Daemon page) and runs with the window's own engine for that run: two engines never share one database.
+- A window set to attach to an `orfd` (`--remote`, or *Attach on next start*) wins over serving: that window is only a window, and the page says so.
+- Only one orf window runs per session, so a second launch does not start a second server.
 
 ## In the browser
 

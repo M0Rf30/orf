@@ -2,9 +2,10 @@
 Name=orf
 GenericName=Soulseek client
 Comment=Search, download and share music on the Soulseek network
-Exec=orf
+Exec=orf %U
 Icon=io.github.m0rf30.orf
 Terminal=false
+MimeType=x-scheme-handler/slsk;
 Type=Application
 Categories=Network;FileTransfer;P2P;
 Keywords=soulseek;slsk;music;p2p;download;share;

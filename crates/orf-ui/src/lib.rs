@@ -11,6 +11,8 @@ pub mod desktop;
 pub mod fmt;
 pub mod i18n;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod instance;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod local;
 pub mod log;
 pub mod model;
@@ -65,6 +67,7 @@ mod desktop_run {
     use super::{APP_ID, open_window, setup};
     use crate::app::OrfApp;
     use crate::backend::Backend;
+    use crate::instance::Links;
     use crate::local::LocalBackend;
     use crate::log::LogHub;
     use crate::remote::Rt;
@@ -111,32 +114,52 @@ mod desktop_run {
     /// Opens the window over an in-process engine and runs until it closes.
     ///
     /// `handle` belongs to the runtime the engine runs on; the call blocks the calling thread,
-    /// which must be the main thread.
-    pub fn run(config: Config, config_path: Option<PathBuf>, log: LogHub, handle: Handle) {
+    /// which must be the main thread. `serve_error` is why the desktop did not serve the API and
+    /// the web UI though the preferences ask for it: the window says so.
+    pub fn run(
+        config: Config,
+        config_path: Option<PathBuf>,
+        log: LogHub,
+        handle: Handle,
+        links: Links,
+        serve_error: Option<String>,
+    ) {
         let prefs = UiPrefs::load();
         i18n::set_language(&prefs.language);
         let backend: Arc<dyn Backend> =
             Arc::new(LocalBackend::start(config, config_path, log, handle));
         let shown = prefs.clone();
         run_app(prefs, move |window, cx| {
-            cx.new(|cx| OrfApp::new(backend, shown, window, cx))
+            cx.new(|cx| {
+                let mut app = OrfApp::new(backend, shown, window, cx);
+                links.watch(window, cx, OrfApp::on_request);
+                app.say_serve_failed(serve_error, cx);
+                app
+            })
         });
     }
 
     /// Opens the window over an `orfd` somewhere else (`orf --remote`) and runs until it closes.
-    /// What `boot` leaves out comes from the saved preferences; the form asks for the rest.
-    pub fn run_remote(boot: Boot, log: LogHub, handle: Handle) {
+    /// What `boot` leaves out comes from the saved preferences; the form asks for the rest. With
+    /// `boot.served` the daemon is this desktop's own server and the window attaches at once.
+    pub fn run_remote(boot: Boot, log: LogHub, handle: Handle, links: Links) {
         let prefs = UiPrefs::load();
         i18n::set_language(&prefs.language);
         let shown = prefs.clone();
         run_app(prefs, move |window, cx| {
-            cx.new(|cx| Root::new(shown, boot, Rt::new(handle), log, window, cx))
+            cx.new(|cx| {
+                let root = Root::new(shown, boot, Rt::new(handle), log, window, cx);
+                links.watch(window, cx, Root::on_request);
+                root
+            })
         });
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use desktop_run::{run, run_remote};
+#[cfg(not(target_arch = "wasm32"))]
+pub use instance::Links;
 
 /// The browser entry: logs to the console, then opens the one window on the page's canvas.
 /// gpui-ce appends its own `<canvas>` to the body and drives it from the browser's event loop,

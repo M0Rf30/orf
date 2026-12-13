@@ -18,7 +18,7 @@ use gpui::{
 use orf_api::client::{Auth, Client, Error as ApiError};
 
 use crate::app::{OrfApp, SignedOut};
-use crate::backend::Backend;
+use crate::backend::{Backend, Served};
 use crate::log::LogHub;
 use crate::remote::{Endpoint, MaybeSend, RemoteBackend, Rt, label};
 use crate::screens::common::{fine, label as field_label};
@@ -37,6 +37,9 @@ pub struct Boot {
     pub url: Option<String>,
     /// An API key from the command line or the environment.
     pub api_key: Option<String>,
+    /// The server this desktop runs from its own engine (the desktop only): the window attaches
+    /// to it at once, with the key made up for this run, and remembers nothing of it.
+    pub served: Option<Served>,
 }
 
 /// How a try to reach the daemon ended.
@@ -76,6 +79,9 @@ pub struct Root {
     /// What went wrong, for the form to show.
     problem: Option<Problem>,
     busy: bool,
+    /// The `slsk://` links that came before the app was there to open them.
+    #[cfg(not(target_arch = "wasm32"))]
+    links: Vec<String>,
 }
 
 /// Why the form is showing.
@@ -176,6 +182,8 @@ impl Root {
             password: SecretField::new(cx),
             problem: None,
             busy: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            links: Vec::new(),
             boot,
             prefs,
         };
@@ -186,6 +194,17 @@ impl Root {
     /// The first thing to try: what the command line says, what was saved, the page's own
     /// daemon.
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The server of this desktop is already up and the key is made up for this run: there is
+        // nothing to ask, and its address is not the user's to remember. The backend keeps
+        // trying should the server restart.
+        if let Some(served) = self.boot.served.clone() {
+            let endpoint = Endpoint {
+                url: served.url.clone(),
+                auth: Auth::ApiKey(served.api_key.clone()),
+            };
+            self.attach(endpoint, Some(served), window, cx);
+            return;
+        }
         let saved = &self.prefs.remote;
         let url = self
             .boot
@@ -289,19 +308,52 @@ impl Root {
             Auth::None | Auth::Cookie => {}
         }
         self.prefs.save();
+        self.attach(endpoint, None, window, cx);
+    }
+
+    /// Opens the app over the daemon at `endpoint`; `served` when it is this desktop's own.
+    fn attach(
+        &mut self,
+        endpoint: Endpoint,
+        served: Option<Served>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let backend: Arc<dyn Backend> = Arc::new(RemoteBackend::start(
             endpoint,
+            served,
             self.rt.clone(),
             self.log.clone(),
         ));
         let prefs = self.prefs.clone();
         let app = cx.new(|cx| OrfApp::new(backend, prefs, window, cx));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let links = std::mem::take(&mut self.links);
+            app.update(cx, |app, cx| app.open_links(links, cx));
+        }
         cx.subscribe_in(&app, window, |root, _, _: &SignedOut, window, cx| {
             root.signed_out(window, cx);
         })
         .detach();
         self.problem = None;
         self.phase = Phase::App(app);
+    }
+
+    /// A launch asked for the window: bring it forward, and open its links in the app, or keep
+    /// them for when the form lets it in.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn on_request(
+        &mut self,
+        request: crate::instance::Request,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        crate::instance::raise(window, request.token.as_deref());
+        match &self.phase {
+            Phase::App(app) => app.update(cx, |app, cx| app.open_links(request.links, cx)),
+            Phase::Probing | Phase::Gate => self.links.extend(request.links),
+        }
     }
 
     fn signed_out(&mut self, _window: &mut Window, cx: &mut Context<Self>) {

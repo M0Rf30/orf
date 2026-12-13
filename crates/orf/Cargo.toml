@@ -13,14 +13,16 @@ path = "src/main.rs"
 
 [features]
 default = ["gui"]
-# The desktop window, opened when no command is given. Without it `orf` is the command line only.
-gui = ["dep:orf-ui"]
+# The desktop window, opened when no command is given, and the API and web UI server it can run
+# from its own engine. Without it `orf` is the command line only.
+gui = ["dep:orf-ui", "dep:orf-server"]
 
 [dependencies]
 orf-core.workspace = true
 orf-api.workspace = true
 orf-automation.workspace = true
 orf-ui = { workspace = true, optional = true }
+orf-server = { workspace = true, optional = true }
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
