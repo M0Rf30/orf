@@ -238,7 +238,7 @@ fn hub_url(controller: &RelayController) -> Result<reqwest::Url, String> {
 }
 
 /// A TLS configuration that trusts any certificate (`ignore_certificate_errors`).
-fn insecure_tls() -> Arc<rustls::ClientConfig> {
+fn insecure_tls() -> Result<Arc<rustls::ClientConfig>, rustls::Error> {
     use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
     use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
     use rustls::{DigitallySignedStruct, SignatureScheme};
@@ -293,19 +293,11 @@ fn insecure_tls() -> Arc<rustls::ClientConfig> {
 
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider.clone())
-        .with_safe_default_protocol_versions()
-        .map(|builder| {
-            builder
-                .dangerous()
-                .with_custom_certificate_verifier(Arc::new(Anything(provider)))
-                .with_no_client_auth()
-        });
-    // The default protocol versions are always there.
-    Arc::new(config.unwrap_or_else(|_| {
-        rustls::ClientConfig::builder()
-            .with_root_certificates(rustls::RootCertStore::empty())
-            .with_no_client_auth()
-    }))
+        .with_safe_default_protocol_versions()?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(Anything(provider)))
+        .with_no_client_auth();
+    Ok(Arc::new(config))
 }
 
 /// One connection to the controller, until it ends. `Ok(reached)` or `Err((reached, why))`
@@ -338,7 +330,10 @@ async fn connected(
     let connector = context
         .controller
         .ignore_certificate_errors
-        .then(|| tokio_tungstenite::Connector::Rustls(insecure_tls()));
+        .then(insecure_tls)
+        .transpose()
+        .map_err(|error| error.to_string())?
+        .map(tokio_tungstenite::Connector::Rustls);
     let (socket, _) = tokio::time::timeout(
         CONNECT_TIMEOUT,
         tokio_tungstenite::connect_async_tls_with_config(request, None, false, connector),
