@@ -50,6 +50,11 @@ ashpd = { version = "0.14", default-features = false, features = ["async-io", "s
 # The one desktop window per session and the links forwarded to it: `org.freedesktop.Application`
 # on the session bus. zbus 6 on its own runtime, the one orf-helpers' MPRIS and the portals share.
 zbus = "6"
+# The tray icon: a StatusNotifierItem served over D-Bus. Its `async-io` backend rather than `tokio`,
+# so it shares the zbus 5 that gpui-ce's portals already use and needs no runtime context.
+ksni = { version = "0.3", default-features = false, features = ["async-io"] }
+# Decodes the app icon into the pixmap a tray host without the icon theme shows.
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 # The browser: the entry (`run_web`), `tracing` to the console, timers and the page's storage.
 # The page runs everything on its one thread.

@@ -260,6 +260,9 @@ impl OrfApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(target_os = "linux")]
+        self.show_window(request.token.as_deref(), window, cx);
+        #[cfg(not(target_os = "linux"))]
         raise(window, request.token.as_deref());
         self.open_links(request.links, cx);
     }

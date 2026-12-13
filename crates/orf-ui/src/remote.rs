@@ -1893,7 +1893,7 @@ impl Inner {
             ),
             Command::Rescan => match self.client.rescan_shares().await {
                 Ok(()) => {
-                    self.notice(NoticeKind::Success, "Shares scanned", "");
+                    self.notice(NoticeKind::Scan, "Shares scanned", "");
                     self.refresh_statistics().await;
                 }
                 Err(error) => self.failed("Scan failed", &error),

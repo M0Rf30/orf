@@ -24,7 +24,8 @@ The `orf` binary is a pure gpui (gpui-ce) app. It covers everything Nicotine+ ha
 - **Desktop integration**:
   - a single window per session, and the `slsk://user/path` link handler (same format as Nicotine+); see [links and a single window](#links-and-a-single-window);
   - fluent translations, themes and keyboard shortcuts;
-  - not implemented yet: a tray icon and desktop notifications (the window shows its own notices).
+  - Linux: a tray icon (StatusNotifierItem). Its tooltip shows the connection, the transfers and unread private messages; left click shows or hides the window; the menu has Show/Hide, Connect/Disconnect, Hold uploads, Downloads, Private chat, Preferences and Quit. If no tray host is running, the window is never hidden. Preferences, User interface: show the tray icon, close to the tray (the close button hides the window; a second launch or the tray shows it again), start hidden in the tray.
+  - Linux: desktop notifications over `org.freedesktop.Notifications`, only while the window is not in front or is hidden in the tray: a file or folder finished downloading, a file finished uploading (off by default), a private message, a mention in a room, a buddy marked to notify coming online, an automation job ending, and the share scan finishing (off by default). Each kind has its own switch under Notifications; clicking one shows the window and opens the chat, room or transfers it is about. These settings are saved in `ui.json`.
 
 ### Links and a single window
 

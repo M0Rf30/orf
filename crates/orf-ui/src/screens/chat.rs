@@ -143,6 +143,15 @@ impl ChatScreen {
         self.rooms.iter().position(|r| r.name == name)
     }
 
+    /// Opens a joined room, as clicking it in the list does.
+    pub fn open_room(&mut self, name: &str) {
+        if let Some(at) = self.room_ix(name) {
+            self.active_room = Some(at);
+            self.show_directory = false;
+            self.room_detail = true;
+        }
+    }
+
     pub fn open_private(&mut self, user: &str) {
         let at = match self.convs.iter().position(|c| c.user == user) {
             Some(at) => at,

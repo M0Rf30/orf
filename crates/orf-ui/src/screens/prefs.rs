@@ -1247,7 +1247,8 @@ impl OrfApp {
             let next = i.checked_sub(1).map(|i| crate::theme::SCALE_STEPS[i]);
             app.set_scale(next, cx);
         }));
-        self.page(t!("pref-ui"), t)
+        let page = self
+            .page(t!("pref-ui"), t)
             .child(note(t!("pref-ui-immediate"), t))
             .child(
                 div()
@@ -1262,8 +1263,206 @@ impl OrfApp {
                     ))
                     .child(field(t!("pref-scale"), t!("pref-scale-hint"), scale, t))
                     .child(field(t!("pref-language"), t!("pref-language-hint"), seg, t)),
-            )
-            .into_any_element()
+            );
+        #[cfg(target_os = "linux")]
+        let page = page
+            .child(self.pref_tray(t, cx))
+            .child(self.pref_notifications(t, cx));
+        page.into_any_element()
+    }
+
+    /// A switch of the window's own preferences: flips the flag `pick` names, saves, and runs
+    /// `after`.
+    #[cfg(target_os = "linux")]
+    fn ui_switch(
+        &self,
+        id: &'static str,
+        on: bool,
+        pick: fn(&mut crate::uiprefs::UiPrefs) -> &mut bool,
+        after: fn(&mut Self, &mut Window, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) -> Switch {
+        Switch::new(id, on).on_click(cx.listener(move |app, _, window, cx| {
+            let flag = pick(&mut app.prefs);
+            *flag = !*flag;
+            app.prefs.save();
+            after(app, window, cx);
+            cx.notify();
+        }))
+    }
+
+    /// The tray icon and what closing the window does.
+    #[cfg(target_os = "linux")]
+    fn pref_tray(&mut self, t: &Theme, cx: &mut Context<Self>) -> Div {
+        let p = self.prefs.clone();
+        let tray = self.ui_switch(
+            "pref-tray",
+            p.tray,
+            |p| &mut p.tray,
+            Self::tray_pref_changed,
+            cx,
+        );
+        let close = self.ui_switch(
+            "pref-close-to-tray",
+            p.close_to_tray,
+            |p| &mut p.close_to_tray,
+            |_, _, _| {},
+            cx,
+        );
+        let start = self.ui_switch(
+            "pref-start-in-tray",
+            p.start_in_tray,
+            |p| &mut p.start_in_tray,
+            |_, _, _| {},
+            cx,
+        );
+        div()
+            .flex()
+            .flex_col()
+            .mt(px(16.0))
+            .child(section_title(t!("pref-tray"), t))
+            .child(field(
+                t!("pref-tray-icon"),
+                t!("pref-tray-icon-hint"),
+                tray,
+                t,
+            ))
+            .child(field(
+                t!("pref-close-to-tray"),
+                t!("pref-close-to-tray-hint"),
+                close,
+                t,
+            ))
+            .child(field(
+                t!("pref-start-in-tray"),
+                t!("pref-start-in-tray-hint"),
+                start,
+                t,
+            ))
+    }
+
+    /// Which events pop a desktop notification.
+    #[cfg(target_os = "linux")]
+    fn pref_notifications(&mut self, t: &Theme, cx: &mut Context<Self>) -> Div {
+        let n = self.prefs.notifications.clone();
+        let none: fn(&mut Self, &mut Window, &mut Context<Self>) = |_, _, _| {};
+        let mut block = div()
+            .flex()
+            .flex_col()
+            .mt(px(16.0))
+            .child(section_title(t!("pref-notifications"), t))
+            .child(field(
+                t!("pref-notify-enabled"),
+                t!("pref-notify-enabled-hint"),
+                self.ui_switch(
+                    "pref-notify-enabled",
+                    n.enabled,
+                    |p| &mut p.notifications.enabled,
+                    none,
+                    cx,
+                ),
+                t,
+            ));
+        if n.enabled {
+            block = block
+                .child(field(
+                    t!("pref-notify-download-file"),
+                    "",
+                    self.ui_switch(
+                        "pref-notify-download-file",
+                        n.download_file,
+                        |p| &mut p.notifications.download_file,
+                        none,
+                        cx,
+                    ),
+                    t,
+                ))
+                .child(field(
+                    t!("pref-notify-download-folder"),
+                    "",
+                    self.ui_switch(
+                        "pref-notify-download-folder",
+                        n.download_folder,
+                        |p| &mut p.notifications.download_folder,
+                        none,
+                        cx,
+                    ),
+                    t,
+                ))
+                .child(field(
+                    t!("pref-notify-upload-file"),
+                    "",
+                    self.ui_switch(
+                        "pref-notify-upload-file",
+                        n.upload_file,
+                        |p| &mut p.notifications.upload_file,
+                        none,
+                        cx,
+                    ),
+                    t,
+                ))
+                .child(field(
+                    t!("pref-notify-private"),
+                    "",
+                    self.ui_switch(
+                        "pref-notify-private",
+                        n.private_message,
+                        |p| &mut p.notifications.private_message,
+                        none,
+                        cx,
+                    ),
+                    t,
+                ))
+                .child(field(
+                    t!("pref-notify-room-mention"),
+                    "",
+                    self.ui_switch(
+                        "pref-notify-room-mention",
+                        n.room_mention,
+                        |p| &mut p.notifications.room_mention,
+                        none,
+                        cx,
+                    ),
+                    t,
+                ))
+                .child(field(
+                    t!("pref-notify-buddy-online"),
+                    t!("pref-notify-buddy-online-hint"),
+                    self.ui_switch(
+                        "pref-notify-buddy-online",
+                        n.buddy_online,
+                        |p| &mut p.notifications.buddy_online,
+                        none,
+                        cx,
+                    ),
+                    t,
+                ))
+                .child(field(
+                    t!("pref-notify-automation"),
+                    "",
+                    self.ui_switch(
+                        "pref-notify-automation",
+                        n.automation,
+                        |p| &mut p.notifications.automation,
+                        none,
+                        cx,
+                    ),
+                    t,
+                ))
+                .child(field(
+                    t!("pref-notify-share-scan"),
+                    "",
+                    self.ui_switch(
+                        "pref-notify-share-scan",
+                        n.share_scan,
+                        |p| &mut p.notifications.share_scan,
+                        none,
+                        cx,
+                    ),
+                    t,
+                ));
+        }
+        block
     }
 
     fn pref_logging(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {

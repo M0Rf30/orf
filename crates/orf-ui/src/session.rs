@@ -349,14 +349,16 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        crate::instance::raise(window, request.token.as_deref());
         match &self.phase {
-            Phase::App(app) => app.update(cx, |app, cx| app.open_links(request.links, cx)),
-            Phase::Probing | Phase::Gate => self.links.extend(request.links),
+            Phase::App(app) => app.update(cx, |app, cx| app.on_request(request, window, cx)),
+            Phase::Probing | Phase::Gate => {
+                crate::instance::raise(window, request.token.as_deref());
+                self.links.extend(request.links);
+            }
         }
     }
 
-    fn signed_out(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    fn signed_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The app kept the preferences while it ran; what Root holds is from before.
         if let Phase::App(app) = &self.phase {
             self.prefs = app.read(cx).prefs.clone();
@@ -364,6 +366,11 @@ impl Root {
         self.prefs.remote.token.clear();
         self.prefs.remote.api_key.clear();
         self.prefs.save();
+        // The form is what the window shows now, and the tray went with the app.
+        #[cfg(target_os = "linux")]
+        window.set_visible(true);
+        #[cfg(not(target_os = "linux"))]
+        let _ = window;
         self.problem = Some(Problem::Refused(t!("gate-ended")));
         self.password.set_text("", cx);
         self.key.set_text("", cx);

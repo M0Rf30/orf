@@ -43,9 +43,58 @@ pub struct UiPrefs {
     /// Whether the desktop serves the API and the web UI from its own engine, so a browser
     /// or another program can use it too. Attaching to a daemon (`remote`) wins over it.
     pub serve: bool,
+    /// Whether the desktop shows a tray icon (Linux).
+    pub tray: bool,
+    /// Whether closing the window hides it in the tray instead of quitting, while the tray icon
+    /// shows (Linux).
+    pub close_to_tray: bool,
+    /// Whether the window starts hidden in the tray (Linux).
+    pub start_in_tray: bool,
+    /// Which events pop a desktop notification while the window is not in front (Linux).
+    pub notifications: Notifications,
     /// What the `ORF_UI_*` variables replaced, so a save does not make them permanent.
     #[serde(skip)]
     run_only: RunOnly,
+}
+
+/// The events that pop a desktop notification, as Nicotine+'s Notifications page lists them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Notifications {
+    /// The master switch: off, nothing pops up.
+    pub enabled: bool,
+    /// A file finished downloading.
+    pub download_file: bool,
+    /// Every file of a folder finished downloading.
+    pub download_folder: bool,
+    /// A file finished uploading.
+    pub upload_file: bool,
+    /// A private message arrived.
+    pub private_message: bool,
+    /// A room message names us.
+    pub room_mention: bool,
+    /// A buddy marked "notify" came online.
+    pub buddy_online: bool,
+    /// An automation job ended.
+    pub automation: bool,
+    /// The scan of the shares finished.
+    pub share_scan: bool,
+}
+
+impl Default for Notifications {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            download_file: true,
+            download_folder: true,
+            upload_file: false,
+            private_message: true,
+            room_mention: true,
+            buddy_online: true,
+            automation: true,
+            share_scan: false,
+        }
+    }
 }
 
 /// The saved value and the one set for this run, per overridden field.
@@ -68,6 +117,10 @@ impl Default for UiPrefs {
             recent_searches: Vec::new(),
             remote: RemotePrefs::default(),
             serve: false,
+            tray: true,
+            close_to_tray: false,
+            start_in_tray: false,
+            notifications: Notifications::default(),
             run_only: RunOnly::default(),
         }
     }

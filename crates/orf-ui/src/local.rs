@@ -1624,7 +1624,7 @@ impl Inner {
             Command::Rescan => match engine.rescan_shares().await {
                 Ok(report) => {
                     self.notice(
-                        NoticeKind::Success,
+                        NoticeKind::Scan,
                         "Shares scanned",
                         format!("{} added, {} removed", report.added, report.removed),
                     );

@@ -723,6 +723,8 @@ pub enum NoticeKind {
     Error,
     Message,
     Download,
+    /// The scan of the shares finished.
+    Scan,
 }
 
 #[derive(Clone, Debug)]

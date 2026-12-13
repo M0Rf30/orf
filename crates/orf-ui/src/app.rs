@@ -315,6 +315,9 @@ pub struct OrfApp {
     /// Whether the upload queue is held.
     pub(crate) uploads_paused: bool,
     pub(crate) streams: Vec<crate::model::StreamRow>,
+    /// The tray icon, the window hidden in it and the desktop notifications.
+    #[cfg(target_os = "linux")]
+    pub(crate) host: crate::host::Host,
     pub(crate) buddies: Vec<Buddy>,
     pub(crate) presence: HashMap<String, Presence>,
     /// The users auto-browse has seen come online this session, each with the number of the
@@ -420,6 +423,10 @@ impl OrfApp {
                         if app.screen == Screen::Stats && tick.is_multiple_of(4) {
                             app.send(Command::RefreshStatistics);
                         }
+                        #[cfg(target_os = "linux")]
+                        if tick.is_multiple_of(4) {
+                            app.sync_tray(cx);
+                        }
                         if app.search.busy()
                             || app
                                 .transfers
@@ -440,7 +447,11 @@ impl OrfApp {
         window.focus(&focus, cx);
         let scale = prefs.scale;
         crate::theme::set_scale(scale.unwrap_or(100));
-        Self {
+        #[cfg(target_os = "linux")]
+        let (host, tray_events, clicks) =
+            crate::host::Host::new(cx.background_executor(), prefs.start_in_tray);
+        #[allow(unused_mut)] // only the Linux desktop attaches to the window
+        let mut app = Self {
             backend,
             scale,
             drawn_scale: crate::theme::scale(),
@@ -457,6 +468,8 @@ impl OrfApp {
             transfers: Vec::new(),
             uploads_paused: false,
             streams: Vec::new(),
+            #[cfg(target_os = "linux")]
+            host,
             buddies: Vec::new(),
             presence: HashMap::new(),
             auto_browse: HashMap::new(),
@@ -493,7 +506,10 @@ impl OrfApp {
                 view
             },
             prefs,
-        }
+        };
+        #[cfg(target_os = "linux")]
+        app.attach_desktop(window, tray_events, clicks, cx);
+        app
     }
 
     pub(crate) fn send(&self, command: Command) {
@@ -609,7 +625,13 @@ impl OrfApp {
             }
             Event::SearchFinished { id, responses } => self.search.on_finished(id, responses),
             Event::Transfers(changed) => {
+                #[cfg(target_os = "linux")]
+                let done = crate::notify::finished(&self.transfers, &changed);
                 merge_transfers(&mut self.transfers, changed);
+                #[cfg(target_os = "linux")]
+                if !done.is_empty() {
+                    self.notify_finished(&done, &self.transfers, window);
+                }
                 self.transfers_view.dirty = true;
             }
             Event::UploadsPaused(paused) => self.uploads_paused = paused,
@@ -632,6 +654,10 @@ impl OrfApp {
                 let text = message.text.clone();
                 let showing = self.screen == Screen::Private;
                 self.chat.on_private(message, showing);
+                #[cfg(target_os = "linux")]
+                if !mine {
+                    self.notify_private(&from, &text, window);
+                }
                 if !mine && !showing {
                     self.notify(
                         Notice {
@@ -643,12 +669,20 @@ impl OrfApp {
                     );
                 }
             }
-            Event::Room(change) => self.chat.on_room(change),
+            Event::Room(change) => {
+                #[cfg(target_os = "linux")]
+                if let crate::model::RoomChange::Message { room, user, text } = &change {
+                    self.notify_room(room, user, text, window);
+                }
+                self.chat.on_room(change);
+            }
             Event::Presence {
                 user,
                 presence,
                 privileged: _,
             } => {
+                #[cfg(target_os = "linux")]
+                self.notify_presence(&user, self.presence.get(&user).copied(), presence, window);
                 self.auto_browse_presence(&user, presence, cx);
                 self.presence.insert(user, presence);
             }
@@ -669,6 +703,13 @@ impl OrfApp {
             Event::Jobs(jobs) => self.automation.set_jobs(jobs),
             Event::Job(job) => {
                 if let Some(notice) = self.automation.set_job(job) {
+                    #[cfg(target_os = "linux")]
+                    self.notify_notice(
+                        crate::notify::Kind::Automation,
+                        &notice.title,
+                        &notice.body,
+                        window,
+                    );
                     self.notify(notice, cx);
                 }
             }
@@ -734,7 +775,18 @@ impl OrfApp {
             Event::Port(report) => self.port = Some(report),
             Event::Log(line) => self.log_view.push(line),
             Event::Statistics(stats) => self.stats = stats,
-            Event::Notice(notice) => self.notify(notice, cx),
+            Event::Notice(notice) => {
+                #[cfg(target_os = "linux")]
+                if notice.kind == NoticeKind::Scan {
+                    self.notify_notice(
+                        crate::notify::Kind::ShareScan,
+                        &notice.title,
+                        &notice.body,
+                        window,
+                    );
+                }
+                self.notify(notice, cx);
+            }
             Event::SignedOut => cx.emit(SignedOut),
         }
         let _ = window;
@@ -796,7 +848,7 @@ impl OrfApp {
     fn notify(&mut self, notice: Notice, cx: &mut Context<Self>) {
         let icon = match notice.kind {
             NoticeKind::Error => Icon::Alert,
-            NoticeKind::Success | NoticeKind::Download => Icon::Check,
+            NoticeKind::Success | NoticeKind::Download | NoticeKind::Scan => Icon::Check,
             NoticeKind::Message => Icon::Chat,
             NoticeKind::Info => Icon::Info,
         };

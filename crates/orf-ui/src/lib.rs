@@ -9,6 +9,8 @@ pub mod assets;
 pub mod backend;
 pub mod desktop;
 pub mod fmt;
+#[cfg(target_os = "linux")]
+pub mod host;
 pub mod i18n;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod instance;
@@ -16,12 +18,16 @@ pub mod instance;
 pub mod local;
 pub mod log;
 pub mod model;
+#[cfg(target_os = "linux")]
+pub mod notify;
 pub mod remote;
 pub mod screens;
 mod seed;
 pub mod session;
 pub mod system_look;
 pub mod theme;
+#[cfg(target_os = "linux")]
+pub mod tray;
 pub mod uiprefs;
 pub mod widgets;
 
