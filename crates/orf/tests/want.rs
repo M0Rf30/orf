@@ -51,13 +51,19 @@ fn code(dir: &tempfile::TempDir, args: &[&str]) -> Option<i32> {
 /// A MusicBrainz that answers from a table of (request path fragment, body), and 404 otherwise;
 /// the directory's settings point at it.
 fn musicbrainz(dir: &tempfile::TempDir, routes: Vec<(&'static str, &'static str)>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
+    let port = serve(routes);
     std::fs::write(
         dir.path().join("orf.toml"),
         format!("[automation]\nmusicbrainz_url = \"http://127.0.0.1:{port}\"\n"),
     )
     .unwrap();
+}
+
+/// A web server on a free port that answers from a table of (request path fragment, body), and
+/// 404 otherwise.
+fn serve(routes: Vec<(&'static str, &'static str)>) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { return };
@@ -86,6 +92,7 @@ fn musicbrainz(dir: &tempfile::TempDir, routes: Vec<(&'static str, &'static str)
             let _ = stream.write_all(response.as_bytes());
         }
     });
+    port
 }
 
 fn json_lines(text: &str) -> Vec<Value> {
@@ -173,6 +180,67 @@ fn jobs_are_listed_with_their_stage_and_the_wants_show_the_latest() {
     assert_eq!(jobs[0]["stage"], "failed");
     assert_eq!(jobs[0]["error"], "no folder matched");
     assert_eq!(jobs[1]["stage"], "queued");
+}
+
+#[test]
+fn a_finished_job_is_deleted_and_the_last_try_of_a_pending_want_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    stdout(&orf(&dir, &["want", "add", "--query", "aphex twin"]));
+    {
+        let store = orf_core::Store::open(&dir.path().join("orf.db")).unwrap();
+        for at in [100, 200] {
+            let mut job = store
+                .job(store.insert_job(1, at).unwrap())
+                .unwrap()
+                .unwrap();
+            job.stage = orf_api::v1::JobStage::Failed;
+            store.save_job(&job).unwrap();
+        }
+        store.insert_job(1, 300).unwrap();
+    }
+    // Job 3 is active, so it stays; job 99 is no job.
+    assert_eq!(code(&dir, &["want", "rm-job", "3"]), Some(2));
+    assert_eq!(code(&dir, &["want", "rm-job", "99"]), Some(2));
+    assert_eq!(
+        stdout(&orf(&dir, &["want", "rm-job", "1"])),
+        "job 1 removed\n"
+    );
+    let jobs = stdout(&orf(&dir, &["want", "jobs"]));
+    assert_eq!(jobs.lines().count(), 2, "{jobs}");
+}
+
+#[test]
+fn a_listenbrainz_user_is_followed_once_the_service_knows_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let port = serve(vec![(
+        "/1/feedback/user/alice/",
+        r#"{"feedback":[{"score":1,"track_metadata":{"artist_name":"Aphex Twin","track_name":"Xtal"}}]}"#,
+    )]);
+    std::fs::write(
+        dir.path().join("orf.toml"),
+        format!(
+            "[automation]\nlistenbrainz_url = \"http://127.0.0.1:{port}\"\nlastfm_url = \"http://127.0.0.1:{port}\"\n"
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        stdout(&orf(&dir, &["want", "add", "--listenbrainz", " alice "])),
+        "1\tlistenbrainz\tenabled\tpending\talice\tListenBrainz\t-\n"
+    );
+    // The same user is the same want.
+    stdout(&orf(&dir, &["want", "add", "--listenbrainz", "alice"]));
+    assert_eq!(stdout(&orf(&dir, &["want", "list"])).lines().count(), 1);
+    // A user the service does not know is refused; so is Last.fm without a key, and nothing is added.
+    assert_eq!(
+        code(&dir, &["want", "add", "--listenbrainz", "bob"]),
+        Some(1)
+    );
+    assert_eq!(code(&dir, &["want", "add", "--lastfm", "alice"]), Some(1));
+    assert_eq!(
+        code(&dir, &["want", "add", "--listenbrainz", "  "]),
+        Some(2)
+    );
+    assert_eq!(stdout(&orf(&dir, &["want", "list"])).lines().count(), 1);
 }
 
 #[test]

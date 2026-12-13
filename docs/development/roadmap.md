@@ -11,8 +11,8 @@
 | Shares | Public, buddy and trusted shares; incremental scan with a watcher; attributes for every format | M1 (fork patch 5) |
 | Social | Browse (save and load listings); user info with picture; buddies (notes, trusted, notify, prioritized); private messages; public and private rooms with operators, tickers, room wall, auto-join and logs; interests, recommendations and similar users | M1 / M3 / M7 |
 | Desktop | Every Nicotine+ tab and dialog, tray, notifications, `slsk://` handler, translations, themes, keyboard shortcuts, chat commands | M3 |
-| Plugins | Built-in replacements for the bundled Nicotine+ plugins; a script runtime (rquickjs, as in piTorrent) at P2 | M3 / M7 |
-| slskd | `api/v0` in two phases; API keys with roles and CIDR; JWT; config and env compatibility; events, webhooks and scripts; Prometheus; Docker drop-in; relay controller and agent at P2 | M2 / M7 |
+| Plugins | Built-in replacements for the bundled Nicotine+ plugins; a sandboxed script runtime (Rhai; [scripts](../usage/scripts.md)) | M3 / M7 |
+| slskd | `api/v0` in two phases; API keys with roles and CIDR; JWT; config and env compatibility; events, webhooks and scripts; Prometheus; Docker drop-in; relay controller and agent | M2 / M7 |
 | Streaming | `/stream` gateway, aulos source, rmpd input and source, `/rest` facade | M5 |
 | Automation | Wants, ranking, pipeline, verify, tag, import, library hooks | M6 |
 

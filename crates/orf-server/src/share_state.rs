@@ -104,7 +104,11 @@ async fn apply(daemon: &Daemon, roots: Vec<ShareRootConfig>) -> Result<(), ApiEr
     settings_file::set_share_roots(&daemon.paths.orf_toml, &roots)
 }
 
+/// Serialises edits of the root list, which are read-modify-write.
+static EDITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 pub async fn add_root(daemon: &Daemon, root: ShareRootConfig) -> Result<ShareRootInfo, ApiError> {
+    let _editing = EDITING.lock().await;
     if !root.path.is_dir() {
         return Err(ApiError::bad_request(format!(
             "{} is not a directory",
@@ -133,6 +137,7 @@ pub async fn add_root(daemon: &Daemon, root: ShareRootConfig) -> Result<ShareRoo
 }
 
 pub async fn remove_root(daemon: &Daemon, name: &str) -> Result<(), ApiError> {
+    let _editing = EDITING.lock().await;
     let shares = daemon.engine.shares().await?;
     let rows = shares.roots();
     if !rows.iter().any(|row| row.name == name) {
@@ -140,6 +145,10 @@ pub async fn remove_root(daemon: &Daemon, name: &str) -> Result<(), ApiError> {
             "no shared folder named {name}"
         )));
     }
-    let rest: Vec<ShareRootRow> = rows.into_iter().filter(|row| row.name != name).collect();
+    // One root goes, even when several carry the name.
+    let mut rest: Vec<ShareRootRow> = rows;
+    if let Some(at) = rest.iter().position(|row| row.name == name) {
+        rest.remove(at);
+    }
     apply(daemon, config_of(&rest)).await
 }

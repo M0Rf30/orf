@@ -73,6 +73,8 @@ pub struct FileAttributes {
 const MIGRATIONS: &[&str] = &[
     include_str!("migrations/001_initial.sql"),
     include_str!("migrations/002_automation.sql"),
+    include_str!("migrations/003_loved_wants.sql"),
+    include_str!("migrations/004_dismissed_wants.sql"),
 ];
 
 /// The state database.
@@ -147,6 +149,18 @@ fn migrate(conn: &mut Connection, migrations: &[&str]) -> StoreResult<()> {
             supported,
         });
     }
+    if current == supported {
+        return Ok(());
+    }
+    // A migration that rebuilds a table must not cascade through the rows that point at it, and
+    // the pragma does nothing inside a transaction.
+    conn.pragma_update(None, "foreign_keys", false)?;
+    let applied = apply(conn, migrations, current);
+    conn.pragma_update(None, "foreign_keys", true)?;
+    applied
+}
+
+fn apply(conn: &mut Connection, migrations: &[&str], current: u32) -> StoreResult<()> {
     for (index, sql) in migrations.iter().enumerate().skip(current as usize) {
         let transaction = conn.transaction()?;
         transaction.execute_batch(sql)?;
@@ -241,6 +255,44 @@ mod tests {
         assert_eq!(schema_version(&conn).unwrap(), 1);
         // The half-applied statements were rolled back.
         assert!(conn.execute("CREATE TABLE b (y)", []).is_ok());
+    }
+
+    #[test]
+    fn widening_the_want_kinds_keeps_the_jobs_of_existing_wants() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        migrate(&mut conn, &MIGRATIONS[..2]).unwrap();
+        conn.execute(
+            "INSERT INTO wants (kind, target, added_at) VALUES ('query', 'some song', 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO automation_jobs (want_id, stage, created_at, updated_at) \
+             VALUES (1, 'failed', 1, 1)",
+            [],
+        )
+        .unwrap();
+        migrate(&mut conn, MIGRATIONS).unwrap();
+        let jobs: i64 = conn
+            .query_row("SELECT COUNT(*) FROM automation_jobs", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(jobs, 1);
+        conn.execute(
+            "INSERT INTO wants (kind, target, added_at) VALUES ('lastfm', 'someone', 2)",
+            [],
+        )
+        .unwrap();
+        // Foreign keys are on again afterwards, and the jobs still follow their want.
+        let on: i64 = conn
+            .query_row("PRAGMA foreign_keys", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(on, 1);
+        conn.execute("DELETE FROM wants WHERE id = 1", []).unwrap();
+        let jobs: i64 = conn
+            .query_row("SELECT COUNT(*) FROM automation_jobs", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(jobs, 0);
     }
 
     #[test]

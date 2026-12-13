@@ -74,6 +74,8 @@ pub enum Event {
         bytes: u64,
         total: u64,
     },
+    /// A job was deleted from the history.
+    JobRemoved(i64),
     /// A job's candidates were ranked, or one of them changed state.
     Candidates {
         job_id: i64,

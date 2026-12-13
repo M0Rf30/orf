@@ -105,6 +105,27 @@ fn options_json(daemon: &Daemon) -> Value {
                 "apiKeys": api_keys,
             },
         },
+        "relay": {
+            "enabled": settings.relay.enabled,
+            "mode": settings.relay.mode.api_name().to_ascii_lowercase(),
+            "controller": {
+                "address": settings.relay.controller.address,
+                "ignoreCertificateErrors": settings.relay.controller.ignore_certificate_errors,
+                "apiKey": REDACTED,
+                "secret": REDACTED,
+                "downloads": settings.relay.controller.downloads,
+            },
+            "agents": settings.relay.agents.iter().map(|agent| {
+                (
+                    agent.instance_name.clone(),
+                    json!({
+                        "instanceName": agent.instance_name,
+                        "secret": REDACTED,
+                        "cidr": agent.cidrs.iter().map(ToString::to_string).collect::<Vec<_>>().join(","),
+                    }),
+                )
+            }).collect::<Map<String, Value>>(),
+        },
         "metrics": {
             "enabled": settings.metrics.enabled,
             "url": settings.metrics.url,
@@ -173,8 +194,13 @@ fn check(text: &str) -> Result<Value, String> {
     if !tree.is_object() {
         return Err("the document must be a mapping".to_owned());
     }
-    ServerSettings::default()
+    let mut settings = ServerSettings::default();
+    settings
         .apply(tree.clone())
+        .map_err(|error| error.to_string())?;
+    settings
+        .relay
+        .validate(&settings.instance_name)
         .map_err(|error| error.to_string())?;
     orf_core::import::slskd::import(Some(text), &|_| None, Config::default())
         .map_err(|error| error.to_string())?;

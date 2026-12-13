@@ -16,11 +16,12 @@ use serde::de::DeserializeOwned;
 use crate::v1::{
     API_PREFIX, AddInterest, AddListEntry, AddShareRoot, AddWant, AddWish, ApiErrorBody,
     AutomationStatus, BuddyPatch, Conversation, DirectoryRequest, EnqueueRequest, EnqueueResult,
-    EventInfo, InterestsInfo, JobDetail, JobInfo, JoinedRoom, ListEntryInfo, LoginRequest,
-    MusicBrainzHit, PortCheck, PrivateMessage, RecommendationsInfo, RemoteDirectory, RoomMessage,
-    RoomSummary, SearchInfo, SearchRequest, ServerEvent, SessionInfo, ShareRootInfo, ShareStatus,
-    StreamInfo, StreamRequest, TextBody, TokenResponse, TransferInfo, UserEndpoint, UserProfile,
-    UserStatus, WantInfo, WantKind, WantPatch, WishInfo, WishPatch,
+    EventInfo, InterestsInfo, ItemRelatedInfo, JobDetail, JobInfo, JoinedRoom, ListEntryInfo,
+    LoginRequest, MusicBrainzHit, PortCheck, PrivateMessage, RecommendationsInfo, RemoteDirectory,
+    RoomMessage, RoomSummary, ScriptInfo, ScriptPatch, SearchInfo, SearchRequest, ServerEvent,
+    SessionInfo, ShareRootInfo, ShareStatus, StreamInfo, StreamRequest, TextBody, TokenResponse,
+    TransferInfo, UserEndpoint, UserProfile, UserStatus, WantInfo, WantKind, WantPatch, WishInfo,
+    WishPatch,
 };
 use crate::{SearchResponse, SharedListing};
 
@@ -580,6 +581,11 @@ impl Client {
         Self::json(self.request(Method::POST, &format!("/automation/jobs/{id}/retry"))).await
     }
 
+    /// Deletes a finished job from the history.
+    pub async fn remove_job(&self, id: i64) -> Result<()> {
+        self.delete(&format!("/automation/jobs/{id}")).await
+    }
+
     pub async fn cancel_job(&self, id: i64) -> Result<JobInfo> {
         Self::json(self.request(Method::POST, &format!("/automation/jobs/{id}/cancel"))).await
     }
@@ -602,6 +608,26 @@ impl Client {
     pub async fn musicbrainz_artists(&self, query: &str) -> Result<Vec<MusicBrainzHit>> {
         self.get(&format!("/automation/musicbrainz/artists?q={}", enc(query)))
             .await
+    }
+
+    // Scripts
+
+    pub async fn scripts(&self) -> Result<Vec<ScriptInfo>> {
+        self.get("/scripts").await
+    }
+
+    /// Switches a script on or off, and returns how it stands.
+    pub async fn set_script_enabled(&self, name: &str, enabled: bool) -> Result<ScriptInfo> {
+        Self::json(
+            self.request(Method::PATCH, &format!("/scripts/{}", enc(name)))
+                .json(&ScriptPatch { enabled }),
+        )
+        .await
+    }
+
+    /// Reads the scripts folder again and restarts the scripts that are on.
+    pub async fn reload_scripts(&self) -> Result<Vec<ScriptInfo>> {
+        Self::json(self.request(Method::POST, "/scripts/reload")).await
     }
 
     // Interests
@@ -629,6 +655,11 @@ impl Client {
     /// What the server recommends for our taste; it takes a few seconds.
     pub async fn recommendations(&self) -> Result<RecommendationsInfo> {
         self.get("/recommendations").await
+    }
+
+    /// Items related to `item` and the users who like it; it takes a few seconds.
+    pub async fn item_related(&self, item: &str) -> Result<ItemRelatedInfo> {
+        self.get(&format!("/recommendations/{}", enc(item))).await
     }
 
     /// Whether peers can reach the listening port.
@@ -666,19 +697,26 @@ impl Client {
         } else if let Some(rest) = url.strip_prefix("http://") {
             url = format!("ws://{rest}");
         }
-        // Browsers cannot set headers on a WebSocket, so the credential rides in the query.
-        match &self.auth {
-            Auth::None => {}
-            Auth::ApiKey(key) => {
-                let _ = write!(url, "?api_key={}", enc(key));
+        // Browsers cannot set headers on a WebSocket, so there the credential rides in the query;
+        // natively it goes in the handshake's headers, out of the URL that proxies log.
+        #[cfg(target_arch = "wasm32")]
+        {
+            match &self.auth {
+                Auth::ApiKey(key) => {
+                    let _ = write!(url, "?api_key={}", enc(key));
+                }
+                Auth::Bearer(token) => {
+                    let _ = write!(url, "?token={}", enc(token));
+                }
+                // The browser sends the cookie with the handshake.
+                Auth::None | Auth::Cookie => {}
             }
-            Auth::Bearer(token) => {
-                let _ = write!(url, "?token={}", enc(token));
-            }
-            // The browser sends the cookie with the handshake.
-            Auth::Cookie => {}
+            connect_ws(&url).await
         }
-        connect_ws(&url).await
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            connect_ws(&url, &self.auth).await
+        }
     }
 }
 
@@ -785,12 +823,27 @@ fn parse_event(text: &str) -> Result<ServerEvent> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-async fn connect_ws(url: &str) -> Result<EventStream> {
+async fn connect_ws(url: &str, auth: &Auth) -> Result<EventStream> {
     use futures_util::SinkExt as _;
     use tokio::time::timeout;
     use tokio_tungstenite::tungstenite::Message;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 
-    let (socket, _) = timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(url))
+    let mut request = url
+        .into_client_request()
+        .map_err(|e| Error::Transport(e.to_string()))?;
+    let credential = match auth {
+        Auth::ApiKey(key) => Some(("x-api-key", key.clone())),
+        Auth::Bearer(token) => Some(("authorization", format!("Bearer {token}"))),
+        Auth::None | Auth::Cookie => None,
+    };
+    if let Some((name, value)) = credential {
+        let value = value.parse().map_err(|_| {
+            Error::Transport("the credential is not a valid header value".to_owned())
+        })?;
+        request.headers_mut().insert(name, value);
+    }
+    let (socket, _) = timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(request))
         .await
         .map_err(|_| Error::Transport("the connection timed out".to_owned()))?
         .map_err(|e| Error::Transport(e.to_string()))?;

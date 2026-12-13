@@ -28,15 +28,17 @@ web-time = "1"
 orf-core.workspace = true
 # The pipeline the local engine runs: wants, ranking, verifying, tagging, importing.
 orf-automation.workspace = true
+# The scripts the local engine runs.
+orf-script.workspace = true
 gpui_platform.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros"] }
 dirs.workspace = true
 i18n-embed = { workspace = true, features = ["desktop-requester"] }
 
 # The desktop's look from the Settings portal (colour scheme, palette, text scale, fonts). The
-# same ashpd and features gpui-ce's Linux platform already builds, so nothing new compiles.
+# ashpd 0.14 (zbus 6, which notify-rust already builds); gpui-ce's Linux platform still uses 0.13.
 [target.'cfg(target_os = "linux")'.dependencies]
-ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings"] }
+ashpd = { version = "0.14", default-features = false, features = ["async-io", "settings"] }
 
 # The browser: the entry (`run_web`), `tracing` to the console, timers and the page's storage.
 # The page runs everything on its one thread.
@@ -50,7 +52,7 @@ js-sys = "0.3"
 web-sys = { version = "0.3", features = [
     "Window", "Document", "HtmlCanvasElement", "Element", "Navigator", "Location", "Storage",
 ] }
-gloo-timers = { version = "0.3", features = ["futures"] }
+gloo-timers = { version = "0.4", features = ["futures"] }
 tracing-web = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std", "fmt", "tracing-log"] }
 i18n-embed = { workspace = true, features = ["web-sys-requester"] }

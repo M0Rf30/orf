@@ -49,6 +49,11 @@ pub struct NatSettings {
     /// The service to ask: a plain `http://` URL with `{port}` where the port goes. It must
     /// answer with `<port>/tcp open` or `<port>/tcp closed`, as Nicotine+'s does.
     pub port_check_url: String,
+    /// Take distributed children: peers (firewalled ones included, reached through the
+    /// server) that hang from us in the distributed search network, so searches are relayed
+    /// to them. The client only takes them while it has a parent of its own, and tells the
+    /// server whether it has room (`AcceptChildren`). Nicotine+ always does this.
+    pub accept_children: bool,
 }
 
 impl Default for NatSettings {
@@ -58,6 +63,7 @@ impl Default for NatSettings {
             nat_pmp: true,
             port_check: false,
             port_check_url: "http://www.slsknet.org/porttest.php?port={port}".to_owned(),
+            accept_children: true,
         }
     }
 }

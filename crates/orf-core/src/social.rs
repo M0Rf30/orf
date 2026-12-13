@@ -136,6 +136,34 @@ impl Engine {
         .await;
         Ok(collect(&client, mine, global))
     }
+
+    /// Asks the server for the items related to `item` and the users who like it.
+    pub async fn item_insight(&self, item: &str, timeout: Duration) -> Result<ItemInsight> {
+        let client = self.client()?;
+        client.request_item_recommendations(item)?;
+        client.request_item_similar_users(item)?;
+        let recommendations = wait_for(timeout, || {
+            Some(client.item_recommendations(item)).filter(|found| !found.is_empty())
+        })
+        .await
+        .unwrap_or_default();
+        let users = wait_for(Duration::from_millis(500), || {
+            Some(client.item_similar_users(item)).filter(|found| !found.is_empty())
+        })
+        .await
+        .unwrap_or_default();
+        Ok(ItemInsight {
+            recommendations,
+            users,
+        })
+    }
+}
+
+/// What the server knows about one item: related items and the users who like it.
+#[derive(Debug, Clone, Default)]
+pub struct ItemInsight {
+    pub recommendations: Vec<Recommendation>,
+    pub users: Vec<String>,
 }
 
 type Pair = (Vec<Recommendation>, Vec<Recommendation>);

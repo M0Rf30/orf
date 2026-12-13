@@ -111,6 +111,13 @@ async fn outer(State(daemon): State<Arc<Daemon>>, mut request: Request, next: Ne
         }
         None => return response,
     }
+    // What a page of another origin may read of the answer, for playback and paging.
+    headers.insert(
+        header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        HeaderValue::from_static(
+            "content-range, accept-ranges, content-length, retry-after, x-orf-progressive, x-total-count",
+        ),
+    );
     if preflight {
         headers.insert(
             header::ACCESS_CONTROL_ALLOW_METHODS,
@@ -136,7 +143,8 @@ pub fn app(daemon: &Arc<Daemon>) -> Router {
         .nest("/api/orf/v1", native::router(daemon))
         .nest("/api/v0", slskd::router(daemon))
         .nest("/rest", subsonic::router(daemon))
-        .merge(stream::router(daemon));
+        .merge(stream::router(daemon))
+        .merge(crate::relay::hub_routes(daemon));
     let metrics_settings = &daemon.settings.metrics;
     if metrics_settings.enabled {
         let url = if metrics_settings.url.starts_with('/') {
@@ -181,6 +189,6 @@ pub async fn serve(daemon: Arc<Daemon>) -> std::io::Result<()> {
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(async move { stop.stop.notified().await })
+    .with_graceful_shutdown(async move { stop.stopped().await })
     .await
 }

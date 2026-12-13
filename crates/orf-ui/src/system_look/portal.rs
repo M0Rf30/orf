@@ -10,7 +10,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use ashpd::desktop::settings::Settings;
-use ashpd::zbus::zvariant::{OwnedValue, Value};
+use ashpd::zbus::wire::{OwnedVariant, Variant};
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::App;
@@ -56,18 +56,18 @@ impl Ready {
 }
 
 /// A value of the portal as an [`Item`]; the portal may wrap it in one more variant.
-fn item(value: &OwnedValue) -> Option<Item> {
-    let value: &Value = value;
+fn item(value: &OwnedVariant) -> Option<Item> {
+    let value: &Variant = value;
     let value = match value {
-        Value::Value(inner) => inner,
+        Variant::Variant(inner) => inner,
         other => other,
     };
     match value {
-        Value::Str(text) => Some(Item::Str(text.to_string())),
-        Value::U32(number) => Some(Item::U32(*number)),
-        Value::F64(number) => Some(Item::F64(*number)),
-        Value::Structure(fields) => match fields.fields() {
-            [Value::F64(r), Value::F64(g), Value::F64(b)] => Some(Item::Rgb(*r, *g, *b)),
+        Variant::Str(text) => Some(Item::Str(text.to_string())),
+        Variant::U32(number) => Some(Item::U32(*number)),
+        Variant::F64(number) => Some(Item::F64(*number)),
+        Variant::Structure(fields) => match fields.fields() {
+            [Variant::F64(r), Variant::F64(g), Variant::F64(b)] => Some(Item::Rgb(*r, *g, *b)),
             _ => None,
         },
         _ => None,

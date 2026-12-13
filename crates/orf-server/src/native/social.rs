@@ -10,8 +10,8 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use orf_api::v1::{
-    AddInterest, AddWish, InterestsInfo, PortCheck, RecommendationsInfo, ScoredItem, SimilarUser,
-    WishInfo, WishPatch,
+    AddInterest, AddWish, InterestsInfo, ItemRelatedInfo, PortCheck, RecommendationsInfo,
+    ScoredItem, SimilarUser, WishInfo, WishPatch,
 };
 use orf_core::Recommendation;
 use orf_core::store::WishlistEntry;
@@ -151,6 +151,7 @@ pub async fn recommendations(
         .await?;
     Ok(Json(RecommendationsInfo {
         recommended: scored(found.recommended),
+        unrecommended: scored(found.unrecommended),
         global: scored(found.global),
         similar_users: found
             .similar_users
@@ -160,6 +161,21 @@ pub async fn recommendations(
                 weight: user.weight,
             })
             .collect(),
+    }))
+}
+
+pub async fn item_related(
+    State(daemon): State<Arc<Daemon>>,
+    Path(item): Path<String>,
+) -> NativeResult<Json<ItemRelatedInfo>> {
+    let found = daemon
+        .engine
+        .item_insight(&item, RECOMMENDATIONS_TIMEOUT)
+        .await?;
+    Ok(Json(ItemRelatedInfo {
+        item,
+        recommendations: scored(found.recommendations),
+        users: found.users,
     }))
 }
 

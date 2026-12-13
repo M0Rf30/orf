@@ -466,7 +466,7 @@ fn the_watcher_picks_up_new_and_deleted_files() {
 }
 
 #[test]
-fn watching_a_missing_root_fails_with_its_path() {
+fn watching_a_missing_root_is_skipped() {
     let fx = fixture(&ShareSettings::default());
     let dir = fx.dir.path().join("m");
     put(&dir, "a.mp3", 1);
@@ -474,10 +474,7 @@ fn watching_a_missing_root_fails_with_its_path() {
         .set_roots(&[root(&dir, "M", PermissionLevel::Public)])
         .unwrap();
     fs::remove_dir_all(&dir).unwrap();
-    assert!(matches!(
-        fx.shares.watch(Duration::from_millis(10), || {}),
-        Err(ShareError::Watch { path, .. }) if path == dir
-    ));
+    assert!(fx.shares.watch(Duration::from_millis(10), || {}).is_ok());
 }
 
 #[test]
@@ -510,4 +507,68 @@ fn roots_can_swap_names_and_be_replaced_by_a_namesake() {
         .set_roots(&[root(&b, "Two", PermissionLevel::Public)])
         .unwrap();
     assert_eq!(f.shares.roots().len(), 1);
+}
+
+fn remote(path: &str) -> crate::relay::RemoteFile {
+    crate::relay::RemoteFile {
+        virtual_path: path.to_owned(),
+        size: 7,
+        attributes: FileAttributes::default(),
+    }
+}
+
+#[test]
+fn an_agents_files_are_searched_beside_ours_and_survive_a_reload() {
+    let fx = fixture(&ShareSettings::default());
+    let music = fx.dir.path().join("music");
+    put(&music, "local song.mp3", 5);
+    fx.shares
+        .set_roots(&[root(&music, "Local", PermissionLevel::Public)])
+        .unwrap();
+    fx.shares.rescan();
+
+    let update = fx.shares.replace_host(
+        "pi",
+        &[
+            remote("Remote\\far away song.mp3"),
+            // An agent may not take a folder name a local root has, nor use a path that is none.
+            remote("Local\\imposter song.mp3"),
+            remote("no-folder.mp3"),
+        ],
+    );
+    assert_eq!((update.shared, update.skipped), (1, 2));
+    assert_eq!(fx.shares.search("song", "anyone", 10).len(), 2);
+    let resolved = fx
+        .shares
+        .resolve("anyone", "remote\\FAR AWAY SONG.mp3")
+        .unwrap();
+    assert!(resolved.real_path.starts_with(fx.shares.spool_dir()));
+    assert_eq!(fx.shares.hosts(), [("pi".to_owned(), 1)]);
+
+    // What the store knows is rebuilt; the agents' files are not in it.
+    fx.shares.reload().unwrap();
+    assert_eq!(fx.shares.file_count(), 2);
+    // A second agent cannot take a path the first has.
+    let second = fx
+        .shares
+        .replace_host("other", &[remote("Remote\\far away song.mp3")]);
+    assert_eq!((second.shared, second.skipped), (0, 1));
+
+    let exported: Vec<_> = fx
+        .shares
+        .export_public()
+        .into_iter()
+        .map(|file| file.virtual_path)
+        .collect();
+    assert_eq!(exported, ["Local\\local song.mp3"]);
+    assert!(
+        fx.shares
+            .resolve_public("Remote\\far away song.mp3")
+            .is_none()
+    );
+    assert!(fx.shares.resolve_public("Local\\local song.mp3").is_some());
+
+    fx.shares.remove_host("pi");
+    assert_eq!(fx.shares.file_count(), 1);
+    assert!(fx.shares.hosts().is_empty());
 }

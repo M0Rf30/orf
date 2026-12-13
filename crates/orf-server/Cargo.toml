@@ -11,25 +11,29 @@ repository.workspace = true
 orf-api.workspace = true
 orf-automation.workspace = true
 orf-core.workspace = true
+orf-script.workspace = true
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "ws", "matched-path", "original-uri"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "net", "process", "fs", "signal"] }
-futures-util = { version = "0.3", default-features = false, features = ["std"] }
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
 serde.workspace = true
 serde_json.workspace = true
 yaml_serde.workspace = true
 toml.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-base64 = "0.22"
-hmac = "0.12"
-sha2 = "0.10"
-sha1 = "0.10"
+base64 = "0.23"
+hmac = "0.13"
+sha2 = "0.11"
+sha1 = "0.11"
 subtle = "2"
 ipnet = "2"
 uuid = { version = "1", features = ["v4"] }
-reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
-getrandom = "0.3"
-md-5 = "0.10"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "stream"] }
+# The relay agent's WebSocket to its controller, and the TLS config for `ignore_certificate_errors`.
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
+getrandom = "0.4"
+md-5 = "0.11"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry"] }
 # The web UI, packed by build.rs, and its brotli decoder for clients that do not take `br`.
 rust-embed = { workspace = true, features = ["interpolate-folder-path"] }

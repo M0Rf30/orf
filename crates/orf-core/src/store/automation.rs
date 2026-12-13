@@ -172,9 +172,36 @@ fn path_text(path: Option<&PathBuf>) -> Option<String> {
 }
 
 impl Store {
-    /// Adds a want; `None` when one of that kind and target is there already.
+    /// Adds a want the user asked for; `None` when one of that kind and target is there
+    /// already. Asking for a want the user once removed from a feed lifts the removal.
     pub fn add_want(&self, want: &NewWant) -> StoreResult<Option<i64>> {
         let conn = self.lock();
+        conn.execute(
+            "DELETE FROM dismissed_wants WHERE kind = ?1 AND target = ?2",
+            rusqlite::params![want.kind.as_str(), want.target],
+        )?;
+        Self::insert_want(&conn, want)
+    }
+
+    /// Adds a want a followed artist or user brought; `None` when it is there already or the
+    /// user removed it from the feed before.
+    pub fn add_feed_want(&self, want: &NewWant) -> StoreResult<Option<i64>> {
+        let conn = self.lock();
+        let dismissed = conn
+            .query_row(
+                "SELECT 1 FROM dismissed_wants WHERE kind = ?1 AND target = ?2",
+                rusqlite::params![want.kind.as_str(), want.target],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        if dismissed {
+            return Ok(None);
+        }
+        Self::insert_want(&conn, want)
+    }
+
+    fn insert_want(conn: &rusqlite::Connection, want: &NewWant) -> StoreResult<Option<i64>> {
         let added = conn.execute(
             "INSERT OR IGNORE INTO wants (kind, target, title, artist, date, parent_id, added_at) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -264,12 +291,16 @@ impl Store {
     }
 
     /// Removes a want with its jobs and their candidates. Release wants a followed artist added
-    /// stay, without a parent.
+    /// stay, without a parent. A want a feed added is remembered as removed, so the feed does
+    /// not add it again.
     pub fn remove_want(&self, id: i64) -> StoreResult<bool> {
-        Ok(self
-            .lock()
-            .execute("DELETE FROM wants WHERE id = ?1", [id])?
-            > 0)
+        let conn = self.lock();
+        conn.execute(
+            "INSERT OR IGNORE INTO dismissed_wants (kind, target) \
+             SELECT kind, target FROM wants WHERE id = ?1 AND parent_id IS NOT NULL",
+            [id],
+        )?;
+        Ok(conn.execute("DELETE FROM wants WHERE id = ?1", [id])? > 0)
     }
 
     /// Starts a job for `want_id`, queued.
@@ -358,6 +389,18 @@ impl Store {
             .lock()
             .execute("DELETE FROM automation_jobs WHERE id = ?1", [id])?
             > 0)
+    }
+
+    /// Deletes the finished jobs that ended before `before`, except the latest job of each
+    /// want (it tells when a failed want is due another try). Returns how many went.
+    pub fn prune_jobs(&self, before: i64) -> StoreResult<usize> {
+        Ok(self.lock().execute(
+            "DELETE FROM automation_jobs \
+             WHERE stage IN ('done', 'failed', 'cancelled') \
+               AND COALESCE(finished_at, updated_at) < ?1 \
+               AND id NOT IN (SELECT MAX(id) FROM automation_jobs GROUP BY want_id)",
+            [before],
+        )?)
     }
 
     /// Replaces a job's candidates.
@@ -484,6 +527,22 @@ mod tests {
     }
 
     #[test]
+    fn a_feed_does_not_re_add_a_want_the_user_removed() {
+        let store = Store::open_in_memory().unwrap();
+        let feed = store
+            .add_want(&new_want(WantKind::Artist, "artist"))
+            .unwrap()
+            .unwrap();
+        let mut child = new_want(WantKind::Release, "album");
+        child.parent_id = Some(feed);
+        let id = store.add_feed_want(&child).unwrap().unwrap();
+        assert!(store.remove_want(id).unwrap());
+        assert_eq!(store.add_feed_want(&child).unwrap(), None);
+        // Asking for it by hand lifts the removal.
+        assert!(store.add_want(&child).unwrap().is_some());
+    }
+
+    #[test]
     fn wants_are_unique_per_kind_and_target() {
         let store = Store::open_in_memory().unwrap();
         let id = store
@@ -512,6 +571,37 @@ mod tests {
         assert!(!want.enabled);
         assert_eq!(want.fulfilled_at, Some(20));
         assert_eq!(store.wants().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn old_finished_jobs_go_but_the_latest_of_a_want_and_active_ones_stay() {
+        let store = Store::open_in_memory().unwrap();
+        let one = store
+            .add_want(&new_want(WantKind::Release, "one"))
+            .unwrap()
+            .unwrap();
+        let two = store
+            .add_want(&new_want(WantKind::Release, "two"))
+            .unwrap()
+            .unwrap();
+        let finish = |want: i64, stage: JobStage, at: i64| {
+            let id = store.insert_job(want, at).unwrap();
+            let mut job = store.job(id).unwrap().unwrap();
+            job.stage = stage;
+            job.finished_at = stage.is_final().then_some(at);
+            job.updated_at = at;
+            store.save_job(&job).unwrap();
+            id
+        };
+        let old_failed = finish(one, JobStage::Failed, 100);
+        let latest_of_one = finish(one, JobStage::Failed, 200);
+        let old_done = finish(two, JobStage::Done, 100);
+        let running = finish(two, JobStage::Downloading, 150);
+        assert_eq!(store.prune_jobs(1_000).unwrap(), 2);
+        assert!(store.job(old_failed).unwrap().is_none());
+        assert!(store.job(old_done).unwrap().is_none());
+        assert!(store.job(latest_of_one).unwrap().is_some());
+        assert!(store.job(running).unwrap().is_some());
     }
 
     #[test]

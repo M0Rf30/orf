@@ -14,6 +14,7 @@
 //!   files.
 
 mod access;
+mod hosts;
 mod incoming;
 mod scan;
 mod table;
@@ -22,6 +23,7 @@ pub mod words;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, RwLock};
 
 use serde::{Deserialize, Serialize};
@@ -30,6 +32,7 @@ use soulseek_rs::{ResolvedFile, SharedFileHit, SharesListing};
 use incoming::IncomingSearches;
 
 pub use access::{AccessLevels, BuddyAccess};
+pub use hosts::{HostUpdate, RemoteLocation};
 pub use scan::{AttributeProbe, ScanFilters, ScanReport, TagcoreProbe};
 pub use table::{ShareTable, TableFile};
 pub use watcher::ShareWatcher;
@@ -151,8 +154,14 @@ pub struct Shares {
     incoming: IncomingSearches,
     roots: RwLock<Vec<ShareRootRow>>,
     table: RwLock<ShareTable>,
+    /// The files of relay agents, which sit in the table beside our own.
+    remote: RwLock<hosts::Remote>,
+    /// Counts the changes to the table, so a watcher of it can tell that something changed.
+    revision: AtomicU64,
     /// One scan at a time.
     scanning: Mutex<()>,
+    /// Called after the roots changed, so a watcher can cover the new ones.
+    roots_changed: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
 }
 
 impl std::fmt::Debug for Shares {
@@ -179,7 +188,10 @@ impl Shares {
             incoming: IncomingSearches::default(),
             roots: RwLock::new(Vec::new()),
             table: RwLock::new(ShareTable::new()),
+            remote: RwLock::new(hosts::Remote::default()),
+            revision: AtomicU64::new(0),
             scanning: Mutex::new(()),
+            roots_changed: Mutex::new(None),
         };
         shares.reload()?;
         Ok(shares)
@@ -194,6 +206,19 @@ impl Shares {
     /// Makes the roots the given ones: adds new ones, renames or re-levels known ones (by path)
     /// and removes the rest, with their files. Does not scan.
     pub fn set_roots(&self, wanted: &[ShareRootConfig]) -> Result<(), ShareError> {
+        self.replace_roots(wanted)?;
+        if let Some(hook) = lock(&self.roots_changed).as_ref() {
+            hook();
+        }
+        Ok(())
+    }
+
+    /// Calls `hook` after every [`Shares::set_roots`], replacing an earlier hook.
+    pub fn on_roots_changed(&self, hook: impl Fn() + Send + Sync + 'static) {
+        *lock(&self.roots_changed) = Some(Box::new(hook));
+    }
+
+    fn replace_roots(&self, wanted: &[ShareRootConfig]) -> Result<(), ShareError> {
         let _scan = lock(&self.scanning);
         let mut names: HashSet<String> = HashSet::new();
         let mut rows = Vec::with_capacity(wanted.len());
@@ -225,8 +250,13 @@ impl Shares {
                 table.insert(table_file(root, &row));
             }
         }
+        // The agents' files are not in the store: they are carried over.
+        let mut remote = write(&self.remote);
+        remote.carry_over(&read(&self.table), &mut table);
         *write(&self.table) = table;
         *write(&self.roots) = roots;
+        drop(remote);
+        self.touch();
         Ok(())
     }
 
@@ -281,12 +311,14 @@ impl Shares {
             .map(|rel| virtual_path(&root.name, rel))
             .collect();
         table.remove_paths(virtual_paths.iter().map(String::as_str));
+        drop(table);
+        self.touch();
         Ok(outcome.report)
     }
 
     /// Rescans a root whenever something below it changes, after `debounce` of quiet, then calls
     /// `on_rescan` (once for the roots of one burst of changes). The watch covers the roots as
-    /// they are now; call again after [`Shares::set_roots`].
+    /// they are now; [`Shares::set_roots`] does not move it (see [`Shares::on_roots_changed`]).
     pub fn watch(
         self: &Arc<Self>,
         debounce: std::time::Duration,

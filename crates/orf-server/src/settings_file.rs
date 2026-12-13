@@ -151,8 +151,11 @@ pub fn merge(table: &mut Table, patch: &Json) -> Result<(), String> {
 /// What the API shows in place of a secret, and accepts back as "keep the stored one".
 pub const REDACTED: &str = "*****";
 
-/// Replaces the secrets of `[automation]` in the settings the API shows: the AcoustID key and
-/// the passwords of the servers it tells about an import. Unset ones stay as they are, so a
+/// The keys of `[automation]` that hold a secret of their own.
+const SECRET_KEYS: [&str; 2] = ["acoustid_key", "lastfm_api_key"];
+
+/// Replaces the secrets of `[automation]` in the settings the API shows: the AcoustID and
+/// Last.fm keys and the passwords of the servers it tells about an import. Unset ones stay as they are, so a
 /// client can tell that nothing is stored.
 pub fn redact_automation(settings: &mut Json) {
     let Some(automation) = settings.get_mut("automation") else {
@@ -166,7 +169,9 @@ pub fn redact_automation(settings: &mut Json) {
             *value = Json::String(REDACTED.to_owned());
         }
     };
-    hide(automation.get_mut("acoustid_key"));
+    for key in SECRET_KEYS {
+        hide(automation.get_mut(key));
+    }
     for list in ["mpd", "opensubsonic"] {
         if let Some(Json::Array(targets)) = automation.get_mut(list) {
             for target in targets {
@@ -191,11 +196,13 @@ pub fn restore_automation_secrets(patch: &mut Json, table: &Table) {
             .and_then(Value::as_str)
             .map(str::to_owned)
     };
-    if is_placeholder(automation.get("acoustid_key")) {
-        match known(stored, "acoustid_key") {
-            Some(key) => automation.insert("acoustid_key".to_owned(), Json::String(key)),
-            None => automation.remove("acoustid_key"),
-        };
+    for name in SECRET_KEYS {
+        if is_placeholder(automation.get(name)) {
+            match known(stored, name) {
+                Some(key) => automation.insert(name.to_owned(), Json::String(key)),
+                None => automation.remove(name),
+            };
+        }
     }
     for (list, identity) in [
         ("mpd", &["address"][..]),
@@ -277,15 +284,17 @@ mod tests {
     fn automation_secrets_are_hidden_and_come_back_from_the_file() {
         let mut shown = json!({"automation": {
             "acoustid_key": "k3y",
+            "lastfm_api_key": "lf",
             "mpd": [{"address": "a:6600", "password": "pw"}, {"address": "b:6600", "password": null}],
             "opensubsonic": [{"url": "http://n", "username": "u", "password": "pw2"}]
         }});
         redact_automation(&mut shown);
         assert_eq!(shown["automation"]["acoustid_key"], REDACTED);
+        assert_eq!(shown["automation"]["lastfm_api_key"], REDACTED);
         assert_eq!(shown["automation"]["mpd"][0]["password"], REDACTED);
         assert_eq!(shown["automation"]["mpd"][1]["password"], Json::Null);
         assert_eq!(shown["automation"]["opensubsonic"][0]["password"], REDACTED);
-        let file: Table = "[automation]\nacoustid_key = \"k3y\"\n[[automation.mpd]]\naddress = \"a:6600\"\npassword = \"pw\"\n[[automation.opensubsonic]]\nurl = \"http://n\"\nusername = \"u\"\npassword = \"pw2\"\n"
+        let file: Table = "[automation]\nacoustid_key = \"k3y\"\nlastfm_api_key = \"lf\"\n[[automation.mpd]]\naddress = \"a:6600\"\npassword = \"pw\"\n[[automation.opensubsonic]]\nurl = \"http://n\"\nusername = \"u\"\npassword = \"pw2\"\n"
             .parse()
             .unwrap();
         // The client sends back what it saw, with a new server whose placeholder has no stored
@@ -296,6 +305,7 @@ mod tests {
             .push(json!({"address": "c:6600", "password": REDACTED}));
         restore_automation_secrets(&mut shown, &file);
         assert_eq!(shown["automation"]["acoustid_key"], "k3y");
+        assert_eq!(shown["automation"]["lastfm_api_key"], "lf");
         assert_eq!(shown["automation"]["mpd"][0]["password"], "pw");
         assert!(shown["automation"]["mpd"][2].get("password").is_none());
         assert_eq!(shown["automation"]["opensubsonic"][0]["password"], "pw2");

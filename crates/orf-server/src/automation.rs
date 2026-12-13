@@ -214,13 +214,28 @@ impl Announced {
                     .await;
                 match job.stage {
                     JobStage::Done => {
+                        daemon.scripts.dispatch(orf_script::Event::new(
+                            orf_script::EventKind::AutomationJobCompleted,
+                            fields.clone(),
+                        ));
                         daemon.bus.raise("AutomationJobCompleted", fields).await;
                     }
                     JobStage::Failed => {
+                        daemon.scripts.dispatch(orf_script::Event::new(
+                            orf_script::EventKind::AutomationJobFailed,
+                            fields.clone(),
+                        ));
                         daemon.bus.raise("AutomationJobFailed", fields).await;
+                    }
+                    JobStage::Cancelled => {
+                        daemon.bus.raise("AutomationJobCancelled", fields).await;
                     }
                     _ => {}
                 }
+            }
+            Event::JobRemoved(id) => {
+                self.stages.remove(&id);
+                daemon.publish(ServerEvent::AutomationJobRemoved { id });
             }
             Event::Candidates { job_id, candidates } => {
                 daemon.publish(ServerEvent::AutomationCandidates {

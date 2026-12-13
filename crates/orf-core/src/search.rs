@@ -120,7 +120,9 @@ fn run(
         wishlist,
     } = request;
     // Results of an earlier search for the same words are not this one's.
-    let _ = client.forget_search(query);
+    if !shared.routes.query_shared(id, query) {
+        let _ = client.forget_search(query);
+    }
     shared.emit(EngineEvent::SearchStarted {
         id,
         query: query.to_owned(),
@@ -151,6 +153,9 @@ fn run(
     if let Some(error) = failure {
         let _ = tx.send(Err(error));
     }
-    let _ = client.forget_search(query);
+    // The library keeps its results by query text: another live search for it still needs them.
+    if !shared.routes.query_shared(id, query) {
+        let _ = client.forget_search(query);
+    }
     shared.emit(EngineEvent::SearchFinished { id, responses });
 }

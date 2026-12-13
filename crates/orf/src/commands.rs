@@ -210,7 +210,7 @@ fn print_event(event: &EngineEvent, json: bool) {
                 Running { .. } => return,
                 Completed => "done".to_owned(),
                 Cancelled => "cancelled".to_owned(),
-                Failed { reason } => format!("failed: {reason}"),
+                Failed { reason } => format!("failed: {}", flat(reason)),
             };
             eprintln!(
                 "upload to {}: {} {what}",
@@ -221,7 +221,7 @@ fn print_event(event: &EngineEvent, json: bool) {
         EngineEvent::PrivateMessage { user, text, .. } => {
             eprintln!("message from {}: {}", flat(user), flat(text));
         }
-        EngineEvent::Disconnected { reason } => eprintln!("disconnected: {reason}"),
+        EngineEvent::Disconnected { reason } => eprintln!("disconnected: {}", flat(reason)),
         EngineEvent::Connected { username } => eprintln!("connected as {username}"),
         _ => {}
     }
@@ -255,9 +255,10 @@ fn hit_line(hit: &SearchHit) -> String {
     )
 }
 
-/// Peers choose these strings; a tab or newline in one would break the columns.
+/// Peers choose these strings; a tab or newline in one would break the columns, and an escape
+/// sequence would reach the terminal. Every control character becomes a space.
 pub fn flat(text: &str) -> String {
-    text.replace(['\t', '\n', '\r'], " ")
+    text.replace(char::is_control, " ")
 }
 
 pub fn print_json<T: serde::Serialize>(value: &T) {
@@ -316,10 +317,12 @@ impl Progress {
             TransferState::Paused { bytes, total } => {
                 Some(format!("paused at {bytes}/{total} bytes"))
             }
-            TransferState::Completed { .. } => Some(format!("done: {}", update.path)),
+            TransferState::Completed { .. } => Some(format!("done: {}", flat(&update.path))),
             TransferState::Failed { reason } => Some(format!(
                 "failed: {}",
-                reason.as_deref().unwrap_or("no reason given")
+                reason
+                    .as_deref()
+                    .map_or_else(|| "no reason given".to_owned(), flat)
             )),
             TransferState::Cancelled => Some("cancelled".to_owned()),
             TransferState::TimedOut => Some("timed out".to_owned()),

@@ -6,6 +6,7 @@
 use crate::theme::px;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, Styled, div};
+use orf_api::naming::NAMING_PRESETS;
 
 use super::prefs::{field, note, section_title, split};
 use crate::app::{OrfApp, act_on_index};
@@ -30,10 +31,17 @@ pub struct AutomationForm {
     max_candidates: InputField,
     stall_minutes: InputField,
     retry_hours: InputField,
+    search_interval: InputField,
+    search_timeout: InputField,
     acoustid: SecretField,
     musicbrainz_url: InputField,
     artist_hours: InputField,
     release_types: InputField,
+    loved_hours: InputField,
+    loved_limit: InputField,
+    listenbrainz_url: InputField,
+    lastfm_url: InputField,
+    lastfm_key: SecretField,
     mpd: Vec<MpdRow>,
     subsonic: Vec<SubsonicRow>,
 }
@@ -116,10 +124,17 @@ impl AutomationForm {
             max_candidates: InputField::new(cx),
             stall_minutes: InputField::new(cx),
             retry_hours: InputField::new(cx),
+            search_interval: InputField::new(cx),
+            search_timeout: InputField::new(cx),
             acoustid: SecretField::new(cx),
             musicbrainz_url: InputField::new(cx),
             artist_hours: InputField::new(cx),
             release_types: InputField::new(cx),
+            loved_hours: InputField::new(cx),
+            loved_limit: InputField::new(cx),
+            listenbrainz_url: InputField::new(cx),
+            lastfm_url: InputField::new(cx),
+            lastfm_key: SecretField::new(cx),
             mpd: Vec::new(),
             subsonic: Vec::new(),
         }
@@ -143,12 +158,22 @@ impl AutomationForm {
         self.stall_minutes
             .set_text(&a.stall_minutes.to_string(), cx);
         self.retry_hours.set_text(&a.retry_hours.to_string(), cx);
+        self.search_interval
+            .set_text(&a.search_interval_secs.to_string(), cx);
+        self.search_timeout
+            .set_text(&a.search_timeout_secs.to_string(), cx);
         self.acoustid.set_text(&a.acoustid_key, cx);
         self.musicbrainz_url.set_text(&a.musicbrainz_url, cx);
         self.artist_hours
             .set_text(&a.artist_check_hours.to_string(), cx);
         self.release_types
             .set_text(&a.artist_release_types.join(", "), cx);
+        self.loved_hours
+            .set_text(&a.loved_check_hours.to_string(), cx);
+        self.loved_limit.set_text(&a.loved_limit.to_string(), cx);
+        self.listenbrainz_url.set_text(&a.listenbrainz_url, cx);
+        self.lastfm_url.set_text(&a.lastfm_url, cx);
+        self.lastfm_key.set_text(&a.lastfm_api_key, cx);
         self.mpd = a.mpd.iter().map(|t| MpdRow::new(t, cx)).collect();
         self.subsonic = a
             .opensubsonic
@@ -157,8 +182,8 @@ impl AutomationForm {
             .collect();
     }
 
-    /// The settings the form describes; `base` holds what it has no field for (the switches,
-    /// the conflict rule and the search pacing).
+    /// The settings the form describes; `base` holds what it has no field for (the switches and
+    /// the conflict rule).
     pub fn collect(&self, base: &AutomationPrefs, cx: &gpui::App) -> AutomationPrefs {
         let mut a = base.clone();
         let number = |f: &InputField, keep: u64| f.text(cx).trim().parse::<u64>().unwrap_or(keep);
@@ -179,6 +204,8 @@ impl AutomationForm {
         a.max_candidates = small(&self.max_candidates, a.max_candidates);
         a.stall_minutes = number(&self.stall_minutes, a.stall_minutes);
         a.retry_hours = number(&self.retry_hours, a.retry_hours);
+        a.search_interval_secs = number(&self.search_interval, a.search_interval_secs);
+        a.search_timeout_secs = number(&self.search_timeout, a.search_timeout_secs);
         a.acoustid_key = self.acoustid.text().trim().to_owned();
         a.musicbrainz_url = self.musicbrainz_url.text(cx).trim().to_owned();
         a.artist_check_hours = number(&self.artist_hours, a.artist_check_hours);
@@ -186,6 +213,11 @@ impl AutomationForm {
             .into_iter()
             .map(|kind| kind.to_lowercase())
             .collect();
+        a.loved_check_hours = number(&self.loved_hours, a.loved_check_hours);
+        a.loved_limit = small(&self.loved_limit, a.loved_limit);
+        a.listenbrainz_url = self.listenbrainz_url.text(cx).trim().to_owned();
+        a.lastfm_url = self.lastfm_url.text(cx).trim().to_owned();
+        a.lastfm_api_key = self.lastfm_key.text().trim().to_owned();
         a.mpd = self.mpd.iter().map(|row| row.collect(cx)).collect();
         a.opensubsonic = self.subsonic.iter().map(|row| row.collect(cx)).collect();
         a
@@ -243,6 +275,20 @@ impl OrfApp {
             cx.notify();
         }));
 
+        let presets =
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(6.0))
+                .children(NAMING_PRESETS.iter().enumerate().map(|(index, preset)| {
+                    Button::new(("auto-naming-preset", index), preset.name)
+                        .small()
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.prefs_view.automation.naming.set_text(preset.script, cx);
+                            cx.notify();
+                        }))
+                }));
+
         let enabled = div()
             .flex()
             .items_center()
@@ -285,6 +331,12 @@ impl OrfApp {
                 t!("auto-naming"),
                 t!("auto-naming-hint"),
                 TextField::new(&form.naming).width(380.0).mono(),
+                t,
+            ))
+            .child(field(
+                t!("auto-naming-presets"),
+                t!("auto-naming-presets-hint"),
+                presets,
                 t,
             ))
             .child(field(
@@ -345,6 +397,18 @@ impl OrfApp {
                 t!("auto-retry-after-hint"),
                 number(&form.retry_hours, t!("auto-unit-hours")),
                 t,
+            ))
+            .child(field(
+                t!("auto-search-interval"),
+                t!("auto-search-interval-hint"),
+                number(&form.search_interval, t!("auto-unit-seconds")),
+                t,
+            ))
+            .child(field(
+                t!("auto-search-timeout"),
+                t!("auto-search-timeout-hint"),
+                number(&form.search_timeout, t!("auto-unit-seconds")),
+                t,
             ));
 
         let checks = div()
@@ -358,6 +422,17 @@ impl OrfApp {
                     "auto-verify",
                     draft.verify_decode,
                     |a| &mut a.verify_decode,
+                    cx,
+                ),
+                t,
+            ))
+            .child(field(
+                t!("auto-spectrum"),
+                t!("auto-spectrum-hint"),
+                self.automation_switch(
+                    "auto-spectrum",
+                    draft.verify_spectrum,
+                    |a| &mut a.verify_spectrum,
                     cx,
                 ),
                 t,
@@ -398,6 +473,45 @@ impl OrfApp {
                 t!("auto-release-types"),
                 t!("auto-release-types-hint"),
                 TextField::new(&form.release_types).width(380.0).mono(),
+                t,
+            ));
+
+        let loved = div()
+            .flex()
+            .flex_col()
+            .child(section_title(t!("auto-loved"), t))
+            .child(note(t!("auto-loved-note"), t))
+            .child(field(
+                t!("auto-loved-hours"),
+                t!("auto-loved-hours-hint"),
+                number(&form.loved_hours, t!("auto-unit-hours")),
+                t,
+            ))
+            .child(field(
+                t!("auto-loved-limit"),
+                t!("auto-loved-limit-hint"),
+                number(&form.loved_limit, String::new()),
+                t,
+            ))
+            .child(field(
+                t!("auto-listenbrainz-url"),
+                t!("auto-service-url-hint"),
+                TextField::new(&form.listenbrainz_url).width(380.0).mono(),
+                t,
+            ))
+            .child(field(
+                t!("auto-lastfm-url"),
+                t!("auto-service-url-hint"),
+                TextField::new(&form.lastfm_url).width(380.0).mono(),
+                t,
+            ))
+            .child(field(
+                t!("auto-lastfm-key"),
+                t!("auto-lastfm-key-hint"),
+                TextField::new(form.lastfm_key.input())
+                    .width(380.0)
+                    .mono()
+                    .leading(Icon::Key),
                 t,
             ));
 
@@ -494,6 +608,7 @@ impl OrfApp {
             .child(search)
             .child(checks)
             .child(artists)
+            .child(loved)
             .child(mpd)
             .child(subsonic)
             .into_any_element()

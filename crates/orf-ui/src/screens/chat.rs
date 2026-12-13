@@ -1017,6 +1017,9 @@ impl OrfApp {
             "unbuddy" | "rem" if !arg.is_empty() => {
                 self.send(Command::RemoveBuddy { user: arg_owned })
             }
+            // A known command without its argument is not chat text.
+            "browse" | "whois" | "w" | "join" | "j" | "ban" | "unban" | "ignore" | "unignore"
+            | "buddy" | "add" | "unbuddy" | "rem" => return true,
             // `/me` and unknown commands go out as typed.
             _ => return false,
         }

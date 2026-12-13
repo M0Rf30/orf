@@ -19,6 +19,7 @@ pub mod error;
 mod event;
 pub mod import;
 pub mod nat;
+pub mod relay;
 mod remote;
 mod search;
 pub mod settings;
@@ -36,7 +37,7 @@ pub use error::{ConfigError, Error, Result};
 pub use event::EngineEvent;
 pub use orf_api as api;
 pub use search::SearchStream;
-pub use social::{Recommendations, UserProfile};
+pub use social::{ItemInsight, Recommendations, UserProfile};
 pub use soulseek_rs::{
     Recommendation, RoomEvent, RoomInfo, SimilarUser, UserInterests, UserPresence, UserStatus,
 };

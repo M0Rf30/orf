@@ -173,7 +173,17 @@ impl Store {
         let raw = statement
             .query_map([to_db(limit as u64)], search)?
             .collect::<Result<Vec<_>, _>>()?;
-        raw.into_iter().map(SearchRecordRaw::into_record).collect()
+        // A row whose scope cannot be read is left out, not allowed to hide the others.
+        Ok(raw
+            .into_iter()
+            .filter_map(|row| match row.into_record() {
+                Ok(record) => Some(record),
+                Err(error) => {
+                    tracing::warn!(%error, "skipping a stored search");
+                    None
+                }
+            })
+            .collect())
     }
 
     /// Adds a response to a search and updates the search's counters. Returns the response id.

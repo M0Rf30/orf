@@ -190,13 +190,67 @@ async fn wants_that_make_no_sense_are_refused() {
         json!({"kind": "release", "target": "not-an-mbid"}),
         json!({"kind": "artist", "target": "12345"}),
         json!({"kind": "query", "target": "   "}),
+        json!({"kind": "listenbrainz", "target": "   "}),
     ] {
         let (status, body) = call(&app, "POST", "/automation/wants", Some(add.clone())).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{add}");
         assert!(body["error"].is_string(), "{add}");
     }
+    // Last.fm cannot be asked without a key; the answer is the service's, not the client's fault.
+    let (status, body) = call(
+        &app,
+        "POST",
+        "/automation/wants",
+        Some(json!({"kind": "lastfm", "target": "someone"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert!(
+        body["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("lastfm_api_key"))
+    );
     let (_, all) = call(&app, "GET", "/automation/wants", None).await;
     assert_eq!(all, json!([]));
+}
+
+#[tokio::test]
+async fn a_job_is_deleted_once_it_is_over_and_not_before() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let daemon = daemon(dir.path()).await;
+    let app = orf_server::server::app(&daemon);
+    let (_, want) = call(
+        &app,
+        "POST",
+        "/automation/wants",
+        Some(json!({"kind": "query", "target": "some song"})),
+    )
+    .await;
+    let want_id = want["id"].as_i64().expect("an id");
+    let (older, latest) = daemon
+        .db(move |store| {
+            let mut ids = Vec::new();
+            for at in [100, 200] {
+                let id = store.insert_job(want_id, at)?;
+                let mut job = store.job(id)?.expect("the job");
+                job.stage = orf_api::v1::JobStage::Failed;
+                store.save_job(&job)?;
+                ids.push(id);
+            }
+            Ok((ids[0], ids[1]))
+        })
+        .await
+        .expect("jobs");
+
+    // The last try of a want that is still wanted stays, or it would start again at once.
+    let (status, body) = call(&app, "DELETE", &format!("/automation/jobs/{latest}"), None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, _) = call(&app, "DELETE", &format!("/automation/jobs/{older}"), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = call(&app, "GET", &format!("/automation/jobs/{older}"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call(&app, "DELETE", &format!("/automation/jobs/{older}"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -204,6 +258,8 @@ async fn jobs_that_do_not_exist_are_not_found() {
     let dir = tempfile::tempdir().expect("a directory");
     let app = orf_server::server::app(&daemon(dir.path()).await);
     let (status, _) = call(&app, "GET", "/automation/jobs/42", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call(&app, "DELETE", "/automation/jobs/42", None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     for action in ["retry", "cancel", "skip"] {
         let (status, _) = call(&app, "POST", &format!("/automation/jobs/42/{action}"), None).await;
@@ -227,6 +283,7 @@ async fn a_musicbrainz_search_needs_something_to_search_for() {
 fn automation_with_secrets() -> AutomationSettings {
     AutomationSettings {
         acoustid_key: "acoustid-secret".to_owned(),
+        lastfm_api_key: "lastfm-secret".to_owned(),
         mpd: vec![MpdTarget {
             address: "mpd.lan:6600".to_owned(),
             password: Some("mpd-secret".to_owned()),
@@ -241,7 +298,7 @@ async fn automation_settings_are_shown_without_secrets_and_keep_them_when_sent_b
     let dir = tempfile::tempdir().expect("a directory");
     std::fs::write(
         dir.path().join("orf.toml"),
-        "[automation]\nacoustid_key = \"acoustid-secret\"\n\n[[automation.mpd]]\naddress = \"mpd.lan:6600\"\npassword = \"mpd-secret\"\n",
+        "[automation]\nacoustid_key = \"acoustid-secret\"\nlastfm_api_key = \"lastfm-secret\"\n\n[[automation.mpd]]\naddress = \"mpd.lan:6600\"\npassword = \"mpd-secret\"\n",
     )
     .expect("a settings file");
     let app = orf_server::server::app(
@@ -260,8 +317,13 @@ async fn automation_settings_are_shown_without_secrets_and_keep_them_when_sent_b
     let (status, shown) = call(&app, "GET", "/settings", None).await;
     assert_eq!(status, StatusCode::OK);
     let text = shown.to_string();
-    assert!(!text.contains("acoustid-secret") && !text.contains("mpd-secret"));
+    assert!(
+        !text.contains("acoustid-secret")
+            && !text.contains("lastfm-secret")
+            && !text.contains("mpd-secret")
+    );
     assert_eq!(shown["automation"]["acoustid_key"], "*****");
+    assert_eq!(shown["automation"]["lastfm_api_key"], "*****");
     assert_eq!(shown["automation"]["mpd"][0]["password"], "*****");
     assert_eq!(shown["automation"]["mpd"][0]["address"], "mpd.lan:6600");
 
@@ -277,6 +339,7 @@ async fn automation_settings_are_shown_without_secrets_and_keep_them_when_sent_b
     let automation = saved["automation"].as_table().expect("a table");
     assert_eq!(automation["min_bitrate"].as_integer(), Some(256));
     assert_eq!(automation["acoustid_key"].as_str(), Some("acoustid-secret"));
+    assert_eq!(automation["lastfm_api_key"].as_str(), Some("lastfm-secret"));
     assert_eq!(
         automation["mpd"][0]["password"].as_str(),
         Some("mpd-secret")

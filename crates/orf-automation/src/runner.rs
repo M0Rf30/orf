@@ -18,6 +18,7 @@ use orf_core::store::{JobRecord, NewWant, StoreError, StoreResult, WantRecord, n
 use tokio::sync::{Notify, watch};
 use tokio::time::Instant;
 
+use crate::loved::{self, LovedTrack, Service};
 use crate::pipeline::{self, JobControl, blocking};
 use crate::{Error, Event, Host, Result, musicbrainz};
 
@@ -32,8 +33,8 @@ const CONNECT_POLL: Duration = Duration::from_secs(1);
 const WISHLIST_POLL: Duration = Duration::from_secs(5);
 /// The shortest pause between two wishlist passes, whatever the host says.
 const WISHLIST_MIN_PAUSE: Duration = Duration::from_millis(50);
-/// A followed artist that MusicBrainz could not be asked about is tried again after this.
-const ARTIST_RETRY: Duration = Duration::from_secs(10 * 60);
+/// A followed artist or user that could not be asked about is tried again after this.
+const FEED_RETRY: Duration = Duration::from_secs(10 * 60);
 
 pub(crate) type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -178,10 +179,10 @@ pub(crate) struct Core {
     pub(crate) limiter: SearchLimiter,
     /// The jobs that have a task, or an API call, working on them.
     running: Mutex<HashMap<i64, Arc<JobControl>>>,
-    /// The followed artists being checked right now.
+    /// The followed artists and users being checked right now.
     checking: Mutex<HashSet<i64>>,
-    /// When a followed artist whose check failed may be tried again.
-    artist_retry: Mutex<HashMap<i64, Instant>>,
+    /// When a followed artist or user whose check failed may be tried again.
+    feed_retry: Mutex<HashMap<i64, Instant>>,
     wake: Notify,
     shutdown: watch::Sender<bool>,
 }
@@ -272,7 +273,7 @@ impl Core {
 
     /// Starts a job for the want unless it is fulfilled or has one going. Blocking.
     fn queue_job(&self, want: &WantRecord) -> StoreResult<Option<JobRecord>> {
-        if want.kind == WantKind::Artist || want.fulfilled_at.is_some() {
+        if want.kind.is_feed() || want.fulfilled_at.is_some() {
             return Ok(None);
         }
         let jobs = self.store.jobs_of_want(want.id)?;
@@ -288,7 +289,7 @@ impl Core {
         let at = now();
         let mut created = Vec::new();
         for want in self.store.wants()? {
-            if !want.enabled || want.fulfilled_at.is_some() || want.kind == WantKind::Artist {
+            if !want.enabled || want.fulfilled_at.is_some() || want.kind.is_feed() {
                 continue;
             }
             let jobs = self.store.jobs_of_want(want.id)?;
@@ -329,7 +330,7 @@ impl Core {
             let store = self.store.clone();
             !blocking(move || store.active_jobs()).await??.is_empty()
         };
-        self.check_artists().await?;
+        self.check_feeds().await?;
         Ok(waiting)
     }
 
@@ -364,28 +365,35 @@ impl Core {
         drop(claim);
     }
 
-    /// Starts the check of every followed artist that is due.
-    async fn check_artists(self: &Arc<Self>) -> Result<()> {
+    /// Starts the check of every followed artist and user that is due.
+    async fn check_feeds(self: &Arc<Self>) -> Result<()> {
         let core = self.clone();
         let due = blocking(move || -> StoreResult<Vec<WantRecord>> {
             let at = now();
-            let hours = i64::try_from(core.settings.artist_check_hours).unwrap_or(i64::MAX);
+            let hours_of = |hours: u64| i64::try_from(hours).unwrap_or(i64::MAX);
             Ok(core
                 .store
                 .wants()?
                 .into_iter()
-                .filter(|want| want.kind == WantKind::Artist && want.enabled)
-                .filter(|want| match want.checked_at {
-                    None => true,
-                    Some(checked) => {
-                        hours > 0 && at.saturating_sub(checked) >= hours.saturating_mul(3600)
+                .filter(|want| want.kind.is_feed() && want.enabled)
+                .filter(|want| {
+                    let hours = hours_of(if want.kind == WantKind::Artist {
+                        core.settings.artist_check_hours
+                    } else {
+                        core.settings.loved_check_hours
+                    });
+                    match want.checked_at {
+                        None => true,
+                        Some(checked) => {
+                            hours > 0 && at.saturating_sub(checked) >= hours.saturating_mul(3600)
+                        }
                     }
                 })
                 .collect())
         })
         .await??;
         for want in due {
-            if lock(&self.artist_retry)
+            if lock(&self.feed_retry)
                 .get(&want.id)
                 .is_some_and(|retry| *retry > Instant::now())
             {
@@ -400,7 +408,7 @@ impl Core {
                 tokio::select! {
                     biased;
                     () = core.stopped() => {}
-                    () = core.check_artist(want) => {}
+                    () = core.check_feed(want) => {}
                 }
                 lock(&core.checking).remove(&id);
             });
@@ -408,59 +416,115 @@ impl Core {
         Ok(())
     }
 
-    /// Adds the releases of a followed artist that are not wants yet.
-    async fn check_artist(self: &Arc<Self>, want: WantRecord) {
-        let core = self.clone();
-        let id = want.id;
-        let checked = blocking(move || -> std::result::Result<Vec<WantRecord>, String> {
-            let releases =
-                musicbrainz::artist_releases(&want.target, &core.settings.artist_release_types)?;
-            let at = now();
-            let mut added = Vec::new();
-            for release in releases {
-                let new = NewWant {
-                    kind: WantKind::Release,
-                    target: release.mbid,
-                    title: release.title,
-                    artist: release.artist,
-                    date: release.date,
-                    parent_id: Some(want.id),
-                    added_at: at,
+    /// The wants a followed artist or user brings that are not wants yet: the artist's
+    /// releases, or a query want for each loved track.
+    async fn feed_wants(
+        self: &Arc<Self>,
+        want: &WantRecord,
+    ) -> std::result::Result<Vec<NewWant>, String> {
+        let at = now();
+        let child = |kind, target: String, title: String, artist: String, date: String| NewWant {
+            kind,
+            target,
+            title,
+            artist,
+            date,
+            parent_id: Some(want.id),
+            added_at: at,
+        };
+        let tracks: Vec<LovedTrack> = match want.kind {
+            WantKind::Artist => {
+                let mbid = want.target.clone();
+                let types = self.settings.artist_release_types.clone();
+                let releases = blocking(move || musicbrainz::artist_releases(&mbid, &types))
+                    .await
+                    .map_err(|error| error.to_string())??;
+                return Ok(releases
+                    .into_iter()
+                    .map(|release| {
+                        child(
+                            WantKind::Release,
+                            release.mbid,
+                            release.title,
+                            release.artist,
+                            release.date,
+                        )
+                    })
+                    .collect());
+            }
+            WantKind::ListenBrainz => {
+                let service = Service::ListenBrainz(&self.settings.listenbrainz_url);
+                loved::fetch(service, &want.target, self.settings.loved_limit).await?
+            }
+            WantKind::LastFm => {
+                let service = Service::LastFm {
+                    url: &self.settings.lastfm_url,
+                    key: &self.settings.lastfm_api_key,
                 };
+                loved::fetch(service, &want.target, self.settings.loved_limit).await?
+            }
+            WantKind::Release | WantKind::Query => return Ok(Vec::new()),
+        };
+        Ok(tracks
+            .into_iter()
+            .map(|track| {
+                let text = track.text();
+                child(
+                    WantKind::Query,
+                    text.clone(),
+                    text,
+                    track.artist,
+                    String::new(),
+                )
+            })
+            .collect())
+    }
+
+    /// Adds the wants a followed artist or user brings and notes the check.
+    async fn check_feed(self: &Arc<Self>, want: WantRecord) {
+        let id = want.id;
+        let found = match self.feed_wants(&want).await {
+            Ok(found) => found,
+            Err(error) => return self.feed_failed(id, &error),
+        };
+        let core = self.clone();
+        let stored = blocking(move || -> std::result::Result<Vec<WantRecord>, String> {
+            let mut added = Vec::new();
+            for new in found {
                 let stored = core
                     .store
-                    .add_want(&new)
+                    .add_feed_want(&new)
                     .map_err(|error| error.to_string())?;
                 if let Some(new_id) = stored {
                     added.extend(core.store.want(new_id).map_err(|error| error.to_string())?);
                 }
             }
             core.store
-                .set_want_checked(want.id, at)
+                .set_want_checked(id, now())
                 .map_err(|error| error.to_string())?;
             Ok(added)
         })
         .await;
-        match checked {
+        match stored {
             Ok(Ok(added)) => {
-                lock(&self.artist_retry).remove(&id);
-                for release in added {
-                    self.host.emit(Event::Want(release));
+                lock(&self.feed_retry).remove(&id);
+                for new in added {
+                    self.host.emit(Event::Want(new));
                 }
                 let store = self.store.clone();
-                if let Ok(Ok(Some(artist))) = blocking(move || store.want(id)).await {
-                    self.host.emit(Event::Want(artist));
+                if let Ok(Ok(Some(feed))) = blocking(move || store.want(id)).await {
+                    self.host.emit(Event::Want(feed));
                 }
                 self.wake();
             }
-            Ok(Err(error)) => self.artist_failed(id, &error),
-            Err(error) => self.artist_failed(id, &error.to_string()),
+            Ok(Err(error)) => self.feed_failed(id, &error),
+            Err(error) => self.feed_failed(id, &error.to_string()),
         }
     }
 
-    fn artist_failed(&self, id: i64, error: &str) {
-        tracing::warn!(artist = id, %error, "cannot check a followed artist for new releases");
-        lock(&self.artist_retry).insert(id, Instant::now() + ARTIST_RETRY);
+    fn feed_failed(&self, id: i64, error: &str) {
+        tracing::warn!(want = id, %error, "cannot check a followed artist or user for new wants");
+        lock(&self.feed_retry).insert(id, Instant::now() + FEED_RETRY);
     }
 
     /// The wishlist rounds: every `wishlist_interval`, each enabled wish goes out as a wishlist
@@ -573,6 +637,36 @@ pub struct Automation {
     handle: Arc<Handle>,
 }
 
+/// Deletes a finished job from the history (`Error::NotFound` for an unknown id,
+/// `Error::Invalid` while the job is active, or when it is the latest job of a want that would
+/// start again at once because of it: a failed or cancelled one of an enabled want that is not
+/// in the library).
+pub fn delete_job(store: &Store, id: i64) -> Result<()> {
+    let job = store
+        .job(id)?
+        .ok_or_else(|| Error::NotFound(format!("no job {id}")))?;
+    if !job.stage.is_final() {
+        return Err(Error::Invalid(format!(
+            "job {id} is not over ({}); cancel it first",
+            job.stage.as_str()
+        )));
+    }
+    let latest = store
+        .jobs_of_want(job.want_id)?
+        .first()
+        .map(|latest| latest.id);
+    let wanted_still = store
+        .want(job.want_id)?
+        .is_some_and(|want| want.enabled && want.fulfilled_at.is_none());
+    if job.stage != JobStage::Done && latest == Some(id) && wanted_still {
+        return Err(Error::Invalid(format!(
+            "job {id} is the last try of a want that is not in the library; turn the want off or remove it instead"
+        )));
+    }
+    store.remove_job(id)?;
+    Ok(())
+}
+
 impl Automation {
     /// Starts automation on the current tokio runtime: resumes the store's active jobs, then
     /// keeps scheduling.
@@ -603,7 +697,7 @@ impl Automation {
             limiter: SearchLimiter::default(),
             running: Mutex::new(HashMap::new()),
             checking: Mutex::new(HashSet::new()),
-            artist_retry: Mutex::new(HashMap::new()),
+            feed_retry: Mutex::new(HashMap::new()),
             wake: Notify::new(),
             shutdown: watch::channel(false).0,
         });
@@ -640,33 +734,14 @@ impl Automation {
 
     /// Adds a want. Release and artist targets are MBIDs or musicbrainz.org URLs, looked up on
     /// MusicBrainz for their title, artist and date (`Error::MusicBrainz` when that fails,
-    /// `Error::Invalid` for a target that is not an MBID or an empty query). Adding one that
+    /// `Error::Invalid` for a target that is not an MBID or an empty query). A ListenBrainz or
+    /// Last.fm target is a user name, which the service is asked about (`Error::Service` when
+    /// it does not know the user, or Last.fm's key is missing or refused). Adding one that
     /// exists returns it unchanged. Emits [`Event::Want`] and wakes the
     /// scheduler.
     pub async fn add_want(&self, kind: WantKind, target: &str) -> Result<WantRecord> {
         let core = self.core();
-        let target = match kind {
-            WantKind::Query => {
-                let text = target.split_whitespace().collect::<Vec<_>>().join(" ");
-                if text.is_empty() {
-                    return Err(Error::Invalid("a query want needs some text".to_owned()));
-                }
-                text
-            }
-            WantKind::Release | WantKind::Artist => {
-                musicbrainz::parse_mbid(target).ok_or_else(|| {
-                    Error::Invalid(format!(
-                        "'{}' is not a MusicBrainz {} id or URL",
-                        target.trim(),
-                        if kind == WantKind::Release {
-                            "release"
-                        } else {
-                            "artist"
-                        }
-                    ))
-                })?
-            }
-        };
+        let target = crate::target::normalize(kind, target)?;
         let store = core.store.clone();
         let existing = {
             let target = target.clone();
@@ -675,23 +750,11 @@ impl Automation {
         if let Some(existing) = existing {
             return Ok(existing);
         }
-        let (title, artist, date) = match kind {
-            WantKind::Query => (target.clone(), String::new(), String::new()),
-            WantKind::Release => {
-                let mbid = target.clone();
-                let (_, expected) = blocking(move || musicbrainz::release(&mbid))
-                    .await?
-                    .map_err(Error::MusicBrainz)?;
-                (expected.album, expected.artist, expected.date)
-            }
-            WantKind::Artist => {
-                let mbid = target.clone();
-                let name = blocking(move || musicbrainz::artist_name(&mbid))
-                    .await?
-                    .map_err(Error::MusicBrainz)?;
-                (name.clone(), name, String::new())
-            }
-        };
+        let crate::target::Description {
+            title,
+            artist,
+            date,
+        } = crate::target::describe(kind, &target, &core.settings).await?;
         let new = NewWant {
             kind,
             target,
@@ -803,6 +866,15 @@ impl Automation {
         Ok(fresh)
     }
 
+    /// Deletes a finished job from the history, as [`delete_job`] does, and announces it.
+    pub async fn remove_job(&self, id: i64) -> Result<()> {
+        let core = self.core();
+        let store = core.store.clone();
+        blocking(move || delete_job(&store, id)).await??;
+        core.host.emit(Event::JobRemoved(id));
+        Ok(())
+    }
+
     /// Cancels an active job and its downloads (`Error::Invalid` when it is over).
     pub async fn cancel_job(&self, id: i64) -> Result<JobRecord> {
         let core = self.core();
@@ -839,7 +911,11 @@ impl Automation {
         }
         match core.control_of(id) {
             Some(control) => {
-                control.request_skip().await;
+                if !control.request_skip().await {
+                    return Err(Error::Invalid(format!(
+                        "job {id} did not give up its candidate in time; try again"
+                    )));
+                }
             }
             None => {
                 return Err(Error::Invalid(format!(

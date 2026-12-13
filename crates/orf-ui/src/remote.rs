@@ -17,8 +17,8 @@ use orf_api::TransferState;
 use orf_api::client::{Auth, Client, Error as ApiError, ListKind};
 use orf_api::v1::{
     self, AddListEntry, AutomationStatus, BuddyPatch, Direction, EnqueueFile, EnqueueRequest,
-    JobInfo, ListEntryInfo, SearchRequest, ServerEvent, SessionInfo, StreamInfo, StreamRequest,
-    StreamState, TransferAction, TransferBatch, TransferInfo, WantInfo, WantKind,
+    JobInfo, ListEntryInfo, ScriptInfo, SearchRequest, ServerEvent, SessionInfo, StreamInfo,
+    StreamRequest, StreamState, TransferAction, TransferBatch, TransferInfo, WantInfo, WantKind,
 };
 use serde_json::{Value, json};
 
@@ -26,9 +26,9 @@ use crate::backend::Backend;
 use crate::log::{LogHub, now_ms};
 use crate::model::Clear;
 use crate::model::{
-    Buddy, Command, Conn, Dir, Event, Interests, Level, Lists, LogLine, Notice, NoticeKind, Player,
-    PortReport, Presence, PrivateMessage, Profile, Recommendations, RoomChange, RoomEntry, Scored,
-    Settings, ShareRoot, Statistics, StreamRow, Transfer, Wish, XferState,
+    Buddy, Command, Conn, Dir, Event, Interests, ItemInsight, Level, Lists, LogLine, Notice,
+    NoticeKind, Player, PortReport, Presence, PrivateMessage, Profile, Recommendations, RoomChange,
+    RoomEntry, Scored, Settings, ShareRoot, Statistics, StreamRow, Transfer, Wish, XferState,
 };
 
 /// Where the work of a backend runs: the runtime of the desktop app, or the browser's event
@@ -186,6 +186,7 @@ struct State {
     /// Newest first.
     jobs: Option<Vec<JobInfo>>,
     automation: Option<AutomationStatus>,
+    scripts: Option<Vec<ScriptInfo>>,
     interests: Option<Interests>,
     port: Option<PortReport>,
     rooms: Option<Vec<RoomEntry>>,
@@ -307,6 +308,12 @@ fn snapshot(state: &State, inner: &Inner) -> Vec<Event> {
     events.extend(state.wants.clone().map(Event::Wants));
     events.extend(state.jobs.clone().map(Event::Jobs));
     events.extend(state.automation.clone().map(Event::AutomationStatus));
+    events.extend(
+        state
+            .scripts
+            .clone()
+            .map(|scripts| Event::Scripts(Ok(scripts))),
+    );
     events.extend(state.interests.clone().map(Event::Interests));
     events.extend(state.port.clone().map(Event::Port));
     events.extend(
@@ -836,13 +843,6 @@ impl Inner {
                 ]
             }),
             ServerEvent::PrivateMessage { message } => {
-                if message.incoming {
-                    self.notice(
-                        NoticeKind::Message,
-                        message.user.clone(),
-                        message.text.clone(),
-                    );
-                }
                 self.private(&message);
             }
             ServerEvent::RoomMessage { message } => self.apply(|state| {
@@ -891,9 +891,12 @@ impl Inner {
                 vec![Event::WantRemoved(id)]
             }),
             ServerEvent::AutomationJob { job } => self.set_job(job),
+            ServerEvent::AutomationJobRemoved { id } => self.job_removed(id),
             ServerEvent::AutomationCandidates { job_id, candidates } => {
                 self.send_all(&[Event::Candidates { job_id, candidates }]);
             }
+            // An event a newer daemon added.
+            ServerEvent::Unknown => {}
         }
     }
 
@@ -916,6 +919,15 @@ impl Inner {
                 None => jobs.insert(0, job.clone()),
             }
             vec![Event::Job(job)]
+        });
+    }
+
+    fn job_removed(&self, id: i64) {
+        self.apply(|state| {
+            if let Some(jobs) = state.jobs.as_mut() {
+                jobs.retain(|job| job.id != id);
+            }
+            vec![Event::JobRemoved(id)]
         });
     }
 
@@ -950,6 +962,27 @@ impl Inner {
                 self.send_all(&[Event::AutomationError(message)]);
             }
         }
+    }
+
+    /// Reads the scripts and how each stands again.
+    async fn refresh_scripts(&self) {
+        match self.client.scripts().await {
+            Ok(scripts) => self.set_scripts(scripts),
+            Err(error) => {
+                if matches!(error, ApiError::Status { status: 401, .. }) {
+                    self.sign_out();
+                    return;
+                }
+                self.send_all(&[Event::Scripts(Err(message_of(&error)))]);
+            }
+        }
+    }
+
+    fn set_scripts(&self, scripts: Vec<ScriptInfo>) {
+        self.apply(|state| {
+            state.scripts = Some(scripts.clone());
+            vec![Event::Scripts(Ok(scripts))]
+        });
     }
 
     /// Searches MusicBrainz for what to want.
@@ -1308,6 +1341,7 @@ impl Inner {
             }
         }
         self.refresh_automation().await;
+        self.refresh_scripts().await;
         self.refresh_statistics().await;
         if self.is_online() {
             self.after_login().await;
@@ -1733,6 +1767,7 @@ impl Inner {
                     .await
                     .map(|r| Recommendations {
                         recommended: scored(r.recommended),
+                        unrecommended: scored(r.unrecommended),
                         global: scored(r.global),
                         similar_users: r
                             .similar_users
@@ -1742,6 +1777,18 @@ impl Inner {
                     })
                     .map_err(|e| message_of(&e));
                 self.send_all(&[Event::Recommendations(result)]);
+            }
+            Command::ItemInsight { item } => {
+                let result = self
+                    .client
+                    .item_related(&item)
+                    .await
+                    .map(|r| ItemInsight {
+                        recommendations: scored(r.recommendations),
+                        users: r.users,
+                    })
+                    .map_err(|e| message_of(&e));
+                self.send_all(&[Event::ItemInsight { item, result }]);
             }
             Command::AddWish { query } => {
                 if let Err(error) = self.client.add_wish(&query).await {
@@ -1796,6 +1843,17 @@ impl Inner {
             },
             Command::RefreshStatistics => self.refresh_statistics().await,
             Command::Resync => self.refresh_all().await,
+            Command::RefreshScripts => self.refresh_scripts().await,
+            Command::ReloadScripts => match self.client.reload_scripts().await {
+                Ok(scripts) => self.set_scripts(scripts),
+                Err(error) => self.failed("Could not reload the scripts", &error),
+            },
+            Command::SetScriptEnabled { name, enabled } => {
+                match self.client.set_script_enabled(&name, enabled).await {
+                    Ok(_) => self.refresh_scripts().await,
+                    Err(error) => self.failed("Could not change the script", &error),
+                }
+            }
             Command::AddWant { kind, target } => match self.client.add_want(kind, &target).await {
                 Ok(want) => {
                     self.notice(NoticeKind::Success, "Wanted", want.title.clone());
@@ -1821,6 +1879,10 @@ impl Inner {
             Command::RetryJob { id } => match self.client.retry_job(id).await {
                 Ok(job) => self.set_job(job),
                 Err(error) => self.failed("Could not retry the job", &error),
+            },
+            Command::RemoveJob { id } => match self.client.remove_job(id).await {
+                Ok(()) => self.job_removed(id),
+                Err(error) => self.failed("Could not remove the job", &error),
             },
             Command::CancelJob { id } => match self.client.cancel_job(id).await {
                 Ok(job) => self.set_job(job),
@@ -1913,7 +1975,10 @@ impl Inner {
                 self.apply(|state| {
                     state.settings = Some(shown.clone());
                     state.settings_saved_run = Some(state.started_at);
-                    vec![Event::SettingsSaved(Ok(()))]
+                    vec![
+                        Event::Settings(Box::new(shown.clone())),
+                        Event::SettingsSaved(Ok(())),
+                    ]
                 });
                 self.notice(
                     NoticeKind::Info,

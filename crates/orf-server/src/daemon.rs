@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 
 use orf_api::v1::{ServerEvent, SessionInfo};
 use orf_core::{Config, Engine, Store, StoreError, StreamManager};
-use tokio::sync::{Notify, broadcast};
+use tokio::sync::broadcast;
 
 use crate::auth::{Lockouts, Revocations};
 use crate::automation::DaemonHost;
@@ -51,6 +51,8 @@ pub struct Daemon {
     pub chat: Chat,
     /// Turns wants into tagged files in the library, and runs the wishlist rounds.
     pub automation: orf_automation::Automation,
+    /// The user's scripts, which react to what the engine and automation report.
+    pub scripts: orf_script::Scripts,
     pub lockouts: Lockouts,
     /// Login tokens that were logged out.
     pub revoked: Revocations,
@@ -60,11 +62,13 @@ pub struct Daemon {
     /// Set while a share scan runs.
     pub scanning: AtomicBool,
     /// Signals the process to stop.
-    pub stop: Notify,
+    stop: tokio::sync::watch::Sender<bool>,
     /// Whether the stop is a restart request (the supervisor starts the process again).
     pub restart: AtomicBool,
     /// Whether a setting changed that only a restart applies.
     pub pending_restart: AtomicBool,
+    /// slskd's relay: the controller's hub and the agent's link to its controller.
+    pub relay: crate::relay::Relay,
 }
 
 impl Daemon {
@@ -77,6 +81,11 @@ impl Daemon {
     ) -> Result<Arc<Self>, orf_core::Error> {
         let store = engine.store().await?;
         // The automation reaches the daemon through its host, which holds it weakly.
+        let scripts_dir = engine
+            .config()
+            .scripts
+            .dir(paths.orf_toml.parent().unwrap_or(&paths.app_dir));
+        let events = engine.subscribe();
         let daemon = Arc::new_cyclic(|this| Self {
             bus: Bus::new(store.clone()),
             streams: StreamManager::new(engine.clone()),
@@ -86,6 +95,11 @@ impl Daemon {
                 store.clone(),
                 engine.config().automation.clone(),
                 engine.config().download_dir.clone(),
+            ),
+            scripts: orf_script::Scripts::new(
+                Arc::new(crate::scripts::DaemonScriptHost::new(this.clone())),
+                &engine.config().scripts,
+                scripts_dir,
             ),
             engine,
             store,
@@ -101,14 +115,16 @@ impl Daemon {
             logs,
             http_requests: AtomicU64::new(0),
             scanning: AtomicBool::new(false),
-            stop: Notify::new(),
+            stop: tokio::sync::watch::channel(false).0,
             restart: AtomicBool::new(false),
             pending_restart: AtomicBool::new(false),
+            relay: crate::relay::Relay::default(),
         });
         daemon.load_searches().await;
         crate::chat::spawn_tracker(&daemon);
         crate::hooks::spawn(&daemon);
         daemon.resume_downloads().await;
+        daemon.scripts.start(events).await;
         Ok(daemon)
     }
 
@@ -157,6 +173,11 @@ impl Daemon {
     pub fn request_stop(&self, restart: bool) {
         self.restart
             .store(restart, std::sync::atomic::Ordering::Relaxed);
-        self.stop.notify_one();
+        self.stop.send_replace(true);
+    }
+
+    /// Resolves once the process is asked to stop, however many ask and however late.
+    pub async fn stopped(&self) {
+        let _ = self.stop.subscribe().wait_for(|stop| *stop).await;
     }
 }

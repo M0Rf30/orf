@@ -14,6 +14,9 @@ use ipnet::IpNet;
 use orf_api::v1::Role;
 use serde_json::Value;
 
+mod relay;
+pub use relay::{RelayAgent, RelayController, RelayMode, RelaySettings};
+
 /// Why the settings were refused.
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
@@ -121,6 +124,7 @@ pub struct ServerSettings {
     pub metrics: MetricsSettings,
     pub webhooks: Vec<Webhook>,
     pub scripts: Vec<Script>,
+    pub relay: RelaySettings,
 }
 
 impl Default for ServerSettings {
@@ -153,6 +157,7 @@ impl Default for ServerSettings {
             },
             webhooks: Vec::new(),
             scripts: Vec::new(),
+            relay: RelaySettings::default(),
         }
     }
 }
@@ -390,6 +395,7 @@ impl ServerSettings {
                 .collect::<Result<_, _>>()?;
         }
         self.apply_metrics(&tree)?;
+        self.relay.apply(&tree)?;
         self.apply_integrations(&tree)
     }
 
@@ -658,6 +664,22 @@ impl ServerSettings {
             "SLSKD_METRICS_PASSWORD",
         );
         set(&mut root, &["instance_name"], "SLSKD_INSTANCE_NAME");
+        let mut relay = serde_json::Map::new();
+        set(&mut relay, &["enabled"], "SLSKD_RELAY");
+        set(&mut relay, &["mode"], "SLSKD_RELAY_MODE");
+        for (key, name) in [
+            ("address", "SLSKD_RELAY_CONTROLLER_ADDRESS"),
+            (
+                "ignore_certificate_errors",
+                "SLSKD_RELAY_CONTROLLER_IGNORE_CERTIFICATE_ERRORS",
+            ),
+            ("api_key", "SLSKD_RELAY_CONTROLLER_API_KEY"),
+            ("secret", "SLSKD_RELAY_CONTROLLER_SECRET"),
+            ("downloads", "SLSKD_RELAY_CONTROLLER_DOWNLOADS"),
+        ] {
+            set(&mut relay, &["controller", key], name);
+        }
+        root.insert("relay".to_owned(), Value::Object(relay));
         root.insert("web".to_owned(), Value::Object(web));
         root.insert("metrics".to_owned(), Value::Object(metrics));
         self.apply(Value::Object(root))

@@ -18,13 +18,13 @@ The fork lives at `M0Rf30/soulseek-rs`, branch `orf`. Each patch below is a sepa
 | 6 | **Own profile**: description, picture, slots and queue size in `UserInfoResponse` | User info |
 | 7 | **Per-search limits and incoming-search throttle** (slskd's `FileLimit`, `ResponseLimit` and `throttling.search.incoming`), and a cap on the searches waiting to be answered (`incoming_backlog`) | slskd compatibility |
 | 8 | Fix: `From<String>` maps to `SoulseekRs::CompressionError` | Error handling |
-| 9 | (P2) Connect to firewalled children in the distributed network instead of answering `CantConnectToPeer` | Distributed network health |
+| 9 | **Firewalled children**: a child that cannot reach our listener asks the server to broker a `D` link; the fork dials it, answers with `PierceFirewall` and carries it as a child, and answers `CantConnectToPeer` only when it has no room or cannot reach it | Distributed network health |
 
 Not planned: obfuscated connections. Nicotine+ doesn't implement them either.
 
 ## How orf uses it
 
-The fork's patches 1–8 are in use, pinned in `Cargo.lock` at the head of the `orf` branch.
+The fork's patches 1–9 are in use, pinned in `Cargo.lock` at the head of the `orf` branch.
 
 - `orf-core` reads `Client::subscribe()` on one thread per session and turns what it gets into its own events and into answers for the searches, downloads and browses waiting for them. Nothing polls the library.
 - The word index (`shares`) implements the fork's `ShareIndex`, and the upload policy implements `UploadPolicy`; orf has no copies of those traits. The policy never panics: a panic refuses the request.

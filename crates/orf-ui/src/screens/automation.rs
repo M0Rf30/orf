@@ -226,6 +226,15 @@ impl AutomationScreen {
         self.wants.retain(|want| want.id != id);
     }
 
+    /// A job left the history: its row goes, and its detail closes if it was open.
+    pub fn remove_job(&mut self, id: i64) {
+        self.jobs.retain(|job| job.id != id);
+        if self.selected == Some(id) {
+            self.selected = None;
+            self.detail_open = false;
+        }
+    }
+
     pub fn set_jobs(&mut self, jobs: Vec<JobInfo>) {
         self.jobs = jobs;
         self.loaded = true;
@@ -725,6 +734,14 @@ impl OrfApp {
                     .on_click(cx.listener(move |app, _, _, _| {
                         app.send(Command::RetryJob { id });
                     })),
+            )
+            .child(
+                Button::new("auto-job-remove", t!("auto-job-remove"))
+                    .icon(Icon::Trash)
+                    .disabled(!over)
+                    .on_click(cx.listener(move |app, _, _, _| {
+                        app.send(Command::RemoveJob { id });
+                    })),
             );
         if let Some(dir) = folder {
             actions = actions.child(
@@ -831,7 +848,8 @@ impl OrfApp {
             return;
         }
         let kind = self.automation.kind;
-        if kind == WantKind::Query || is_mbid(&text) {
+        // Only a release or an artist is looked up on MusicBrainz first.
+        if !matches!(kind, WantKind::Release | WantKind::Artist) || is_mbid(&text) {
             self.send(Command::AddWant { kind, target: text });
             self.automation.add.clear(cx);
             self.automation.hits = Hits::Idle;
@@ -845,7 +863,13 @@ impl OrfApp {
 
     fn auto_wants_pane(&mut self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let kind = self.automation.kind;
-        let kinds = [WantKind::Release, WantKind::Artist, WantKind::Query];
+        let kinds = [
+            WantKind::Release,
+            WantKind::Artist,
+            WantKind::ListenBrainz,
+            WantKind::LastFm,
+            WantKind::Query,
+        ];
         let submit = act_on(cx, |app, _, cx| {
             app.submit_want(cx);
             cx.notify();
@@ -853,6 +877,8 @@ impl OrfApp {
         let (placeholder, action) = match kind {
             WantKind::Release => (t!("auto-release-placeholder"), t!("auto-search-release")),
             WantKind::Artist => (t!("auto-artist-placeholder"), t!("auto-search-artist")),
+            WantKind::ListenBrainz => (t!("auto-listenbrainz-placeholder"), t!("auto-follow")),
+            WantKind::LastFm => (t!("auto-lastfm-placeholder"), t!("auto-follow")),
             WantKind::Query => (t!("auto-query-placeholder"), t!("auto-add-query")),
         };
         let form = card(t)
@@ -867,13 +893,15 @@ impl OrfApp {
                     .items_center()
                     .gap(px(10.0))
                     .child(
-                        div().w(px(300.0)).child(
+                        div().w(px(540.0)).child(
                             Segmented::new(
                                 "auto-kind",
                                 kinds.iter().position(|k| *k == kind).unwrap_or(0),
                             )
                             .item(t!("auto-kind-release"), Some(Icon::Music))
                             .item(t!("auto-kind-artist"), Some(Icon::UserCircle))
+                            .item(t!("auto-kind-listenbrainz"), Some(Icon::Heart))
+                            .item(t!("auto-kind-lastfm"), Some(Icon::Heart))
                             .item(t!("auto-kind-query"), Some(Icon::Search))
                             .on_select(act_on_index(
                                 cx,
@@ -906,6 +934,8 @@ impl OrfApp {
                 match kind {
                     WantKind::Release => t!("auto-release-hint"),
                     WantKind::Artist => t!("auto-artist-hint"),
+                    WantKind::ListenBrainz => t!("auto-listenbrainz-hint"),
+                    WantKind::LastFm => t!("auto-lastfm-hint"),
                     WantKind::Query => t!("auto-query-hint"),
                 },
                 t,
@@ -1471,6 +1501,8 @@ fn want_row(
     let (kind_icon, kind_word) = match want.kind {
         WantKind::Release => (Icon::Music, t!("auto-kind-release")),
         WantKind::Artist => (Icon::UserCircle, t!("auto-kind-artist")),
+        WantKind::ListenBrainz => (Icon::Heart, t!("auto-kind-listenbrainz")),
+        WantKind::LastFm => (Icon::Heart, t!("auto-kind-lastfm")),
         WantKind::Query => (Icon::Search, t!("auto-kind-query")),
     };
     let from = want

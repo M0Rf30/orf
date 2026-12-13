@@ -14,6 +14,7 @@ use tagcore::metadata::split_position;
 
 use crate::Expected;
 use crate::rank::disc_number;
+use crate::spectrum::Analyzer;
 
 /// The PCM rate a DSD file is decimated to for the decode check, as tagcore does.
 const DSD_PCM_RATE: u32 = 44_100;
@@ -40,6 +41,10 @@ pub struct Checked {
 ///   folder is named for), else by the disc of their folder (`CD1`, `Disc 2`), then by path;
 /// - with `settings.verify_decode`, each file decodes to the end with playcore's
 ///   `SymphoniaDecoder` without an error and without `truncated()`;
+/// - with `settings.verify_spectrum`, a majority of the lossless files (FLAC, WAV, ALAC, ...)
+///   must not have the sharp ceiling of lossy audio in their spectrum ([`spectrum`]), which
+///   the same decode pass measures; with `verify_decode` off, a lossless file that cannot be
+///   decoded is left out of the measure instead of failing the folder;
 /// - with an `acoustid_key` and recording ids in `expected`, each file's fingerprint is
 ///   looked up and a majority of the files must match their track's recording; a lookup
 ///   that fails on the network is logged and skipped, not held against the folder.
@@ -82,16 +87,65 @@ pub fn verify(
         }
     }
 
-    if settings.verify_decode {
+    if settings.verify_decode || settings.verify_spectrum {
         let mut buffer = vec![0f32; DECODE_BUFFER];
+        // The lossless files measured, and the ones among them with a ceiling.
+        let mut measured = 0;
+        let mut ceilings: Vec<(&Path, u32)> = Vec::new();
         for file in &checked {
-            decode_to_end(&file.path, &mut buffer)?;
+            let analyse = settings.verify_spectrum && is_lossless(&file.path);
+            if !analyse && !settings.verify_decode {
+                continue;
+            }
+            let ceiling = match decode_to_end(&file.path, &mut buffer, analyse) {
+                Ok(ceiling) => ceiling,
+                // The decode check is off: a file that cannot be measured is not measured.
+                Err(error) if !settings.verify_decode => {
+                    tracing::warn!(file = %file.path.display(), "spectrum check skipped: {error}");
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            if analyse {
+                measured += 1;
+            }
+            if let Some(hz) = ceiling {
+                ceilings.push((&file.path, hz));
+            }
+        }
+        if let Some((path, hz)) = ceilings.first()
+            && is_majority(ceilings.len(), measured)
+        {
+            let which = if measured == 1 {
+                format!("{} is", name(path))
+            } else {
+                format!(
+                    "{} of {measured} lossless files, {} among them, are",
+                    ceilings.len(),
+                    name(path)
+                )
+            };
+            return Err(format!(
+                "{which} lossy audio in a lossless container: the spectrum stops at {} kHz",
+                f64::from(*hz) / 1000.0
+            ));
         }
     }
 
     if !settings.acoustid_key.is_empty() {
         check_fingerprints(&checked, expected, &settings.acoustid_key)?;
     }
+    Ok(checked)
+}
+
+/// Loads `files` and puts them in track order, without any check against a release: for
+/// resuming an import whose first files already moved.
+pub(crate) fn load_in_order(files: &[PathBuf]) -> Result<Vec<Checked>, String> {
+    let mut checked = files
+        .iter()
+        .map(|path| load(path))
+        .collect::<Result<Vec<_>, _>>()?;
+    sort_in_track_order(&mut checked);
     Ok(checked)
 }
 
@@ -156,8 +210,25 @@ fn sort_in_track_order(files: &mut [Checked]) {
     }
 }
 
-/// Decodes `path` to the end, reusing `buffer`.
-fn decode_to_end(path: &Path, buffer: &mut [f32]) -> Result<(), String> {
+/// Whether the audio of `path` is stored losslessly, so that a ceiling in its spectrum means a
+/// lossy source: by extension, and by codec for MP4, where ALAC and AAC share the extension.
+fn is_lossless(path: &Path) -> bool {
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "flac" | "wav" | "wave" | "aiff" | "aif" | "aifc" | "ape" | "wv" | "alac" => true,
+        "m4a" | "mp4" => tagcore::file::load(path)
+            .is_ok_and(|loaded| loaded.properties.codec.eq_ignore_ascii_case("alac")),
+        _ => false,
+    }
+}
+
+/// Decodes `path` to the end, reusing `buffer`; with `analyse`, also returns the frequency
+/// where its spectrum has the ceiling of lossy audio, if it has one.
+fn decode_to_end(path: &Path, buffer: &mut [f32], analyse: bool) -> Result<Option<u32>, String> {
     let mut decoder = SymphoniaDecoder::open(path, DecoderOptions::default())
         .map_err(|error| format!("{} cannot be decoded: {error}", name(path)))?;
     if decoder.is_dsd() {
@@ -165,6 +236,7 @@ fn decode_to_end(path: &Path, buffer: &mut [f32]) -> Result<(), String> {
             .enable_pcm_conversion(DSD_PCM_RATE)
             .map_err(|error| format!("{} cannot be decoded: {error}", name(path)))?;
     }
+    let mut analyzer = analyse.then(|| Analyzer::new(decoder.sample_rate(), decoder.channels()));
     let mut seconds = 0f64;
     loop {
         let read = decoder.read(buffer).map_err(|error| {
@@ -176,6 +248,9 @@ fn decode_to_end(path: &Path, buffer: &mut [f32]) -> Result<(), String> {
         })?;
         if read == 0 {
             break;
+        }
+        if let (Some(analyzer), Some(samples)) = (&mut analyzer, buffer.get(..read)) {
+            analyzer.push(samples);
         }
         let per_second = f64::from(decoder.sample_rate()) * f64::from(decoder.channels().max(1));
         if per_second > 0.0 {
@@ -189,7 +264,7 @@ fn decode_to_end(path: &Path, buffer: &mut [f32]) -> Result<(), String> {
             clock(Duration::try_from_secs_f64(seconds).unwrap_or_default())
         ));
     }
-    Ok(())
+    Ok(analyzer.and_then(|analyzer| analyzer.ceiling()))
 }
 
 /// Whether AcoustID's answer holds `recording`.
@@ -303,6 +378,7 @@ mod tests {
     fn quick() -> AutomationSettings {
         AutomationSettings {
             verify_decode: false,
+            verify_spectrum: false,
             acoustid_key: String::new(),
             ..AutomationSettings::default()
         }
@@ -443,6 +519,65 @@ mod tests {
             "{error}"
         );
         assert!(verify(&[cut], &Expected::default(), &quick()).is_ok());
+    }
+
+    /// A 16-bit stereo WAV of `seconds` of flat-spectrum tones up to `top` Hz at 44.1 kHz.
+    fn wav(top: u32, seconds: u32) -> Vec<u8> {
+        let samples = crate::spectrum::testing::tones(44_100, top, seconds, 2);
+        let data: Vec<u8> = samples
+            .iter()
+            .flat_map(|sample| ((sample * 32_767.0) as i16).to_le_bytes())
+            .collect();
+        let mut bytes = Vec::new();
+        bytes.extend(b"RIFF");
+        bytes.extend((36 + data.len() as u32).to_le_bytes());
+        bytes.extend(b"WAVEfmt ");
+        bytes.extend(16u32.to_le_bytes());
+        bytes.extend(1u16.to_le_bytes());
+        bytes.extend(2u16.to_le_bytes());
+        bytes.extend(44_100u32.to_le_bytes());
+        bytes.extend((44_100u32 * 4).to_le_bytes());
+        bytes.extend(4u16.to_le_bytes());
+        bytes.extend(16u16.to_le_bytes());
+        bytes.extend(b"data");
+        bytes.extend((data.len() as u32).to_le_bytes());
+        bytes.extend(data);
+        bytes
+    }
+
+    #[test]
+    fn lossy_audio_in_a_lossless_file_fails_the_spectrum_check_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = put(dir.path(), "01 Song.wav", &wav(16_000, 2));
+        let real = put(dir.path(), "02 Song.wav", &wav(21_000, 2));
+        let settings = AutomationSettings {
+            verify_spectrum: true,
+            ..quick()
+        };
+        let error =
+            verify(std::slice::from_ref(&fake), &Expected::default(), &settings).unwrap_err();
+        assert!(
+            error.starts_with(
+                "01 Song.wav is lossy audio in a lossless container: the spectrum stops at 1"
+            ),
+            "{error}"
+        );
+        verify(std::slice::from_ref(&real), &Expected::default(), &settings).unwrap();
+        // Off, it is not looked for; one fake file in two is not a majority.
+        verify(std::slice::from_ref(&fake), &Expected::default(), &quick()).unwrap();
+        verify(&[fake, real], &Expected::default(), &settings).unwrap();
+    }
+
+    #[test]
+    fn lossy_files_have_no_spectrum_to_judge() {
+        let dir = tempfile::tempdir().unwrap();
+        let mp3 = put(dir.path(), "01 Song.mp3", MP3);
+        assert!(!is_lossless(&mp3));
+        let settings = AutomationSettings {
+            verify_spectrum: true,
+            ..quick()
+        };
+        verify(&[mp3], &Expected::default(), &settings).unwrap();
     }
 
     #[test]

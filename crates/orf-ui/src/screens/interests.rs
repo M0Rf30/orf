@@ -13,7 +13,7 @@ use gpui::{
 use super::common::toolbar;
 use crate::app::{OrfApp, Screen};
 use crate::fmt;
-use crate::model::{Command, Interests, Recommendations, Scored};
+use crate::model::{Command, Interests, ItemInsight, Recommendations, Scored};
 use crate::t;
 use crate::theme::{Theme, ThemeExt as _, size};
 use crate::widgets::{
@@ -25,6 +25,8 @@ pub struct InterestsScreen {
     recs: Option<Result<Recommendations, String>>,
     requested: bool,
     add: InputField,
+    /// The item whose related items and users are shown, and what the server answered.
+    selected: Option<(String, Option<Result<ItemInsight, String>>)>,
 }
 
 impl InterestsScreen {
@@ -34,6 +36,7 @@ impl InterestsScreen {
             recs: None,
             requested: false,
             add: InputField::new(cx),
+            selected: None,
         }
     }
 
@@ -54,6 +57,14 @@ impl InterestsScreen {
 
     pub fn on_recommendations(&mut self, result: Result<Recommendations, String>) {
         self.recs = Some(result);
+    }
+
+    pub fn on_item_insight(&mut self, item: String, result: Result<ItemInsight, String>) {
+        if let Some((selected, answer)) = &mut self.selected
+            && *selected == item
+        {
+            *answer = Some(result);
+        }
     }
 }
 
@@ -236,6 +247,19 @@ impl OrfApp {
                     .child(self.scored_list(&recs.recommended, "rec", &t, cx))
                     .child(div().pt(px(12.0)).child(caps(t!("interests-global"), &t)))
                     .child(self.scored_list(&recs.global, "glob", &t, cx))
+                    .when(!recs.unrecommended.is_empty(), |c| {
+                        c.child(
+                            div()
+                                .pt(px(12.0))
+                                .child(caps(t!("interests-unrecommended"), &t)),
+                        )
+                        .child(self.scored_list(
+                            &recs.unrecommended,
+                            "unrec",
+                            &t,
+                            cx,
+                        ))
+                    })
                     .into_any_element();
                 let max = recs
                     .similar_users
@@ -246,32 +270,13 @@ impl OrfApp {
                     .max(1);
                 let mut users = div().flex().flex_col();
                 for (i, (user, weight)) in recs.similar_users.iter().enumerate() {
-                    let name = user.clone();
-                    users = users.child(
-                        div()
-                            .id(("similar", i))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .h(px(40.0))
-                            .border_b_1()
-                            .border_color(t.border_soft)
-                            .cursor_pointer()
-                            .hover(|s| s.text_color(t.accent_fg))
-                            .text_color(t.fg)
-                            .child(div().flex_1().min_w_0().truncate().child(user.clone()))
-                            .child(score_bar(*weight as f32 / max as f32, &t))
-                            .child(
-                                div()
-                                    .w(px(40.0))
-                                    .text_right()
-                                    .num()
-                                    .text_size(px(size::SM))
-                                    .text_color(t.fg_2)
-                                    .child(fmt::count(u64::from(*weight))),
-                            )
-                            .on_click(cx.listener(move |app, _, _, cx| app.open_user(&name, cx))),
-                    );
+                    users = users.child(self.user_row(
+                        ("similar", i),
+                        user,
+                        Some((*weight, max)),
+                        &t,
+                        cx,
+                    ));
                 }
                 let right = col_style(
                     div()
@@ -287,6 +292,7 @@ impl OrfApp {
                 } else {
                     users.into_any_element()
                 })
+                .child(self.item_panel(&t, cx))
                 .into_any_element();
                 (middle, right)
             }
@@ -332,6 +338,7 @@ impl OrfApp {
         for (i, item) in items.iter().enumerate() {
             let q = item.item.clone();
             let like = item.item.clone();
+            let find = item.item.clone();
             list = list.child(
                 div()
                     .id((id, i))
@@ -346,6 +353,14 @@ impl OrfApp {
                     .text_color(t.fg)
                     .hover(|s| s.text_color(t.accent_fg))
                     .child(div().flex_1().min_w_0().truncate().child(item.item.clone()))
+                    .child(
+                        IconButton::new((id, 2000 + i), Icon::Search)
+                            .small()
+                            .tooltip(t!("interests-search-this"))
+                            .on_click(cx.listener(move |app, _, window, cx| {
+                                app.start_search(&find, false, window, cx)
+                            })),
+                    )
                     .child(
                         IconButton::new((id, 1000 + i), Icon::Heart)
                             .small()
@@ -367,15 +382,125 @@ impl OrfApp {
                             .text_color(t.fg_2)
                             .child(compact(item.score)),
                     )
-                    .on_click(cx.listener(move |app, _, window, cx| {
-                        app.start_search(&q, false, window, cx)
-                    })),
+                    .on_click(cx.listener(move |app, _, _, cx| app.select_item(&q, cx))),
             );
         }
         if items.is_empty() {
             list = list.child(div().text_color(t.muted).child(t!("interests-none-recs")));
         }
         list.into_any_element()
+    }
+
+    fn select_item(&mut self, item: &str, cx: &mut Context<Self>) {
+        self.interests.selected = Some((item.to_owned(), None));
+        self.send(Command::ItemInsight {
+            item: item.to_owned(),
+        });
+        cx.notify();
+    }
+
+    /// One user with the ways to act on them: open the profile, browse, message.
+    fn user_row(
+        &self,
+        id: (&'static str, usize),
+        user: &str,
+        weight: Option<(u32, u32)>,
+        t: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let (name, browse, message) = (user.to_owned(), user.to_owned(), user.to_owned());
+        let (tag, n) = id;
+        let mut row = div()
+            .id(id)
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .h(px(40.0))
+            .border_b_1()
+            .border_color(t.border_soft)
+            .cursor_pointer()
+            .hover(|s| s.text_color(t.accent_fg))
+            .text_color(t.fg)
+            .child(div().flex_1().min_w_0().truncate().child(user.to_owned()))
+            .child(
+                IconButton::new((tag, 3000 + n), Icon::Browse)
+                    .small()
+                    .tooltip(t!("menu-browse"))
+                    .on_click(
+                        cx.listener(move |app, _, window, cx| app.open_browse(&browse, window, cx)),
+                    ),
+            )
+            .child(
+                IconButton::new((tag, 4000 + n), Icon::Chat)
+                    .small()
+                    .tooltip(t!("menu-message"))
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        app.act(crate::app::Act::Message(message.clone()), window, cx)
+                    })),
+            );
+        if let Some((weight, max)) = weight {
+            row = row.child(score_bar(weight as f32 / max as f32, t)).child(
+                div()
+                    .w(px(40.0))
+                    .text_right()
+                    .num()
+                    .text_size(px(size::SM))
+                    .text_color(t.fg_2)
+                    .child(fmt::count(u64::from(weight))),
+            );
+        }
+        row.on_click(cx.listener(move |app, _, _, cx| app.open_user(&name, cx)))
+    }
+
+    /// Related items and users for the item picked in the recommendations.
+    fn item_panel(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let Some((item, answer)) = &self.interests.selected else {
+            return div().into_any_element();
+        };
+        let body: AnyElement = match answer {
+            None => div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .text_color(t.muted)
+                .child(Spinner::new("item-spin", 16.0, t.accent))
+                .child(t!("interests-loading"))
+                .into_any_element(),
+            Some(Err(error)) => div()
+                .text_color(t.muted)
+                .child(error.clone())
+                .into_any_element(),
+            Some(Ok(found)) => {
+                let related = self.scored_list(&found.recommendations, "rel", t, cx);
+                let mut users = div().flex().flex_col();
+                for (i, user) in found.users.iter().enumerate() {
+                    users = users.child(self.user_row(("fan", i), user, None, t, cx));
+                }
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(related)
+                    .child(div().pt(px(8.0)).child(caps(t!("interests-item-users"), t)))
+                    .child(if found.users.is_empty() {
+                        div()
+                            .text_color(t.muted)
+                            .child(t!("interests-none-similar"))
+                            .into_any_element()
+                    } else {
+                        users.into_any_element()
+                    })
+                    .into_any_element()
+            }
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .pt(px(16.0))
+            .child(caps(t!("interests-related", item = item.clone()), t))
+            .child(body)
+            .into_any_element()
     }
 
     fn add_interest(&mut self, like: bool, cx: &mut Context<Self>) {

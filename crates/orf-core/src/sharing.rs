@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use crate::config::Config;
 use crate::error::{ConfigError, Error, Result};
+use crate::relay::RelayGate;
 use crate::shares::{BuddyAccess, ScanReport, ShareWatcher, Shares, TagcoreProbe};
 use crate::store::Store;
 use crate::uploads::{NetworkFilter, StandardUploadPolicy, UploadLedger, geoblock_from_settings};
@@ -20,6 +21,8 @@ pub(crate) struct Sharing {
     pub filter: Arc<NetworkFilter>,
     pub shares: Arc<Shares>,
     pub policy: Arc<StandardUploadPolicy>,
+    /// The policy as installed: `policy`, with the files of relay agents held back until copied.
+    pub gate: Arc<RelayGate>,
     /// Whether the scan the settings ask for at startup is still to be done.
     startup_scan: AtomicBool,
     watcher: Mutex<Option<ShareWatcher>>,
@@ -59,12 +62,22 @@ impl Sharing {
             )
             .with_geoblock(geoblock),
         );
+        // How many of the agents' files may sit copied or being copied while peers wait for slots.
+        let window = match config.uploads.slots {
+            0 => 16,
+            slots => usize::try_from(slots)
+                .unwrap_or(16)
+                .saturating_mul(2)
+                .clamp(4, 16),
+        };
+        let gate = RelayGate::new(policy.clone(), shares.clone(), window);
         Ok(Self {
             store,
             access,
             filter,
             shares,
             policy,
+            gate,
             startup_scan: AtomicBool::new(config.shares.scan_on_startup),
             watcher: Mutex::new(None),
         })
@@ -82,13 +95,37 @@ impl Sharing {
         self.startup_scan.swap(false, Ordering::AcqRel)
     }
 
-    /// Starts watching the roots for changes, once.
-    pub fn watch(&self, debounce: Duration, on_rescan: impl Fn() + Send + 'static) -> Result<()> {
+    /// Starts watching the roots for changes, and keeps the watch on the roots as they change:
+    /// each `set_roots` replaces it.
+    pub fn watch(
+        self: &Arc<Self>,
+        debounce: Duration,
+        on_rescan: impl Fn() + Send + Sync + 'static,
+    ) -> Result<()> {
+        let on_rescan: Arc<dyn Fn() + Send + Sync> = Arc::new(on_rescan);
+        let params = (debounce, on_rescan);
+        self.arm(&params)?;
+        let this = Arc::downgrade(self);
+        self.shares.on_roots_changed(move || {
+            if let Some(this) = this.upgrade()
+                && let Err(error) = this.arm(&params)
+            {
+                tracing::warn!(%error, "cannot watch the changed share roots");
+            }
+        });
+        Ok(())
+    }
+
+    /// Replaces the watcher with one over the current roots; none when there are none.
+    fn arm(&self, params: &(Duration, Arc<dyn Fn() + Send + Sync>)) -> Result<()> {
         let mut watcher = self.watcher.lock().unwrap_or_else(PoisonError::into_inner);
-        if watcher.is_none() && !self.shares.roots().is_empty() {
+        // The old watch goes first: two over one root would rescan twice.
+        *watcher = None;
+        if !self.shares.roots().is_empty() {
+            let on_rescan = params.1.clone();
             *watcher = Some(
                 self.shares
-                    .watch(debounce, on_rescan)
+                    .watch(params.0, move || on_rescan())
                     .map_err(Error::from)?,
             );
         }

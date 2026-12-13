@@ -45,7 +45,9 @@ const BROWSE_TIMEOUT: Duration = Duration::from_secs(30);
 const FRESH: Duration = Duration::from_secs(300);
 const MAX_HITS: usize = 50_000;
 /// Remembered searches and share lists, at most.
-const MAX_SEARCHES: usize = 64;
+const MAX_SEARCHES: usize = 32;
+/// Hits held by all remembered searches together.
+const MAX_CACHED_HITS: usize = 100_000;
 const MAX_LISTINGS: usize = 16;
 const AUDIO: [&str; 15] = [
     "flac", "mp3", "ogg", "oga", "opus", "m4a", "m4b", "mp4", "aac", "wav", "aif", "aiff", "wma",
@@ -60,6 +62,8 @@ pub struct Cache {
     hits: Mutex<HashMap<String, SearchHit>>,
     searches: Mutex<HashMap<String, (Instant, Vec<SearchHit>)>>,
     listings: Mutex<HashMap<String, (Instant, Arc<SharedListing>)>>,
+    /// One gate per query being searched, so the same query is not searched twice at once.
+    running: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 /// Inserts into a map of timestamped entries, dropping the stale ones and, when it is still
@@ -306,6 +310,14 @@ fn envelope(payload: Map<String, Value>, failure: Option<&Failure>) -> Map<Strin
     body
 }
 
+/// A JavaScript function path such as `app.on_reply`: nothing that could carry code.
+fn is_callback(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '$'))
+}
+
 fn render(params: &Params, body: Map<String, Value>) -> Response {
     if params.xml() {
         let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
@@ -316,7 +328,7 @@ fn render(params: &Params, body: Map<String, Value>) -> Response {
     } else {
         let text = json!({ "subsonic-response": body }).to_string();
         match params.get("callback") {
-            Some(callback) if params.get("f") == Some("jsonp") => (
+            Some(callback) if params.get("f") == Some("jsonp") && is_callback(callback) => (
                 [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
                 format!("{callback}({text});"),
             )
@@ -510,13 +522,38 @@ impl Daemon {
         }
     }
 
+    fn cached_search(&self, key: &str) -> Option<Vec<SearchHit>> {
+        locked(&self.subsonic.searches)
+            .get(key)
+            .filter(|(at, _)| at.elapsed() < FRESH)
+            .map(|(_, hits)| hits.clone())
+    }
+
     async fn search_hits(&self, query: &str) -> Result<Vec<SearchHit>, Failure> {
         let key = query.to_lowercase();
-        if let Some((at, hits)) = locked(&self.subsonic.searches).get(&key)
-            && at.elapsed() < FRESH
-        {
-            return Ok(hits.clone());
+        if let Some(hits) = self.cached_search(&key) {
+            return Ok(hits);
         }
+        let gate = locked(&self.subsonic.running)
+            .entry(key.clone())
+            .or_default()
+            .clone();
+        let result = {
+            let _turn = gate.lock().await;
+            match self.cached_search(&key) {
+                Some(hits) => Ok(hits),
+                None => self.search_remote(query, &key).await,
+            }
+        };
+        let mut running = locked(&self.subsonic.running);
+        // Only this call and the map hold the gate when nobody else waits on it.
+        if Arc::strong_count(&gate) <= 2 {
+            running.remove(&key);
+        }
+        result
+    }
+
+    async fn search_remote(&self, query: &str, key: &str) -> Result<Vec<SearchHit>, Failure> {
         let mut stream = self.engine.search(query, SEARCH_BUDGET)?;
         let mut hits: Vec<SearchHit> = Vec::new();
         while let Some(response) = stream.next().await {
@@ -530,12 +567,24 @@ impl Daemon {
         // Peers with a free slot play soonest.
         hits.sort_by_key(|hit| std::cmp::Reverse(hit.free_slot));
         self.remember(&hits);
-        insert_bounded(
-            &mut locked(&self.subsonic.searches),
-            MAX_SEARCHES,
-            key,
-            hits.clone(),
-        );
+        // An empty answer may only mean the peers were slow: ask again next time.
+        if !hits.is_empty() {
+            let mut searches = locked(&self.subsonic.searches);
+            insert_bounded(&mut searches, MAX_SEARCHES, key.to_owned(), hits.clone());
+            let mut total: usize = searches.values().map(|(_, hits)| hits.len()).sum();
+            while total > MAX_CACHED_HITS {
+                let Some(oldest) = searches
+                    .iter()
+                    .min_by_key(|(_, (at, _))| *at)
+                    .map(|(key, _)| key.clone())
+                else {
+                    break;
+                };
+                if let Some((_, gone)) = searches.remove(&oldest) {
+                    total -= gone.len();
+                }
+            }
+        }
         Ok(hits)
     }
 }

@@ -3,13 +3,14 @@ info:
   title: orf daemon API
   version: 1.0.0
   description: |
-    The native API of orfd. Fields are snake_case. Authenticate with `X-API-Key`, a Bearer token from `/session/login`, or the `orf_session` cookie (with `X-CSRF-Token` on writes). Errors are `{"error": "..."}`. Writes need the readwrite role, reads any.
+    The native API of orfd. Fields are snake_case. Authenticate with `X-API-Key`, a Bearer token from `/session/login`, or the `orf_session` cookie (with `X-CSRF-Token` on writes). Errors are `{"error": "..."}`, including the ones for a malformed body or parameter, a wrong method and an unknown path. Writes need the readwrite role, reads any role; adding or removing share roots, changing `PATCH /settings` and the scripts need the administrator role, and the settings and script routes need a login (token or cookie), not an API key.
   license: {name: GPL-3.0-or-later}
 servers:
   - url: /api/orf/v1
 security:
   - apiKey: []
   - bearer: []
+  - cookie: []
 paths:
   /session/login:
     post:
@@ -75,12 +76,8 @@ paths:
       summary: "Close the Soulseek session"
       tags: [session]
       responses:
-        '200':
+        '204':
           description: "Close the Soulseek session"
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SessionInfo'
         default:
           description: "An error"
           content:
@@ -240,7 +237,7 @@ paths:
             schema:
               $ref: '#/components/schemas/EnqueueRequest'
       responses:
-        '200':
+        '201':
           description: "Queue downloads"
           content:
             application/json:
@@ -275,7 +272,7 @@ paths:
       summary: "One transfer"
       tags: [transfers]
       parameters:
-        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
       responses:
         '200':
           description: "One transfer"
@@ -293,7 +290,8 @@ paths:
       summary: "Cancel a transfer, or remove a finished one"
       tags: [transfers]
       parameters:
-        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+        - {name: remove, in: query, required: false, description: "Take the transfer off the list, cancelling it first if it is running", schema: {type: boolean, default: false}}
       responses:
         '204':
           description: "Cancel a transfer, or remove a finished one"
@@ -308,7 +306,7 @@ paths:
       summary: "Try a failed transfer again"
       tags: [transfers]
       parameters:
-        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
       responses:
         '200':
           description: "Try a failed transfer again"
@@ -342,7 +340,7 @@ paths:
       summary: "Pause a download and keep what arrived"
       tags: [transfers]
       parameters:
-        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
       responses:
         '200':
           description: "Pause a download and keep what arrived"
@@ -361,7 +359,7 @@ paths:
       summary: "Continue a paused download from what arrived"
       tags: [transfers]
       parameters:
-        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: id, in: path, required: true, schema: {type: integer, format: int64}}
       responses:
         '200':
           description: "Continue a paused download from what arrived"
@@ -593,12 +591,8 @@ paths:
       summary: "Scan the shares"
       tags: [shares]
       responses:
-        '200':
+        '204':
           description: "Scan the shares"
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ShareStatus'
         default:
           description: "An error"
           content:
@@ -1271,6 +1265,25 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /recommendations/{item}:
+    get:
+      operationId: get_item_related
+      summary: "Items related to one item and the users who like it"
+      tags: [interests]
+      parameters:
+        - {name: item, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: "Related items and users"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemRelatedInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
   /recommendations:
     get:
       operationId: get_recommendations
@@ -1440,6 +1453,20 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ApiErrorBody'}
+    delete:
+      operationId: delete_automation_jobs_id
+      summary: "Delete a finished job from the history"
+      tags: [automation]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      responses:
+        '204':
+          description: "Deleted. 400 while the job is active, or when it is the last try of an enabled want that is not in the library (turn the want off or remove it instead)."
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
   /automation/jobs/{id}/retry:
     post:
       operationId: post_automation_jobs_id_retry
@@ -1537,6 +1564,67 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /scripts:
+    get:
+      operationId: get_scripts
+      summary: "The scripts of the scripts folder and how each stands"
+      tags: [scripts]
+      responses:
+        '200':
+          description: "Every *.rhai file of the scripts folder, by name"
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/ScriptInfo'}
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /scripts/reload:
+    post:
+      operationId: post_scripts_reload
+      summary: "Read the scripts folder again and restart the scripts that are on"
+      tags: [scripts]
+      responses:
+        '200':
+          description: "The scripts after the reload. Needs a login, not an API key."
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/ScriptInfo'}
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
+  /scripts/{name}:
+    patch:
+      operationId: patch_scripts_name
+      summary: "Switch a script on or off; the choice is kept in [scripts] enabled of orf.toml"
+      tags: [scripts]
+      parameters:
+        - {name: name, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScriptPatch'
+      responses:
+        '200':
+          description: "The script, loaded from its file again when it was switched on. 404 when the folder has no such script. Needs a login, not an API key."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScriptInfo'
+        default:
+          description: "An error"
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ApiErrorBody'}
   /settings:
     get:
       operationId: get_settings
@@ -1581,11 +1669,14 @@ paths:
   /events:
     get:
       operationId: get_events
-      summary: "Recorded events, newest first"
+      summary: "Recorded events, oldest first, after a cursor"
       tags: [events]
+      parameters:
+        - {name: after, in: query, required: false, description: "Only events with an id above this one; pass the last id seen to page forward", schema: {type: integer, format: int64, default: 0}}
+        - {name: limit, in: query, required: false, description: "How many events, 1 to 1000", schema: {type: integer, minimum: 1, maximum: 1000, default: 100}}
       responses:
         '200':
-          description: "Recorded events, newest first"
+          description: "Recorded events, oldest first, after a cursor"
           content:
             application/json:
               schema:
@@ -1627,6 +1718,7 @@ components:
   securitySchemes:
     apiKey: {type: apiKey, in: header, name: X-API-Key}
     bearer: {type: http, scheme: bearer}
+    cookie: {type: apiKey, in: cookie, name: orf_session}
   schemas:
     ApiErrorBody:
       type: object
@@ -1682,9 +1774,12 @@ components:
       properties:
         id: {type: string}
         query: {type: string}
-        status: {type: string}
-        responses: {type: integer}
-        files: {type: integer}
+        status: {type: string, enum: [running, completed, cancelled, timed_out, response_limit_reached, file_limit_reached, failed]}
+        started_at: {type: integer, format: int64}
+        ended_at: {type: integer, format: int64, nullable: true}
+        response_count: {type: integer}
+        file_count: {type: integer}
+        locked_file_count: {type: integer}
     SearchResponse: {type: object, additionalProperties: true}
     TransferInfo:
       type: object
@@ -1696,6 +1791,12 @@ components:
         direction: {type: string, enum: [download, upload]}
         state: {type: object, additionalProperties: true, description: "Flattened into the transfer: state is queued, running, paused, completed, failed, cancelled or timed_out, with bytes and total for running and paused"}
         bytes_transferred: {type: integer}
+        average_speed: {type: integer}
+        queue_position: {type: integer, nullable: true}
+        local_path: {type: string, nullable: true}
+        requested_at: {type: integer, format: int64}
+        started_at: {type: integer, format: int64, nullable: true}
+        ended_at: {type: integer, format: int64, nullable: true}
     TransferBatch:
       type: object
       required: [action, ids]
@@ -1771,8 +1872,13 @@ components:
     UserStatus:
       type: object
       properties:
-        presence: {type: string}
+        user: {type: string}
+        presence: {type: string, enum: [offline, away, online]}
         privileged: {type: boolean}
+        average_speed: {type: integer, nullable: true}
+        uploads: {type: integer, nullable: true}
+        files: {type: integer, nullable: true}
+        directories: {type: integer, nullable: true}
     UserEndpoint: {type: object, additionalProperties: true}
     UserProfile: {type: object, additionalProperties: true}
     SharedListing: {type: object, additionalProperties: true}
@@ -1865,8 +1971,16 @@ components:
       required: [recommended, global, similar_users]
       properties:
         recommended: {type: array, items: {$ref: '#/components/schemas/ScoredItem'}}
+        unrecommended: {type: array, items: {$ref: '#/components/schemas/ScoredItem'}}
         global: {type: array, items: {$ref: '#/components/schemas/ScoredItem'}}
         similar_users: {type: array, items: {$ref: '#/components/schemas/SimilarUser'}}
+    ItemRelatedInfo:
+      type: object
+      required: [item, recommendations, users]
+      properties:
+        item: {type: string}
+        recommendations: {type: array, items: {$ref: '#/components/schemas/ScoredItem'}}
+        users: {type: array, items: {type: string}}
     PortCheck:
       type: object
       required: [ok, via, advice]
@@ -1882,24 +1996,24 @@ components:
       properties:
         id: {type: integer}
         kind: {$ref: '#/components/schemas/WantKind'}
-        target: {type: string, description: "The release or artist MBID; the text of a query want"}
+        target: {type: string, description: "The release or artist MBID; the text of a query want; the user name of a ListenBrainz or Last.fm feed"}
         title: {type: string}
         artist: {type: string}
         date: {type: string, description: "YYYY, YYYY-MM or YYYY-MM-DD; empty when unknown"}
         enabled: {type: boolean}
-        parent_id: {type: integer, nullable: true, description: "The artist want that added this release"}
+        parent_id: {type: integer, nullable: true, description: "The artist or feed want that added this want"}
         added_at: {type: integer}
         checked_at: {type: integer, nullable: true}
         fulfilled_at: {type: integer, nullable: true}
     WantKind:
       type: string
-      enum: [release, artist, query]
+      enum: [release, artist, query, listenbrainz, lastfm]
     AddWant:
       type: object
       required: [kind, target]
       properties:
         kind: {$ref: '#/components/schemas/WantKind'}
-        target: {type: string, description: "A release or artist MBID (or its musicbrainz.org URL); the text of a query want"}
+        target: {type: string, description: "A release or artist MBID (or its musicbrainz.org URL); the text of a query want; the user name of a ListenBrainz or Last.fm feed, whose loved tracks become query wants"}
     WantPatch:
       type: object
       required: [enabled]
@@ -1973,6 +2087,23 @@ components:
         enabled: {type: boolean, description: "Whether [automation] enabled is on"}
         next_search_at: {type: integer, nullable: true, description: "When the global search limit lets the next automation search go out"}
         active_jobs: {type: integer}
+    ScriptInfo:
+      type: object
+      required: [name, enabled, state, events, handled, errors, log]
+      properties:
+        name: {type: string, description: "The file name, which also identifies the script"}
+        enabled: {type: boolean, description: "Whether it is switched on in [scripts] enabled"}
+        state: {type: string, enum: [disabled, running, failed]}
+        error: {type: string, nullable: true, description: "Why it could not be loaded, or what its latest handler failed with"}
+        events: {type: array, items: {type: string}, description: "The events its handlers subscribed to"}
+        handled: {type: integer, description: "Events its handlers ran for since it was loaded"}
+        errors: {type: integer, description: "Handler runs that threw, ran out of time or were dropped since it was loaded"}
+        log: {type: array, items: {type: string}, description: "The latest lines it logged, oldest first"}
+    ScriptPatch:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: {type: boolean}
     MusicBrainzHit:
       type: object
       required: [mbid, title, artist, date, country, format, tracks, score]
@@ -1987,7 +2118,7 @@ components:
         score: {type: integer, minimum: 0, maximum: 100}
     AutomationEvent:
       description: |
-        The ServerEvent frames of automation. They are also raised on the daemon's event bus as `WantAdded`, `AutomationJobUpdated` (every stage change), `AutomationJobCompleted` and `AutomationJobFailed`, for webhooks and scripts.
+        The ServerEvent frames of automation. They are also raised on the daemon's event bus as `WantAdded`, `AutomationJobUpdated` (every stage change), `AutomationJobCompleted`, `AutomationJobFailed` and `AutomationJobCancelled`, for webhooks and scripts.
       oneOf:
         - type: object
           required: [type, want]
@@ -2004,6 +2135,11 @@ components:
           properties:
             type: {type: string, enum: [automation_job]}
             job: {$ref: '#/components/schemas/JobInfo'}
+        - type: object
+          required: [type, id]
+          properties:
+            type: {type: string, enum: [automation_job_removed]}
+            id: {type: integer}
         - type: object
           required: [type, job_id, candidates]
           properties:

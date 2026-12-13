@@ -14,7 +14,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use ipnet::IpNet;
 use orf_api::v1::Role;
 use serde_json::{Value, json};
@@ -80,6 +80,9 @@ impl Identity {
     }
 }
 
+/// How many addresses are tracked at once.
+const MAX_TRACKED: usize = 4096;
+
 struct Failures {
     count: u32,
     first_at: i64,
@@ -119,6 +122,18 @@ impl Lockouts {
                 .locked_until
                 .map_or(now - entry.first_at < window, |until| until > now)
         });
+        if map.len() >= MAX_TRACKED && !map.contains_key(&ip) {
+            // Full of addresses still inside their window: forget the one that began first,
+            // unless it is locked out.
+            let oldest = map
+                .iter()
+                .filter(|(_, entry)| entry.locked_until.is_none())
+                .min_by_key(|(_, entry)| entry.first_at)
+                .map(|(ip, _)| *ip);
+            if let Some(oldest) = oldest {
+                map.remove(&oldest);
+            }
+        }
         let entry = map.entry(ip).or_insert(Failures {
             count: 0,
             first_at: now,

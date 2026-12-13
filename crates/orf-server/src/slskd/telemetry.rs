@@ -201,6 +201,9 @@ pub async fn summary(State(daemon): State<Arc<Daemon>>, Query(params): Query<Par
     Ok(json(&by_direction(&refs, false)))
 }
 
+/// A year, in minutes: the longest interval a histogram takes.
+const MAX_INTERVAL_MINUTES: i64 = 525_600;
+
 pub async fn histogram(State(daemon): State<Arc<Daemon>>, Query(params): Query<Params>) -> Reply {
     let now = time::now_ms();
     let (start, end) = window(&params, now - WEEK_MS, now)?;
@@ -213,9 +216,12 @@ pub async fn histogram(State(daemon): State<Arc<Daemon>>, Query(params): Query<P
     if params.interval.is_some_and(|i| i <= 1) {
         return Err(bad("Interval must be greater than 1").into());
     }
+    if params.interval.is_some_and(|i| i > MAX_INTERVAL_MINUTES) {
+        return Err(bad("Interval must not be longer than a year").into());
+    }
     let wanted = direction(&params, false)?;
     let seconds = match params.interval {
-        Some(minutes) => minutes.saturating_mul(60),
+        Some(minutes) => minutes * 60,
         None => ((end - start) / 1000 / params.buckets.unwrap_or(100)).max(1),
     };
     if (end - start) / 1000 / seconds >= MAX_BUCKETS {
@@ -265,7 +271,10 @@ pub async fn leaderboard(State(daemon): State<Arc<Daemon>>, Query(params): Query
     let (limit, offset) = paging(&params)?;
     let rows = finished(&daemon, Some(wanted), None, range).await?;
     let mut users: BTreeMap<&str, Vec<&TransferRecord>> = BTreeMap::new();
-    for row in rows.iter().filter(|row| row.state.0 == 48) {
+    for row in rows
+        .iter()
+        .filter(|row| row.state == TransferStates::COMPLETED | TransferStates::SUCCEEDED)
+    {
         users.entry(&row.username).or_default().push(row);
     }
     let mut entries: Vec<(&str, Map<String, Value>)> = users

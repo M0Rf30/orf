@@ -105,10 +105,18 @@ impl From<orf_automation::Error> for ApiError {
         let status = match &error {
             E::NotFound(_) => StatusCode::NOT_FOUND,
             E::Invalid(_) => StatusCode::BAD_REQUEST,
-            E::MusicBrainz(_) => StatusCode::BAD_GATEWAY,
+            E::MusicBrainz(_) | E::Service(_) => StatusCode::BAD_GATEWAY,
             E::Store(_) | E::Task(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
         Self::new(status, error.to_string())
+    }
+}
+
+impl From<orf_script::Error> for ApiError {
+    fn from(error: orf_script::Error) -> Self {
+        match error {
+            orf_script::Error::NotFound(_) => Self::not_found(error.to_string()),
+        }
     }
 }
 
