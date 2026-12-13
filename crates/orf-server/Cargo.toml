@@ -32,7 +32,7 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "rus
 # The relay agent's WebSocket to its controller, and the TLS config for `ignore_certificate_errors`.
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
-getrandom = "0.3"
+getrandom = "0.4"
 md-5 = "0.10"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry"] }
 # The web UI, packed by build.rs, and its brotli decoder for clients that do not take `br`.

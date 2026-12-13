@@ -5170,7 +5170,7 @@ dependencies = [
 name = "orf-automation"
 version = "0.4.1"
 dependencies = [
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "md-5 0.10.6",
  "orf-api",
  "orf-core",
@@ -5191,7 +5191,7 @@ name = "orf-core"
 version = "0.4.1"
 dependencies = [
  "dirs 7.0.0",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "igd-next",
  "maxminddb",
  "notify",
@@ -5235,7 +5235,7 @@ dependencies = [
  "brotli",
  "brotli-decompressor",
  "futures-util",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "hmac",
  "http-body-util",
  "ipnet",
