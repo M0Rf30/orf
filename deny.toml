@@ -71,7 +71,7 @@ unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 allow-git = [
     # The protocol library fork (docs/development/soulseek-rs-fork.md)
-    "https://github.com/M0Rf30/soulseek-rs",
+    "https://github.com/M0Rf30/soulseek-rs-upstream",
     # The UI toolkit fork the desktop window is built on (patched in the workspace manifest)
     "https://github.com/M0Rf30/gpui-ce",
     # Audio properties for the share scanner, and what tagcore is built on

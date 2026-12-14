@@ -1,12 +1,12 @@
 # soulseek-rs fork
 
-`soulseek-rs-lib` (v21.0.0, MIT, no dependencies besides `libc` on unix) implements every Soulseek message still in use, as listed in its `docs/protocol-coverage.md`. Three things stand in orf's way:
+`soulseek-rs-lib` (v22.0.0, MIT, no dependencies besides `libc` on unix) implements every Soulseek message still in use, as listed in its `docs/protocol-coverage.md`. Three things stand in orf's way:
 
 - The lib is a set of blocking `std::net` actors.
 - Results used to come out only through polling: `take_private_messages`, `take_room_events`, `take_upload_events`, `take_browse_result` and `get_search_results`.
 - Downloads always go to `{final}.{md5[..8]}.part`, and the resume offset is always the length of that `.part` file.
 
-The fork lives at `M0Rf30/soulseek-rs`, branch `orf`. Each patch below is a separate upstream PR and adds no dependencies.
+The fork lives at `M0Rf30/soulseek-rs-upstream`, branch `orf`, rebased onto upstream `develop`. Each patch below is a separate upstream PR and adds no dependencies. Patch 8 is upstream (michel/soulseek-rs#222), so the branch no longer carries it.
 
 | # | Patch | Needed for |
 |---|---|---|
@@ -24,7 +24,7 @@ Not planned: obfuscated connections. Nicotine+ doesn't implement them either.
 
 ## How orf uses it
 
-The fork's patches 1–9 are in use, pinned in `Cargo.lock` at the head of the `orf` branch.
+The fork's patches 1–7 and 9 are in use, pinned in `Cargo.lock` at the head of the `orf` branch.
 
 - `orf-core` reads `Client::subscribe()` on one thread per session and turns what it gets into its own events and into answers for the searches, downloads and browses waiting for them. Nothing polls the library.
 - The word index (`shares`) implements the fork's `ShareIndex`, and the upload policy implements `UploadPolicy`; orf has no copies of those traits. The policy never panics: a panic refuses the request.

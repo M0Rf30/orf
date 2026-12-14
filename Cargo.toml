@@ -25,7 +25,7 @@ orf-ui = { path = "crates/orf-ui" }
 # The protocol library: the M0Rf30 fork, branch `orf` (see
 # docs/development/soulseek-rs-fork.md). The exact commit is pinned in
 # Cargo.lock; `cargo update -p soulseek-rs-lib` moves it.
-soulseek-rs-lib = { git = "https://github.com/M0Rf30/soulseek-rs", branch = "orf" }
+soulseek-rs-lib = { git = "https://github.com/M0Rf30/soulseek-rs-upstream", branch = "orf" }
 
 # The state database. `bundled` builds SQLite from source, so no system library is needed.
 rusqlite = { version = "0.44", features = ["bundled"] }
@@ -36,7 +36,7 @@ tagcore = { git = "https://github.com/M0Rf30/tagcore", tag = "v0.1.5" }
 notify = "9"
 regex = "1"
 # GeoIP lookups in a DB-IP Lite country database, for the upload geo-block.
-maxminddb = "0.33"
+maxminddb = "0.34"
 # UPnP-IGD port mapping.
 igd-next = "0.18"
 unicode-general-category = "1"

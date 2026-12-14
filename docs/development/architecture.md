@@ -7,7 +7,7 @@ The design is based on these upstream commits (2026-12-08): soulseek-rs `955cc17
 | Decision | Choice | Why |
 |---|---|---|
 | Licence | **GPL-3.0-or-later**, except `orf-api`, which is **MIT OR Apache-2.0** | tagcore is GPL-3.0-or-later, so any binary that links it is GPL. rmpd is MIT/Apache, so it links only `orf-api`. Nicotine+ has the same licence, so its logic and translations can be reused. |
-| Protocol | Fork `michel/soulseek-rs` as `M0Rf30/soulseek-rs`, branch `orf`, pinned by rev. Every patch goes upstream. | The lib implements every message still in use, but it lacks hooks orf needs ([fork](soulseek-rs-fork.md)). This follows the existing `mpd_client` and Symphonia `rmpd-next` forks. |
+| Protocol | Fork `michel/soulseek-rs` as `M0Rf30/soulseek-rs-upstream`, branch `orf`, pinned by rev. Every patch goes upstream. | The lib implements every message still in use, but it lacks hooks orf needs ([fork](soulseek-rs-fork.md)). This follows the existing `mpd_client` and Symphonia `rmpd-next` forks. |
 | Lib runtime | Keep the lib's blocking actor threads and bridge them to tokio | The engine is tested end to end against soulfind. Rewrite only if the stress benchmarks show thread pressure. |
 | wasm32 | The browser build is UI only, a client of `orfd` | Browsers cannot open TCP connections or accept peer connections. |
 | UI | A new interface in pure gpui (gpui-ce), one codebase for desktop and wasm32. Designed first with the open-design skills; the design system is in `design/system/orf/`. | Same build approach as aulos. No HTML or JavaScript UI ships, and slskd's React UI is not supported. |
