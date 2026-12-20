@@ -47,9 +47,177 @@
         color: #b9b09f;
         pointer-events: none;
       }
+      /* The sign-in form: real inputs, so paste and password managers work (the app draws on a
+         canvas, which has neither). It sits over the canvas until the session is valid. */
+      #login {
+        position: fixed;
+        inset: 0;
+        z-index: 10;
+        display: grid;
+        place-items: center;
+        padding: 16px;
+        background: #0c0a09;
+        font: 15px system-ui, sans-serif;
+        color: #e7e0d2;
+      }
+      #login[hidden] {
+        display: none;
+      }
+      #login form {
+        box-sizing: border-box;
+        width: min(360px, 100%);
+        display: grid;
+        gap: 12px;
+        padding: 24px;
+        border: 1px solid #2c2722;
+        border-radius: 12px;
+        background: #171310;
+      }
+      #login h1 {
+        margin: 0 0 4px;
+        font-size: 22px;
+        font-weight: 600;
+      }
+      #login label {
+        display: grid;
+        gap: 4px;
+        font-size: 13px;
+        color: #b9b09f;
+      }
+      #login input {
+        font: inherit;
+        padding: 9px 10px;
+        border: 1px solid #3a342d;
+        border-radius: 8px;
+        background: #0c0a09;
+        color: #e7e0d2;
+      }
+      #login input:focus {
+        outline: 2px solid #d9a441;
+        outline-offset: -1px;
+      }
+      #login button {
+        font: inherit;
+        font-weight: 600;
+        padding: 10px;
+        border: 0;
+        border-radius: 8px;
+        background: #d9a441;
+        color: #1b1409;
+        cursor: pointer;
+      }
+      #login button:disabled {
+        opacity: 0.6;
+        cursor: default;
+      }
+      #login-error {
+        min-height: 1.2em;
+        margin: 0;
+        font-size: 13px;
+        color: #e5776b;
+      }
+      @media (prefers-color-scheme: light) {
+        #login {
+          background: #f6f1e7;
+          color: #2a251d;
+        }
+        #login form {
+          background: #fffdf8;
+          border-color: #d8cfbd;
+        }
+        #login label {
+          color: #4a4439;
+        }
+        #login input {
+          background: #fff;
+          border-color: #c9bfa9;
+          color: #2a251d;
+        }
+        #login-error {
+          color: #b3261e;
+        }
+      }
     </style>
   </head>
   <body>
     <div id="loading">Loading orf…</div>
+    <div id="login" hidden>
+      <form id="login-form" method="post" action="./api/orf/v1/session/login">
+        <h1>orf</h1>
+        <label>
+          Username
+          <input name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required />
+        </label>
+        <label>
+          Password
+          <input name="password" type="password" autocomplete="current-password" required />
+        </label>
+        <p id="login-error" role="alert"></p>
+        <button type="submit">Sign in</button>
+      </form>
+    </div>
+    <script>
+      // Without a session the page shows the form above; with one (or on a daemon that asks for
+      // none) the app underneath just runs. The paths are relative, so any url_base works.
+      (function () {
+        var api = "./api/orf/v1/session";
+        var box = document.getElementById("login");
+        var form = document.getElementById("login-form");
+        var error = document.getElementById("login-error");
+        var button = form.querySelector("button");
+        var last = form.elements.username;
+        form.addEventListener("focusin", function (e) {
+          last = e.target;
+        });
+        // The canvas keeps a hidden input of its own and may take the focus: give it back.
+        document.addEventListener("focusin", function (e) {
+          if (!box.hidden && !form.contains(e.target)) last.focus();
+        });
+        fetch(api, { credentials: "include", cache: "no-store" })
+          .then(function (r) {
+            if (r.status === 401 || r.status === 403) {
+              box.hidden = false;
+              form.elements.username.focus();
+            }
+          })
+          .catch(function () {});
+        form.addEventListener("submit", function (e) {
+          e.preventDefault();
+          error.textContent = "";
+          button.disabled = true;
+          fetch("./api/orf/v1/session/login", {
+            method: "POST",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              username: form.elements.username.value,
+              password: new FormData(form).get("password"),
+            }),
+          })
+            .then(function (r) {
+              if (r.ok) {
+                form.elements.password.value = "";
+                // The app starts over with the cookie.
+                location.reload();
+                return;
+              }
+              button.disabled = false;
+              if (r.status === 401) {
+                error.textContent = "Wrong username or password.";
+              } else if (r.status === 429) {
+                var wait = r.headers.get("Retry-After");
+                error.textContent =
+                  "Too many attempts" + (wait ? ", try again in " + wait + " s." : ", try again later.");
+              } else {
+                error.textContent = "Sign-in failed (" + r.status + ").";
+              }
+            })
+            .catch(function () {
+              button.disabled = false;
+              error.textContent = "The daemon cannot be reached.";
+            });
+        });
+      })();
+    </script>
   </body>
 </html>

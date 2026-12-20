@@ -359,6 +359,13 @@ impl Root {
     }
 
     fn signed_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // In the browser the page's own HTML form signs in (so that paste and password managers
+        // work): a reload finds no session and brings it back.
+        #[cfg(target_arch = "wasm32")]
+        if let Some(window) = web_sys::window() {
+            let _ = window.location().reload();
+            return;
+        }
         // The app kept the preferences while it ran; what Root holds is from before.
         if let Phase::App(app) = &self.phase {
             self.prefs = app.read(cx).prefs.clone();

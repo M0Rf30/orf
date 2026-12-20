@@ -49,6 +49,15 @@ pub fn bind_keys(cx: &mut App) {
         InputCancel,
         Some(DEFAULT_INPUT_CONTEXT),
     )]);
+    // The browser has no synchronous clipboard read: the Paste action finds nothing, and its
+    // handled key press would also swallow the browser's own `paste` event, the one that carries
+    // the text. Without the binding the key falls through and gpui-ce inserts the event's text.
+    #[cfg(target_arch = "wasm32")]
+    cx.bind_keys([gpui::KeyBinding::new(
+        "secondary-v",
+        gpui::NoAction,
+        Some(DEFAULT_INPUT_CONTEXT),
+    )]);
 }
 
 /// The state behind one text field. Cheap to clone; all clones are the same field.
