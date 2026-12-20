@@ -10,6 +10,11 @@
     <meta name="color-scheme" content="dark light" />
     <title>orf</title>
     <link data-trunk rel="icon" type="image/png" href="../orf-ui/assets/icon-256.png" />
+    <link data-trunk rel="copy-file" href="../orf-ui/assets/fonts/Geist-Regular.ttf" data-target-path="fonts" />
+    <link data-trunk rel="copy-file" href="../orf-ui/assets/fonts/Geist-Medium.ttf" data-target-path="fonts" />
+    <link data-trunk rel="copy-file" href="../orf-ui/assets/fonts/Geist-SemiBold.ttf" data-target-path="fonts" />
+    <link data-trunk rel="copy-file" href="../orf-ui/assets/fonts/Fraunces-450.ttf" data-target-path="fonts" />
+    <link data-trunk rel="copy-file" href="../orf-ui/assets/fonts/Fraunces-600.ttf" data-target-path="fonts" />
     <link data-trunk rel="rust" data-bin="orf-web" data-wasm-opt="z" data-wasm-opt-params="--all-features" />
     <style>
       html,
@@ -47,133 +52,409 @@
         color: #b9b09f;
         pointer-events: none;
       }
-      /* The sign-in form: real inputs, so paste and password managers work (the app draws on a
-         canvas, which has neither). It sits over the canvas until the session is valid. */
+      /* The fonts of the app (crates/orf-ui/assets/fonts), copied into dist/fonts by trunk. */
+      @font-face {
+        font-family: "Geist";
+        font-weight: 400;
+        src: url("./fonts/Geist-Regular.ttf") format("truetype");
+      }
+      @font-face {
+        font-family: "Geist";
+        font-weight: 500;
+        src: url("./fonts/Geist-Medium.ttf") format("truetype");
+      }
+      @font-face {
+        font-family: "Geist";
+        font-weight: 600;
+        src: url("./fonts/Geist-SemiBold.ttf") format("truetype");
+      }
+      @font-face {
+        font-family: "Fraunces";
+        font-weight: 450;
+        src: url("./fonts/Fraunces-450.ttf") format("truetype");
+      }
+      @font-face {
+        font-family: "Fraunces";
+        font-weight: 600;
+        src: url("./fonts/Fraunces-600.ttf") format("truetype");
+      }
+      /* The sign-in page: real inputs, so paste and password managers work (the app draws on a
+         canvas, which has neither). It copies the app's connect screen (orf-ui session.rs,
+         Root::bar and Root::form) and the colours of Theme::night and Theme::paper (theme.rs). */
       #login {
+        --bg: #0c0a09;
+        --panel: #131009;
+        --titlebar: #1a1612;
+        --surface: #1a1612;
+        --surface-2: #231e19;
+        --fg: #f4ede3;
+        --fg-2: #d6cbbd;
+        --muted: #a39786;
+        --meta: #9a8f7e;
+        --border: rgba(255, 236, 210, 0.09);
+        --accent: #d9a441;
+        --accent-string: rgba(217, 164, 65, 0.7);
+        --accent-fg: #e8b95a;
+        --accent-on: #1b1204;
+        --accent-hover: #ebba5e;
+        --accent-ring: rgba(217, 164, 65, 0.13);
+        --danger: #f0706a;
+        --shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 236, 210, 0.1);
+        color-scheme: dark;
         position: fixed;
         inset: 0;
         z-index: 10;
-        display: grid;
-        place-items: center;
-        padding: 16px;
-        background: #0c0a09;
-        font: 15px system-ui, sans-serif;
-        color: #e7e0d2;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        background: var(--bg);
+        color: var(--fg-2);
+        font: 13px/1.45 "Geist", system-ui, sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      #login[data-theme="paper"] {
+        --bg: #e6dccb;
+        --panel: #f8f3ea;
+        --titlebar: #f0e9db;
+        --surface: #f0e9db;
+        --surface-2: #e8dfcd;
+        --fg: #1d1812;
+        --fg-2: #3b3329;
+        --muted: #574d40;
+        --meta: #655a4b;
+        --border: rgba(60, 40, 14, 0.14);
+        --accent: #b27a14;
+        --accent-string: rgba(178, 122, 20, 0.7);
+        --accent-fg: #84560a;
+        --accent-on: #1d1812;
+        --accent-hover: #9a680c;
+        --accent-ring: rgba(178, 122, 20, 0.13);
+        --danger: #b3322b;
+        --shadow-dialog: 0 24px 56px rgba(60, 40, 14, 0.3), 0 0 0 1px rgba(60, 40, 14, 0.14);
+        color-scheme: light;
       }
       #login[hidden] {
         display: none;
       }
-      #login form {
-        box-sizing: border-box;
-        width: min(360px, 100%);
-        display: grid;
+      #login .bar {
+        flex: none;
+        display: flex;
+        align-items: center;
         gap: 12px;
-        padding: 24px;
-        border: 1px solid #2c2722;
-        border-radius: 12px;
-        background: #171310;
+        height: 40px;
+        padding: 0 12px 0 16px;
+        background: var(--titlebar);
+        border-bottom: 1px solid var(--border);
       }
-      #login h1 {
-        margin: 0 0 4px;
-        font-size: 22px;
-        font-weight: 600;
+      #login .brand {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        flex: 1;
+        font: 600 22px/1 "Fraunces", Georgia, serif;
+        color: var(--fg);
       }
-      #login label {
+      .mark {
+        flex: none;
+        fill: none;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .mark .body {
+        stroke: var(--fg);
+      }
+      .mark .string {
+        stroke: var(--accent);
+      }
+      .mark .bead {
+        fill: var(--accent);
+      }
+      #login .theme {
         display: grid;
-        gap: 4px;
-        font-size: 13px;
-        color: #b9b09f;
-      }
-      #login input {
-        font: inherit;
-        padding: 9px 10px;
-        border: 1px solid #3a342d;
-        border-radius: 8px;
-        background: #0c0a09;
-        color: #e7e0d2;
-      }
-      #login input:focus {
-        outline: 2px solid #d9a441;
-        outline-offset: -1px;
-      }
-      #login button {
-        font: inherit;
-        font-weight: 600;
-        padding: 10px;
+        place-items: center;
+        width: 28px;
+        height: 28px;
+        padding: 0;
         border: 0;
-        border-radius: 8px;
-        background: #d9a441;
-        color: #1b1409;
+        border-radius: 6px;
+        background: none;
+        color: var(--muted);
         cursor: pointer;
       }
-      #login button:disabled {
-        opacity: 0.6;
+      #login .theme:hover {
+        background: var(--surface-2);
+        color: var(--fg);
+      }
+      #login .theme svg {
+        width: 16px;
+        height: 16px;
+      }
+      #login[data-theme="night"] .moon,
+      #login[data-theme="paper"] .sun {
+        display: none;
+      }
+      #login .stage {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        overflow: auto;
+        background: linear-gradient(180deg, var(--surface-2) 0%, var(--panel) 70%);
+      }
+      #login .cord {
+        flex: 1;
+        width: 2px;
+        min-height: 16px;
+        background: var(--accent-string);
+      }
+      #login .spacer {
+        flex: 1;
+      }
+      #login .wrap {
+        flex: none;
+        box-sizing: border-box;
+        display: flex;
+        justify-content: center;
+        width: 100%;
+        padding: 0 24px;
+      }
+      @media (min-width: 520px) {
+        #login .wrap {
+          padding: 0;
+        }
+      }
+      #login form {
+        box-sizing: border-box;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        width: 100%;
+        max-width: 440px;
+        padding: 24px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        box-shadow: var(--shadow-dialog);
+      }
+      #login .head {
+        display: flex;
+        justify-content: center;
+      }
+      #login h1 {
+        margin: 0;
+        font: 450 28px/1.1 "Fraunces", Georgia, serif;
+        color: var(--fg);
+      }
+      #login .fields {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      #login label {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      #login label > span {
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--muted);
+      }
+      #login input {
+        box-sizing: border-box;
+        height: 36px;
+        padding: 0 10px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: var(--surface);
+        color: var(--fg);
+        font: 14px "Geist", system-ui, sans-serif;
+        outline: none;
+      }
+      #login input::placeholder {
+        color: var(--meta);
+      }
+      #login input::selection {
+        background: var(--accent-ring);
+      }
+      #login input:focus {
+        border-color: var(--accent-fg);
+        box-shadow: 0 0 0 3px var(--accent-ring);
+      }
+      #login input[aria-invalid="true"] {
+        border-color: var(--danger);
+      }
+      #login .fine {
+        margin: 0;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      #login .fine.bad {
+        color: var(--danger);
+      }
+      #login button[type="submit"] {
+        height: 40px;
+        padding: 0 12px;
+        border: 1px solid var(--accent);
+        border-radius: 6px;
+        background: var(--accent);
+        color: var(--accent-on);
+        font: 600 14px/16px "Geist", system-ui, sans-serif;
+        cursor: pointer;
+      }
+      #login button[type="submit"]:hover {
+        background: var(--accent-hover);
+        border-color: var(--accent-hover);
+      }
+      #login button[type="submit"]:disabled {
+        opacity: 0.45;
         cursor: default;
       }
-      #login-error {
-        min-height: 1.2em;
-        margin: 0;
-        font-size: 13px;
-        color: #e5776b;
-      }
-      @media (prefers-color-scheme: light) {
-        #login {
-          background: #f6f1e7;
-          color: #2a251d;
-        }
-        #login form {
-          background: #fffdf8;
-          border-color: #d8cfbd;
-        }
-        #login label {
-          color: #4a4439;
-        }
-        #login input {
-          background: #fff;
-          border-color: #c9bfa9;
-          color: #2a251d;
-        }
-        #login-error {
-          color: #b3261e;
-        }
+      #login button:focus-visible {
+        outline: 2px solid var(--accent-fg);
+        outline-offset: 2px;
       }
     </style>
   </head>
   <body>
     <div id="loading">Loading orf…</div>
-    <div id="login" hidden>
-      <form id="login-form" method="post" action="./api/orf/v1/session/login">
-        <h1>orf</h1>
-        <label>
-          Username
-          <input name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required />
-        </label>
-        <label>
-          Password
-          <input name="password" type="password" autocomplete="current-password" required />
-        </label>
-        <p id="login-error" role="alert"></p>
-        <button type="submit">Sign in</button>
-      </form>
+    <div id="login" data-theme="night" hidden>
+      <div class="bar">
+        <div class="brand">
+          <svg class="mark" width="26" height="26" viewBox="0 0 32 32" aria-hidden="true">
+            <path class="body" d="M9.5 19C4.5 15.5 5.5 9 7.5 5.5M22.5 19C27.5 15.5 26.5 9 24.5 5.5M6 5.5h20M9.5 19h13c0 5-3 8-6.5 8s-6.5-3-6.5-8z" stroke-width="2" />
+            <path class="body" d="M12.5 6.5V19M19.5 6.5V19" stroke-opacity=".55" stroke-width="1.4" />
+            <path class="string" d="M16 6.5V28.5" stroke-width="2.2" />
+            <circle class="bead" cx="16" cy="30.2" r="1.6" />
+          </svg>
+          orf
+        </div>
+        <button class="theme" type="button" id="login-theme">
+          <svg class="sun" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M120,40V16a8,8,0,0,1,16,0V40a8,8,0,0,1-16,0Zm72,88a64,64,0,1,1-64-64A64.07,64.07,0,0,1,192,128Zm-16,0a48,48,0,1,0-48,48A48.05,48.05,0,0,0,176,128ZM58.34,69.66A8,8,0,0,0,69.66,58.34l-16-16A8,8,0,0,0,42.34,53.66Zm0,116.68-16,16a8,8,0,0,0,11.32,11.32l16-16a8,8,0,0,0-11.32-11.32ZM192,72a8,8,0,0,0,5.66-2.34l16-16a8,8,0,0,0-11.32-11.32l-16,16A8,8,0,0,0,192,72Zm5.66,114.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32-11.32ZM48,128a8,8,0,0,0-8-8H16a8,8,0,0,0,0,16H40A8,8,0,0,0,48,128Zm80,80a8,8,0,0,0-8,8v24a8,8,0,0,0,16,0V216A8,8,0,0,0,128,208Zm112-88H216a8,8,0,0,0,0,16h24a8,8,0,0,0,0-16Z"/></svg>
+          <svg class="moon" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="currentColor"><path d="M233.54,142.23a8,8,0,0,0-8-2,88.08,88.08,0,0,1-109.8-109.8,8,8,0,0,0-10-10,104.84,104.84,0,0,0-52.91,37A104,104,0,0,0,136,224a103.09,103.09,0,0,0,62.52-20.88,104.84,104.84,0,0,0,37-52.91A8,8,0,0,0,233.54,142.23ZM188.9,190.34A88,88,0,0,1,65.66,67.11a89,89,0,0,1,31.4-26A106,106,0,0,0,96,56,104.11,104.11,0,0,0,200,160a106,106,0,0,0,14.92-1.06A89,89,0,0,1,188.9,190.34Z"/></svg>
+        </button>
+      </div>
+      <div class="stage">
+        <div class="cord"></div>
+        <div class="wrap">
+          <form id="login-form" method="post" action="./api/orf/v1/session/login">
+            <div class="head">
+              <svg class="mark" width="44" height="44" viewBox="0 0 32 32" aria-hidden="true">
+                <path class="body" d="M9.5 19C4.5 15.5 5.5 9 7.5 5.5M22.5 19C27.5 15.5 26.5 9 24.5 5.5M6 5.5h20M9.5 19h13c0 5-3 8-6.5 8s-6.5-3-6.5-8z" stroke-width="2" />
+                <path class="body" d="M12.5 6.5V19M19.5 6.5V19" stroke-opacity=".55" stroke-width="1.4" />
+                <path class="string" d="M16 6.5V28.5" stroke-width="2.2" />
+                <circle class="bead" cx="16" cy="30.2" r="1.6" />
+              </svg>
+            </div>
+            <h1 data-t="title">Connect to your orfd.</h1>
+            <div class="fields">
+              <label>
+                <span data-t="username">Username</span>
+                <input name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required />
+              </label>
+              <label>
+                <span data-t="password">Password</span>
+                <input name="password" type="password" autocomplete="current-password" required />
+                <p id="login-note" class="fine" role="alert" data-t="hint">The account of orfd, not your Soulseek one.</p>
+              </label>
+            </div>
+            <button type="submit" data-t="connect">Connect</button>
+          </form>
+        </div>
+        <div class="spacer"></div>
+      </div>
     </div>
     <script>
       // Without a session the page shows the form above; with one (or on a daemon that asks for
       // none) the app underneath just runs. The paths are relative, so any url_base works.
       (function () {
-        var api = "./api/orf/v1/session";
+        // The app's strings (orf-ui/i18n/*/orf-ui.ftl, the gate-* keys) for the languages it has.
+        var strings = {
+          en: {
+            title: "Connect to your orfd.",
+            username: "Username",
+            password: "Password",
+            hint: "The account of orfd, not your Soulseek one.",
+            connect: "Connect",
+            connecting: "Connecting…",
+            wrong: "Wrong username or password.",
+            unreachable: "Can't reach orfd.",
+            busy: "Too many attempts. Try again in {s} s.",
+            busyLater: "Too many attempts. Try again later.",
+            failed: "orfd refused the sign-in ({status}).",
+            tipTheme: "Switch theme",
+          },
+          it: {
+            title: "Collegati al tuo orfd.",
+            username: "Nome utente",
+            password: "Password",
+            hint: "L'account di orfd, non quello Soulseek.",
+            connect: "Collegati",
+            connecting: "Mi collego…",
+            wrong: "Nome utente o password errati.",
+            unreachable: "Impossibile raggiungere orfd.",
+            busy: "Troppi tentativi. Riprova tra {s} s.",
+            busyLater: "Troppi tentativi. Riprova più tardi.",
+            failed: "orfd ha rifiutato l'accesso ({status}).",
+            tipTheme: "Cambia tema",
+          },
+        };
+        // The window's preferences (uiprefs.rs keeps them as JSON under "orf.ui").
+        var prefs = {};
+        try {
+          prefs = JSON.parse(localStorage.getItem("orf.ui") || "{}") || {};
+        } catch (e) {}
+        var lang = prefs.language && prefs.language !== "auto" ? prefs.language : (navigator.language || "en");
+        var s = strings[lang.slice(0, 2).toLowerCase()] || strings.en;
+        document.documentElement.lang = s === strings.it ? "it" : "en";
+
         var box = document.getElementById("login");
         var form = document.getElementById("login-form");
-        var error = document.getElementById("login-error");
+        var note = document.getElementById("login-note");
         var button = form.querySelector("button");
+        var password = form.elements.password;
+        var toggle = document.getElementById("login-theme");
+        Array.prototype.forEach.call(box.querySelectorAll("[data-t]"), function (el) {
+          el.textContent = s[el.getAttribute("data-t")];
+        });
+        toggle.title = s.tipTheme;
+        toggle.setAttribute("aria-label", s.tipTheme);
+
+        // "system" follows the browser, as the app follows the desktop (dark without a preference).
+        var dark = matchMedia("(prefers-color-scheme: light)");
+        function applyTheme() {
+          var theme = prefs.theme === "night" || prefs.theme === "paper" ? prefs.theme : dark.matches ? "paper" : "night";
+          box.setAttribute("data-theme", theme);
+        }
+        applyTheme();
+        dark.addEventListener("change", applyTheme);
+        // As the app's toggle: the other of night and paper, saved for the app as well.
+        toggle.addEventListener("click", function () {
+          prefs.theme = box.getAttribute("data-theme") === "night" ? "paper" : "night";
+          try {
+            var saved = JSON.parse(localStorage.getItem("orf.ui") || "{}") || {};
+            saved.theme = prefs.theme;
+            localStorage.setItem("orf.ui", JSON.stringify(saved));
+          } catch (e) {}
+          applyTheme();
+        });
+
+        function say(text, bad) {
+          note.textContent = text;
+          note.classList.toggle("bad", bad);
+          password.setAttribute("aria-invalid", bad ? "true" : "false");
+        }
+
         var last = form.elements.username;
         form.addEventListener("focusin", function (e) {
           last = e.target;
         });
         // The canvas keeps a hidden input of its own and may take the focus: give it back.
         document.addEventListener("focusin", function (e) {
-          if (!box.hidden && !form.contains(e.target)) last.focus();
+          if (!box.hidden && !box.contains(e.target)) last.focus();
         });
-        fetch(api, { credentials: "include", cache: "no-store" })
+        fetch("./api/orf/v1/session", { credentials: "include", cache: "no-store" })
           .then(function (r) {
             if (r.status === 401 || r.status === 403) {
               box.hidden = false;
@@ -183,8 +464,13 @@
           .catch(function () {});
         form.addEventListener("submit", function (e) {
           e.preventDefault();
-          error.textContent = "";
           button.disabled = true;
+          button.textContent = s.connecting;
+          function done(text) {
+            button.disabled = false;
+            button.textContent = s.connect;
+            say(text, true);
+          }
           fetch("./api/orf/v1/session/login", {
             method: "POST",
             credentials: "include",
@@ -196,25 +482,22 @@
           })
             .then(function (r) {
               if (r.ok) {
-                form.elements.password.value = "";
+                password.value = "";
                 // The app starts over with the cookie.
                 location.reload();
                 return;
               }
-              button.disabled = false;
               if (r.status === 401) {
-                error.textContent = "Wrong username or password.";
+                done(s.wrong);
               } else if (r.status === 429) {
                 var wait = r.headers.get("Retry-After");
-                error.textContent =
-                  "Too many attempts" + (wait ? ", try again in " + wait + " s." : ", try again later.");
+                done(wait ? s.busy.replace("{s}", wait) : s.busyLater);
               } else {
-                error.textContent = "Sign-in failed (" + r.status + ").";
+                done(s.failed.replace("{status}", r.status));
               }
             })
             .catch(function () {
-              button.disabled = false;
-              error.textContent = "The daemon cannot be reached.";
+              done(s.unreachable);
             });
         });
       })();
