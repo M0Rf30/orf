@@ -15,9 +15,14 @@ on:
       - "[0-9]+.[0-9]+.[0-9]+"
   workflow_dispatch:
 
+# The same set as ci.yml: the CARGO_* and RUST_* variables are part of rust-cache's key, so the
+# lint, test and web jobs here restore the caches CI saved on main.
 env:
   CARGO_TERM_COLOR: always
   CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  RUST_BACKTRACE: 1
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
   # System libraries gpui-ce (orf-ui) links against; same list as ci.yml.
   APT_DEPS: >-
     pkg-config
@@ -42,31 +47,16 @@ permissions:
   contents: read
 
 jobs:
-  # The same gate ci.yml enforces: a tag can point at a commit that never passed CI.
-  test:
-    name: Build, test, lint
+  # Everything below starts at once. Nothing is published (container image, GitHub Release) before
+  # version, lint and test pass; the web UI and the release builds run meanwhile, since a tag can
+  # point at a commit that never passed CI only rarely and the builds take the longest.
+  version:
+    name: Version
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
-
-      - name: Install system libraries
-        run: |
-          sudo apt-get update
-          # shellcheck disable=SC2086
-          sudo apt-get install -y $APT_DEPS
-
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-
-      - name: Setup Rust cache
-        uses: Swatinem/rust-cache@v2
-        with:
-          cache-on-failure: true
 
       - name: Resolve crate version
         id: version
@@ -85,11 +75,65 @@ jobs:
             exit 1
           fi
 
+  # The same gate ci.yml enforces: a tag can point at a commit that never passed CI.
+  lint:
+    name: Format and clippy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          # shellcheck disable=SC2086
+          sudo apt-get install -y $APT_DEPS
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      # CI's cache from main; a tag's own cache could not be read by the next tag.
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: lint
+          save-if: false
+
       - name: Check formatting
         run: cargo fmt --all -- --check
 
       - name: Run clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  test:
+    name: Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          # shellcheck disable=SC2086
+          sudo apt-get install -y $APT_DEPS
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup mold
+        uses: rui314/setup-mold@v1
+
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: test
+          save-if: false
 
       - name: Run tests
         run: cargo test --workspace --locked
@@ -97,7 +141,6 @@ jobs:
   # The web UI orfd embeds: built once, for both architectures.
   web:
     name: Web UI
-    needs: test
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -111,8 +154,8 @@ jobs:
       - name: Setup Rust cache
         uses: Swatinem/rust-cache@v2
         with:
-          key: wasm
-          cache-on-failure: true
+          shared-key: wasm
+          save-if: false
 
       - name: Install trunk
         uses: taiki-e/install-action@v2
@@ -132,7 +175,7 @@ jobs:
 
   build:
     name: Build (${{ matrix.target }})
-    needs: [test, web]
+    needs: [version, web]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -144,7 +187,7 @@ jobs:
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-24.04-arm
     env:
-      VERSION: ${{ needs.test.outputs.version }}
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
 
@@ -157,11 +200,13 @@ jobs:
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      # Saved only by a manual run on main: a tag's cache could not be read by the next tag, and
+      # would only push main's caches out of the 10 GB budget.
       - name: Setup Rust cache
         uses: Swatinem/rust-cache@v2
         with:
           key: release-${{ matrix.target }}
-          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - uses: actions/download-artifact@v8
         with:
@@ -190,8 +235,9 @@ jobs:
 
   flatpak:
     name: Flatpak bundle (${{ matrix.arch }})
-    # Packs the tarball the `build` job made; nothing is compiled again.
-    needs: [test, build]
+    # Packs the tarball the `build` job made; nothing is compiled again. The runtimes are not
+    # cached: a tag cannot read another tag's cache, so one would never be restored.
+    needs: [version, build]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -203,7 +249,7 @@ jobs:
           - arch: aarch64
             os: ubuntu-24.04-arm
     env:
-      VERSION: ${{ needs.test.outputs.version }}
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
 
@@ -216,12 +262,6 @@ jobs:
         run: |
           mkdir -p dist/bin
           tar -xzf "dist/orf-${VERSION}-${{ matrix.arch }}-unknown-linux-gnu.tar.gz" -C dist/bin --strip-components=1
-
-      - name: Cache Flatpak runtimes
-        uses: actions/cache@v6
-        with:
-          path: ~/.local/share/flatpak
-          key: flatpak-${{ matrix.arch }}-25.08
 
       - name: Install Flatpak tooling
         run: |
@@ -254,14 +294,14 @@ jobs:
   image:
     name: Container image
     # Packs the `orfd` of both tarballs; no compile and no emulation (the Dockerfile only copies).
-    needs: [test, build]
+    needs: [version, lint, test, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
       packages: write
     env:
-      VERSION: ${{ needs.test.outputs.version }}
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
 
@@ -305,12 +345,12 @@ jobs:
   release:
     name: Publish
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [test, build, flatpak, image]
+    needs: [version, lint, test, build, flatpak, image]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     env:
-      VERSION: ${{ needs.test.outputs.version }}
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
         with:
