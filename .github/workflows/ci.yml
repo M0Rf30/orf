@@ -10,8 +10,11 @@ on:
 permissions:
   contents: read
 
+# The CARGO_* and RUST_* variables are part of rust-cache's key: ci.yml, pages.yml and release.yml
+# keep the same set so their jobs restore each other's caches.
 env:
   CARGO_TERM_COLOR: always
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
   RUST_BACKTRACE: 1
   # Full debuginfo for the gpui tree fills the runner's disk and crashes ld (SIGBUS);
   # line tables keep backtraces useful.
@@ -55,15 +58,13 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
-  check:
-    name: Clippy and tests
+  # Lints and tests run side by side; each restores its own cache, saved from main only (the
+  # 10 GB cache budget, and tags and PRs can read main's caches but not each other's).
+  lint:
+    name: Clippy
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-
-      # The native + wasm32 workspace build outgrows the runner's free disk.
-      - name: Free disk space
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
 
       - name: Install system libraries
         run: |
@@ -80,7 +81,8 @@ jobs:
       - name: Setup Rust cache
         uses: Swatinem/rust-cache@v2
         with:
-          cache-on-failure: true
+          shared-key: lint
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Run clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -88,10 +90,6 @@ jobs:
       # The browser build of the UI: orf-ui and its entry crate for wasm32.
       - name: Run clippy for wasm32
         run: cargo clippy --target wasm32-unknown-unknown -p orf-ui -p orf-web --locked -- -D warnings
-
-      # The e2e tests are #[ignore]d; the e2e job runs them.
-      - name: Run tests
-        run: cargo test --workspace --locked
 
       # `orf-core` is the engine: it must build on its own and never pull in a UI toolkit or the
       # GPU stack.
@@ -119,6 +117,39 @@ jobs:
           cargo check --target wasm32-unknown-unknown -p orf-api --locked
           cargo check --target wasm32-unknown-unknown -p orf-api --features client --locked
 
+  test:
+    name: Tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      # The test binaries of the gpui tree outgrow the runner's free disk.
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          # shellcheck disable=SC2086
+          sudo apt-get install -y $APT_DEPS
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      # Links the many test binaries several times faster than ld.
+      - name: Setup mold
+        uses: rui314/setup-mold@v1
+
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: test
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # The e2e tests are #[ignore]d; the e2e job runs them.
+      - name: Run tests
+        run: cargo test --workspace --locked
+
   # The browser build, bundled by trunk, embedded in orfd and served by it.
   web:
     name: Web build (trunk)
@@ -132,11 +163,14 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
 
+      - name: Setup mold
+        uses: rui314/setup-mold@v1
+
       - name: Setup Rust cache
         uses: Swatinem/rust-cache@v2
         with:
-          key: wasm
-          cache-on-failure: true
+          shared-key: wasm
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install trunk
         uses: taiki-e/install-action@v2
@@ -151,6 +185,13 @@ jobs:
         env:
           CARGO_PROFILE_RELEASE_STRIP: "false"
         run: trunk build --release --locked
+
+      # pages.yml deploys this bundle once CI passes on main, instead of building it again.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-dist
+          path: crates/orf-web/dist
+          retention-days: 7
 
       - name: Report the bundle size
         run: |
@@ -198,11 +239,14 @@ jobs:
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Setup mold
+        uses: rui314/setup-mold@v1
+
       - name: Setup Rust cache
         uses: Swatinem/rust-cache@v2
         with:
-          key: e2e
-          cache-on-failure: true
+          shared-key: e2e
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install just
         uses: taiki-e/install-action@v2

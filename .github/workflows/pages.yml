@@ -2,12 +2,15 @@ name: Pages
 
 # The browser build of orf on GitHub Pages: the "connect to your orfd" screen. The daemon must
 # allow the Pages origin (CORS) and be reachable over HTTPS.
+#
+# After CI passes on main this deploys the bundle CI's web job built (the `web-dist` artifact), so
+# main's bundle is built once and only a green one goes live. A manual run builds it here.
 
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
-    paths-ignore:
-      - '**/*.md'
   workflow_dispatch:
 
 permissions:
@@ -18,29 +21,50 @@ concurrency:
   group: pages
   cancel-in-progress: false
 
+# The same set as ci.yml: the CARGO_* and RUST_* variables are part of rust-cache's key.
 env:
   CARGO_TERM_COLOR: always
   CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  RUST_BACKTRACE: 1
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
 
 jobs:
   build:
-    name: Build (wasm32)
+    name: Bundle (wasm32)
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
     steps:
+      - name: Download CI's bundle
+        if: github.event_name == 'workflow_run'
+        uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: crates/orf-web/dist
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
       - uses: actions/checkout@v7
+        if: github.event_name == 'workflow_dispatch'
 
       - name: Setup Rust toolchain
+        if: github.event_name == 'workflow_dispatch'
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
 
       - name: Setup Rust cache
+        if: github.event_name == 'workflow_dispatch'
         uses: Swatinem/rust-cache@v2
         with:
-          key: wasm
-          cache-on-failure: true
+          shared-key: wasm
+          save-if: false
 
       - name: Install trunk
+        if: github.event_name == 'workflow_dispatch'
         uses: taiki-e/install-action@v2
         with:
           tool: trunk@0.22.2
@@ -48,6 +72,7 @@ jobs:
       # Trunk.toml (dist = "dist", public_url = "./") lives next to index.html; the relative URLs
       # make the dist work under /orf/.
       - name: Build web app
+        if: github.event_name == 'workflow_dispatch'
         working-directory: crates/orf-web
         # wasm-bindgen reads the `target_features` section that `strip` would drop; wasm-opt
         # strips the bundle afterwards.
