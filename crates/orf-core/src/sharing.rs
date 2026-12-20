@@ -97,6 +97,10 @@ impl Sharing {
 
     /// Starts watching the roots for changes, and keeps the watch on the roots as they change:
     /// each `set_roots` replaces it.
+    ///
+    /// The first watch is set up on a thread of its own: a recursive watch adds one inotify
+    /// watch per folder, and on a network share each of those is a round trip to the server
+    /// (minutes for a large library), which must not hold up the login that waits for this.
     pub fn watch(
         self: &Arc<Self>,
         debounce: Duration,
@@ -104,7 +108,20 @@ impl Sharing {
     ) -> Result<()> {
         let on_rescan: Arc<dyn Fn() + Send + Sync> = Arc::new(on_rescan);
         let params = (debounce, on_rescan);
-        self.arm(&params)?;
+        let (this, first) = (Arc::downgrade(self), params.clone());
+        std::thread::Builder::new()
+            .name("share-watch-setup".to_owned())
+            .spawn(move || {
+                if let Some(this) = this.upgrade()
+                    && let Err(error) = this.arm(&first)
+                {
+                    tracing::warn!(%error, "cannot watch the share roots");
+                }
+            })
+            .map_err(|source| Error::Io {
+                context: "cannot start watching the share roots".into(),
+                source,
+            })?;
         let this = Arc::downgrade(self);
         self.shares.on_roots_changed(move || {
             if let Some(this) = this.upgrade()

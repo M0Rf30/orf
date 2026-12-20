@@ -150,8 +150,8 @@ fn relocate(source: &Path, destination: &Path) -> Result<(), String> {
         .file_name()
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
     let temporary = destination.with_file_name(format!(".{name}.orf-part"));
-    fs::copy(source, &temporary)
-        .and_then(|_| fs::rename(&temporary, destination))
+    copy_contents(source, &temporary)
+        .and_then(|()| fs::rename(&temporary, destination))
         .map_err(|error| {
             // Nothing half-written stays in the library.
             let _ = fs::remove_file(&temporary);
@@ -162,6 +162,16 @@ fn relocate(source: &Path, destination: &Path) -> Result<(), String> {
             )
         })?;
     remove(source)
+}
+
+/// Copies the bytes only. `fs::copy` also copies the permission bits, which a network share
+/// mounted with a forced owner (CIFS `uid=`) refuses with `EPERM` to anyone but that owner;
+/// the library's own defaults (umask, mount options) are what the file should get anyway.
+fn copy_contents(source: &Path, destination: &Path) -> std::io::Result<()> {
+    let mut from = fs::File::open(source)?;
+    let mut to = fs::File::create(destination)?;
+    std::io::copy(&mut from, &mut to)?;
+    to.sync_all()
 }
 
 fn remove(path: &Path) -> Result<(), String> {
@@ -471,6 +481,23 @@ mod tests {
             fs::read_to_string(library.join("Artist/Album/02 B.flac")).unwrap(),
             "two"
         );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn the_copy_takes_the_librarys_permissions_not_the_downloads() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (_root, staging, library) = setup();
+        let source = staged(&staging, "a.flac", "bytes");
+        fs::set_permissions(&source, fs::Permissions::from_mode(0o400)).unwrap();
+        fs::create_dir_all(&library).unwrap();
+        let destination = library.join("a.flac");
+        copy_contents(&source, &destination).unwrap();
+        assert_eq!(fs::read(&destination).unwrap(), b"bytes");
+        // A read-only download must not make a read-only library file.
+        let mode = fs::metadata(&destination).unwrap().permissions().mode();
+        assert_ne!(mode & 0o200, 0, "mode {mode:o}");
     }
 
     #[test]

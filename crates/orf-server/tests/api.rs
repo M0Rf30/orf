@@ -24,6 +24,11 @@ const WRITER: &str = "9876543210zyxwvutsrq";
 const PAGES: &str = "https://m0rf30.github.io";
 
 async fn daemon(dir: &std::path::Path) -> Arc<Daemon> {
+    daemon_at(dir, "").await
+}
+
+/// A daemon behind `url_base` (empty for none).
+async fn daemon_at(dir: &std::path::Path, url_base: &str) -> Arc<Daemon> {
     let config = Config {
         database: Some(dir.join("orf.db")),
         download_dir: dir.join("downloads"),
@@ -32,6 +37,7 @@ async fn daemon(dir: &std::path::Path) -> Arc<Daemon> {
     let mut settings = ServerSettings::default();
     settings.auth.password = "secret".to_owned();
     settings.cors_allowed_origins = vec![PAGES.to_owned()];
+    settings.url_base = url_base.to_owned();
     settings.auth.api_keys.push(ApiKey {
         name: "admin".to_owned(),
         key: KEY.to_owned(),
@@ -485,6 +491,23 @@ async fn the_web_ui_is_served_at_the_root_and_its_pages_fall_back_to_it() {
     let (status, _, _) = raw(&app, "GET", "/api/orf/v1/nope", &[("x-api-key", KEY)]).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _, _) = raw(&app, "POST", "/downloads", &[]).await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+}
+
+#[tokio::test]
+async fn the_web_ui_is_served_under_the_url_base_with_or_without_its_slash() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let app = orf_server::server::app(&daemon_at(dir.path(), "/download").await);
+
+    let (status, _, page) = raw(&app, "GET", "/download", &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, slashed) = raw(&app, "GET", "/download/", &[]).await;
+    assert_eq!((status, slashed), (StatusCode::OK, page.clone()));
+    let (status, _, deeper) = raw(&app, "GET", "/download/downloads", &[]).await;
+    assert_eq!((status, deeper), (StatusCode::OK, page));
+    let (status, _, _) = raw(&app, "GET", "/", &[]).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = raw(&app, "POST", "/download/", &[]).await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
 }
 

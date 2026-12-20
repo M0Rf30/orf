@@ -166,7 +166,11 @@ pub fn app(daemon: &Arc<Daemon>) -> Router {
     let routed = if base.is_empty() {
         inner
     } else {
-        Router::new().nest(base, inner)
+        // `nest` answers `/base` and `/base/…` but not `/base/`, the address a proxy or a
+        // bookmark often has; it is the UI's front page too.
+        Router::new()
+            .route(&format!("{base}/"), get(web::serve))
+            .nest(base, inner)
     };
     routed.layer(axum::middleware::from_fn_with_state(daemon.clone(), outer))
 }
