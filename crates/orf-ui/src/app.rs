@@ -1232,6 +1232,15 @@ impl OrfApp {
                         }),
                 );
         }
+        // A window attached to an orfd signed in to it; the server of this desktop asks for none.
+        // Kept on the gate cards too: signing out is a way out of "disconnected".
+        if self.backend.served().is_none() && self.backend.endpoint().is_some() {
+            bar = bar.child(
+                IconButton::new("sign-out", Icon::SignOut)
+                    .tooltip(t!("pref-sign-out"))
+                    .on_click(cx.listener(|app, _, _, _| app.send(Command::SignOut))),
+            );
+        }
         bar
     }
 

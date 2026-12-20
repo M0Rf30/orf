@@ -1613,6 +1613,13 @@ impl Inner {
                 Ok(()) => self.set_conn(Conn::Offline),
                 Err(error) => self.failed("Could not disconnect", &error),
             },
+            Command::SignOut => {
+                // Signed out either way: the window forgets the token even when orfd is gone.
+                if let Err(error) = self.client.logout().await {
+                    self.log(Level::Warn, format!("orfd did not end the login: {error}"));
+                }
+                self.sign_out();
+            }
             Command::Search { query } => self.search(query).await,
             Command::StopSearch { id } => {
                 let daemon_id = lock(&self.state)

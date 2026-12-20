@@ -1408,6 +1408,8 @@ impl Inner {
         match command {
             Command::Connect => self.connect().await,
             Command::Disconnect => self.disconnect().await,
+            // The window runs the engine itself: there is no login to end.
+            Command::SignOut => {}
             Command::Search { query } => self.search(query),
             Command::StopSearch { id } => {
                 if let Some(task) = lock(&self.state).searches.remove(&id) {

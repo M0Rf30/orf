@@ -887,6 +887,9 @@ pub enum ImportSource {
 pub enum Command {
     Connect,
     Disconnect,
+    /// Ends the login on orfd (the daemon revokes the token and clears the cookies), then goes
+    /// back to the sign-in.
+    SignOut,
     Search {
         query: String,
     },

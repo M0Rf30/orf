@@ -68,6 +68,7 @@ icons! {
     Moon => "moon",
     Cloud => "cloud",
     CloudOff => "cloud-slash",
+    SignOut => "sign-out",
     WifiOff => "wifi-slash",
     Plug => "plugs",
     Key => "key",

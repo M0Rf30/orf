@@ -1499,7 +1499,7 @@ impl OrfApp {
         };
         let sign_out = Button::new("pref-sign-out", t!("pref-sign-out"))
             .icon(Icon::CloudOff)
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(crate::app::SignedOut)));
+            .on_click(cx.listener(|app, _, _, _| app.send(Command::SignOut)));
         let page = page
             .child(note(t!("pref-daemon-remote", host = host), t))
             .child(div().flex().flex_col().child(field(
