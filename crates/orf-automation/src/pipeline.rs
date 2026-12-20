@@ -75,6 +75,9 @@ const CONNECT_POLL: Duration = Duration::from_secs(1);
 /// before the candidate is given up.
 pub(crate) const MAX_RETRIES: u32 = 4;
 /// How long a failed file waits before it is started again.
+/// The pauses before each new try of an import that failed to move files.
+const IMPORT_BACKOFF: [Duration; 2] = [Duration::from_secs(3), Duration::from_secs(15)];
+
 const RETRY_BACKOFF: Duration = Duration::from_secs(15);
 
 /// Runs `work` on the blocking pool: the store, MusicBrainz, the file work.
@@ -316,7 +319,7 @@ impl Run {
             return Err(Stop::Cancelled);
         }
         match self.job.stage {
-            JobStage::Queued => self.enter(JobStage::Searching).await,
+            JobStage::Queued => self.begin().await,
             JobStage::Searching => self.search().await,
             JobStage::Ranking => self.store_ranking().await,
             JobStage::Downloading => self.download().await,
@@ -966,29 +969,100 @@ impl Run {
         }
     }
 
-    async fn import(&mut self) -> Step<()> {
-        let files = mem::take(&mut self.tagged);
-        let cover = self.cover.take().filter(|_| self.core.settings.cover_art);
+    /// The first stage of a new job: staged files an earlier import failure left for the want
+    /// are taken over and imported; otherwise the job searches.
+    async fn begin(&mut self) -> Step<()> {
         let core = self.core.clone();
-        let imported = blocking(move || -> std::result::Result<_, String> {
-            let script = Script::parse(&core.settings.naming).map_err(|error| error.to_string())?;
-            let library = core.settings.library_dir(&core.download_dir);
-            import::import(
-                &files,
-                &library,
-                &script,
-                core.settings.on_conflict,
-                cover.as_ref(),
-            )
-        })
-        .await?;
-        match imported {
-            Ok(imported) => {
-                self.job.library_dir = Some(imported.dir);
-                self.enter(JobStage::Notifying).await
+        let want_id = self.job.want_id;
+        let own = self.job.id;
+        let dir = self.job_dir();
+        let adopted = blocking(move || -> StoreResult<Option<PathBuf>> {
+            for mut earlier in core.store.jobs_of_want(want_id)? {
+                let Some(from) = earlier.staging_dir.clone() else {
+                    continue;
+                };
+                if earlier.id == own || earlier.stage != JobStage::Failed {
+                    continue;
+                }
+                match take_over_staging(&from, &dir) {
+                    Ok(taken) => {
+                        earlier.staging_dir = None;
+                        core.store.save_job(&earlier)?;
+                        if taken {
+                            return Ok(Some(dir));
+                        }
+                    }
+                    Err(error) => {
+                        tracing::warn!(job = earlier.id, %error, "cannot reuse the staged files");
+                    }
+                }
             }
-            Err(error) => Err(Stop::Job(format!("the import failed: {error}"))),
+            Ok(None)
+        })
+        .await??;
+        match adopted {
+            Some(dir) => {
+                tracing::info!(job = self.job.id, "automation job resumes a failed import");
+                self.job.staging_dir = Some(dir);
+                self.enter(JobStage::Importing).await
+            }
+            None => self.enter(JobStage::Searching).await,
         }
+    }
+
+    /// Imports the tagged files. A failure to move them is tried again after each of
+    /// [`IMPORT_BACKOFF`]; if it persists the job fails but the staged files stay, for the
+    /// next job of the want to resume the import from.
+    async fn import(&mut self) -> Step<()> {
+        let files = Arc::new(mem::take(&mut self.tagged));
+        let cover = Arc::new(self.cover.take().filter(|_| self.core.settings.cover_art));
+        let script = match Script::parse(&self.core.settings.naming) {
+            Ok(script) => Arc::new(script),
+            Err(error) => return Err(Stop::Job(format!("the import failed: {error}"))),
+        };
+        // What the tries before did, so a file moved already is not looked for again.
+        let placed = Arc::new(std::sync::Mutex::new(import::Placed::default()));
+        let mut attempt = 0;
+        let error = loop {
+            let core = self.core.clone();
+            let (files, cover, script) = (files.clone(), cover.clone(), script.clone());
+            let placed = placed.clone();
+            let imported = blocking(move || {
+                let library = core.settings.library_dir(&core.download_dir);
+                let mut placed = placed
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                import::import_resuming(
+                    &files,
+                    &library,
+                    &script,
+                    core.settings.on_conflict,
+                    cover.as_ref().as_ref(),
+                    &mut placed,
+                )
+            })
+            .await?;
+            match imported {
+                Ok(imported) => {
+                    self.job.library_dir = Some(imported.dir);
+                    return self.enter(JobStage::Notifying).await;
+                }
+                Err(error) => match IMPORT_BACKOFF.get(attempt) {
+                    Some(wait) => {
+                        tracing::warn!(job = self.job.id, %error, "automation import failed, trying again");
+                        attempt += 1;
+                        tokio::time::sleep(*wait).await;
+                    }
+                    None => break error,
+                },
+            }
+        };
+        tracing::info!(job = self.job.id, %error, "automation job failed");
+        self.job.transfer_ids.clear();
+        self.job.stage = JobStage::Failed;
+        self.job.error = Some(format!("the import failed: {error}"));
+        self.job.finished_at = Some(now());
+        self.save().await
     }
 
     async fn notify(&mut self) -> Step<()> {
@@ -1051,6 +1125,21 @@ fn exhausted(candidates: &[CandidateRecord], failed: usize) -> String {
 }
 
 /// Deletes a folder with what is in it; one that is not there is fine.
+/// Moves the staged files of a failed job from `from` to `to`; false when `from` holds none
+/// (it is removed).
+fn take_over_staging(from: &Path, to: &Path) -> io::Result<bool> {
+    if files_below(from).is_empty() {
+        remove_dir(from)?;
+        return Ok(false);
+    }
+    remove_dir(to)?;
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::rename(from, to)?;
+    Ok(true)
+}
+
 fn remove_dir(dir: &Path) -> io::Result<()> {
     match std::fs::remove_dir_all(dir) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
@@ -1528,6 +1617,24 @@ mod tests {
                 Path::new("/stage/1/folder 4"),
             ]
         );
+    }
+
+    #[test]
+    fn staged_files_of_a_failed_job_are_taken_over() {
+        let root = tempfile::tempdir().unwrap();
+        let from = root.path().join("staging/1");
+        let to = root.path().join("staging/2");
+        std::fs::create_dir_all(from.join("album")).unwrap();
+        std::fs::write(from.join("album/a.flac"), "a").unwrap();
+        assert!(take_over_staging(&from, &to).unwrap());
+        assert!(!from.exists());
+        assert!(to.join("album/a.flac").is_file());
+
+        // A folder with nothing in it is not worth resuming from.
+        let empty = root.path().join("staging/3");
+        std::fs::create_dir_all(&empty).unwrap();
+        assert!(!take_over_staging(&empty, &root.path().join("staging/4")).unwrap());
+        assert!(!empty.exists());
     }
 
     #[test]

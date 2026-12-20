@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -29,6 +30,9 @@ const SCRIPTS_AT_ONCE: usize = 8;
 const SCRIPT_TIMEOUT: Duration = Duration::from_secs(300);
 /// How many webhook deliveries are in flight at once; a burst of events waits its turn.
 const WEBHOOKS_AT_ONCE: usize = 32;
+/// How many deliveries (webhook calls and scripts) may be waiting or running; an event that
+/// would pass it is dropped, so a stuck endpoint cannot pile up tasks without end.
+const PENDING_MAX: usize = 256;
 /// The most a script's `SLSKD_SCRIPT_DATA` holds: one environment string may not pass 128 KiB.
 const SCRIPT_DATA_MAX: usize = 100 * 1024;
 /// How much of a script's stderr is kept for the log.
@@ -90,6 +94,26 @@ impl HookHandle {
     }
 }
 
+/// A place among the pending deliveries; it is given back when dropped.
+struct Pending(Arc<AtomicUsize>);
+
+impl Pending {
+    fn take(count: &Arc<AtomicUsize>, max: usize) -> Option<Self> {
+        count
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < max).then_some(n + 1)
+            })
+            .ok()
+            .map(|_| Self(count.clone()))
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 fn client_of(hook: &Webhook) -> Result<reqwest::Client, reqwest::Error> {
     reqwest::Client::builder()
         .timeout(Duration::from_millis(hook.timeout_ms))
@@ -111,6 +135,7 @@ pub fn spawn(
     let mut events = bus.subscribe();
     let running = Arc::new(Semaphore::new(SCRIPTS_AT_ONCE));
     let sending = Arc::new(Semaphore::new(WEBHOOKS_AT_ONCE));
+    let pending = Arc::new(AtomicUsize::new(0));
     let mut hooks = Vec::new();
     for hook in webhooks {
         match client_of(&hook) {
@@ -131,16 +156,32 @@ pub fn spawn(
                 Err(RecvError::Closed) => return,
             };
             for (hook, client) in hooks.iter().filter(|(h, _)| wants(&h.on, &event)) {
-                tokio::spawn(call_webhook(
+                let Some(place) = Pending::take(&pending, PENDING_MAX) else {
+                    tracing::warn!(webhook = %hook.name, event = %event.kind, "too many deliveries are waiting; the event is dropped for this webhook");
+                    continue;
+                };
+                let call = call_webhook(
                     hook.clone(),
                     client.clone(),
                     event.clone(),
                     sending.clone(),
                     deliveries.clone(),
-                ));
+                );
+                tokio::spawn(async move {
+                    let _place = place;
+                    call.await;
+                });
             }
             for script in scripts.iter().filter(|s| wants(&s.on, &event)) {
-                tokio::spawn(run_script(script.clone(), event.clone(), running.clone()));
+                let Some(place) = Pending::take(&pending, PENDING_MAX) else {
+                    tracing::warn!(script = %script.name, event = %event.kind, "too many deliveries are waiting; the event is dropped for this script");
+                    continue;
+                };
+                let run = run_script(script.clone(), event.clone(), running.clone());
+                tokio::spawn(async move {
+                    let _place = place;
+                    run.await;
+                });
             }
         }
     });
@@ -387,6 +428,16 @@ mod tests {
             timeout_ms: 2000,
             attempts,
         }
+    }
+
+    #[test]
+    fn pending_deliveries_are_bounded_and_given_back() {
+        let count = Arc::new(AtomicUsize::new(0));
+        let held: Vec<_> = (0..3).filter_map(|_| Pending::take(&count, 3)).collect();
+        assert_eq!(held.len(), 3);
+        assert!(Pending::take(&count, 3).is_none());
+        drop(held);
+        assert!(Pending::take(&count, 3).is_some());
     }
 
     #[tokio::test]

@@ -113,6 +113,9 @@ pub struct ShareSettings {
     pub watch: bool,
     /// How long a folder must be quiet before the watcher rescans it, in seconds.
     pub watch_debounce_secs: u64,
+    /// Share a symlinked file even when it points outside every share root. A link that points
+    /// inside a root is always shared.
+    pub follow_symlinks: bool,
 }
 
 impl Default for ShareSettings {
@@ -130,6 +133,7 @@ impl Default for ShareSettings {
             scan_on_startup: true,
             watch: true,
             watch_debounce_secs: 3,
+            follow_symlinks: true,
         }
     }
 }
@@ -183,7 +187,11 @@ impl Shares {
             store,
             access,
             probe,
-            filters: ScanFilters::new(&settings.filters, settings.hidden)?,
+            filters: ScanFilters::new(
+                &settings.filters,
+                settings.hidden,
+                settings.follow_symlinks,
+            )?,
             reveal: settings.reveal(),
             incoming: IncomingSearches::default(),
             roots: RwLock::new(Vec::new()),
@@ -298,7 +306,21 @@ impl Shares {
             .cloned()
             .ok_or(ShareError::NoSuchRoot)?;
         let known = self.store.share_files(root.id)?;
-        let outcome = scan::scan_root(&root, &known, &self.filters, self.probe.as_ref())?;
+        let canonical_roots: Vec<PathBuf> = if self.filters.confines_links() {
+            read(&self.roots)
+                .iter()
+                .filter_map(|root| std::fs::canonicalize(&root.path).ok())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let outcome = scan::scan_root(
+            &root,
+            &known,
+            &self.filters,
+            &canonical_roots,
+            self.probe.as_ref(),
+        )?;
         self.store
             .apply_share_changes(root.id, &outcome.upserts, &outcome.removed)?;
         let mut table = write(&self.table);

@@ -166,10 +166,23 @@ pub fn app(daemon: &Arc<Daemon>) -> Router {
     let routed = if base.is_empty() {
         inner
     } else {
-        // `nest` answers `/base` and `/base/…` but not `/base/`, the address a proxy or a
-        // bookmark often has; it is the UI's front page too.
+        // `nest` answers `/base/…` but not `/base/`, the address a proxy or a bookmark often
+        // has; that is the UI's front page. `/base` itself redirects there, since the page's
+        // assets are relative and would otherwise resolve against the host root.
+        let slashed = format!("{base}/");
+        let target = slashed.clone();
         Router::new()
-            .route(&format!("{base}/"), get(web::serve))
+            .route(&slashed, get(web::serve))
+            .route(
+                base,
+                get(move |uri: axum::http::Uri| {
+                    let location = match uri.query() {
+                        Some(query) => format!("{target}?{query}"),
+                        None => target.clone(),
+                    };
+                    async move { axum::response::Redirect::permanent(&location) }
+                }),
+            )
             .nest(base, inner)
     };
     routed.layer(axum::middleware::from_fn_with_state(daemon.clone(), outer))

@@ -3,6 +3,7 @@
 
 //! Import: tagged files move from the staging folder into the library, named by the script.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -24,12 +25,15 @@ pub struct Imported {
 /// Moves each `(file, tags)` to `library_dir/<script rendered with tags>.<file's extension>`
 /// (lowercase), creating folders. A rename across file systems falls back to copy and
 /// remove. When the destination exists, `conflict` decides: `Rename` adds ` (1)`, ` (2)`, …;
-/// `Overwrite` replaces it; `Skip` leaves it and deletes the staged file.
+/// `Overwrite` replaces it; `Skip` leaves it and deletes the staged file. A file that renders to
+/// a destination an earlier file of the same call took is always renamed, whatever `conflict`
+/// says, so the files of one release never replace each other.
 ///
 /// Running it again after an interruption is safe: a file whose source is gone but whose
-/// destination exists counts as imported. Under `Rename`, a destination that is a byte-for-byte
-/// copy of the staged file (a copy that was interrupted before the staged file was removed)
-/// is not duplicated: the staged file is just removed.
+/// destination exists counts as imported (at the name it was meant for; [`import_resuming`]
+/// knows where it really went). A destination, or under `Rename` a numbered variant of it, that
+/// is a byte-for-byte copy of the staged file (a copy that was interrupted before the staged
+/// file was removed) is not duplicated: the staged file is just removed and the copy counts.
 ///
 /// With `cover`, writes it as `cover.<jpg|png|…>` in [`Imported::dir`] unless one is there.
 /// Blocking.
@@ -40,16 +44,52 @@ pub fn import(
     conflict: Conflict,
     cover: Option<&CoverImage>,
 ) -> Result<Imported, String> {
+    import_resuming(
+        files,
+        library_dir,
+        script,
+        conflict,
+        cover,
+        &mut Placed::default(),
+    )
+}
+
+/// Where the files of an [`import_resuming`] call went so far, by position in the list.
+#[derive(Debug, Default)]
+pub struct Placed(Vec<Option<Option<PathBuf>>>);
+
+/// As [`import`], and `placed` keeps what each file did, so calling it again with the same
+/// files and `placed` after a failure reports the path every earlier file really landed at,
+/// numbered or not, and does not touch them again.
+pub fn import_resuming(
+    files: &[(PathBuf, Metadata)],
+    library_dir: &Path,
+    script: &Script,
+    conflict: Conflict,
+    cover: Option<&CoverImage>,
+    placed: &mut Placed,
+) -> Result<Imported, String> {
+    placed.0.resize(files.len(), None);
     let mut landed = Vec::with_capacity(files.len());
     // Where every file belongs, skipped ones included, for the album folder.
     let mut homes: Vec<PathBuf> = Vec::with_capacity(files.len());
-    for (source, tags) in files {
+    // What this call put in the library, for the files after.
+    let mut taken: HashSet<PathBuf> = HashSet::new();
+    for ((source, tags), slot) in files.iter().zip(placed.0.iter_mut()) {
         let ext = file_extension(source);
         let relative = script.render_file(tags, Some(&ext));
         let target = Target::new(library_dir, &relative, &ext);
-        let wanted = target.numbered(0);
-        homes.push(wanted.clone());
-        landed.push(place(source, &target, conflict)?);
+        homes.push(target.numbered(0));
+        let result = match slot {
+            Some(done) => done.clone(),
+            None => {
+                let result = place(source, &target, conflict, &taken)?;
+                *slot = Some(result.clone());
+                result
+            }
+        };
+        taken.extend(result.clone());
+        landed.push(result);
     }
 
     let dir = common_dir(&homes).unwrap_or_else(|| library_dir.to_path_buf());
@@ -98,8 +138,14 @@ impl Target {
     }
 }
 
-/// Puts one file in place; the path it landed at, `None` when it was skipped.
-fn place(source: &Path, target: &Target, conflict: Conflict) -> Result<Option<PathBuf>, String> {
+/// Puts one file in place; the path it landed at, `None` when it was skipped. `taken` are
+/// the destinations the files before it in the same import took.
+fn place(
+    source: &Path,
+    target: &Target,
+    conflict: Conflict,
+    taken: &HashSet<PathBuf>,
+) -> Result<Option<PathBuf>, String> {
     let wanted = target.numbered(0);
     if !present(source) {
         // An earlier run moved it.
@@ -117,21 +163,34 @@ fn place(source: &Path, target: &Target, conflict: Conflict) -> Result<Option<Pa
             // Already in place.
             return Ok(Some(wanted));
         }
-        match conflict {
+        if same_bytes(source, &wanted) {
+            remove(source)?;
+            return Ok(Some(wanted));
+        }
+        match if taken.contains(&wanted) {
+            Conflict::Rename
+        } else {
+            conflict
+        } {
             Conflict::Skip => {
                 remove(source)?;
                 return Ok(None);
             }
             Conflict::Overwrite => wanted,
             Conflict::Rename => {
-                if same_bytes(source, &wanted) {
-                    remove(source)?;
-                    return Ok(Some(wanted));
+                let mut free = None;
+                for n in 1.. {
+                    let path = target.numbered(n);
+                    if !present(&path) {
+                        free = Some(path);
+                        break;
+                    }
+                    if same_bytes(source, &path) {
+                        remove(source)?;
+                        return Ok(Some(path));
+                    }
                 }
-                (1..)
-                    .map(|n| target.numbered(n))
-                    .find(|path| !present(path))
-                    .ok_or_else(|| format!("no free name for {}", wanted.display()))?
+                free.ok_or_else(|| format!("no free name for {}", wanted.display()))?
             }
         }
     } else {
@@ -530,6 +589,113 @@ mod tests {
         assert_eq!(
             fs::read_dir(library.join("Artist/Album")).unwrap().count(),
             1
+        );
+    }
+
+    #[test]
+    fn files_of_one_batch_never_replace_each_other() {
+        for conflict in [Conflict::Overwrite, Conflict::Skip, Conflict::Rename] {
+            let (_root, staging, library) = setup();
+            let one = staged(&staging, "a.flac", "one");
+            let two = staged(&staging, "b.flac", "two");
+            let imported = import(
+                &[(one, tags(1, "T")), (two, tags(1, "T"))],
+                &library,
+                &script(),
+                conflict,
+                None,
+            )
+            .unwrap();
+            let dir = library.join("Artist/Album");
+            assert_eq!(
+                imported.files,
+                [Some(dir.join("01 T.flac")), Some(dir.join("01 T (1).flac"))]
+            );
+            assert_eq!(fs::read_to_string(dir.join("01 T.flac")).unwrap(), "one");
+            assert_eq!(
+                fs::read_to_string(dir.join("01 T (1).flac")).unwrap(),
+                "two"
+            );
+        }
+    }
+
+    #[test]
+    fn a_copy_left_by_a_crashed_run_counts() {
+        // Renamed once already: the copy is at the numbered name.
+        let (_root, staging, library) = setup();
+        let dir = library.join("Artist/Album");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("01 T.flac"), "old").unwrap();
+        fs::write(dir.join("01 T (1).flac"), "bytes").unwrap();
+        let leftover = staged(&staging, "a.flac", "bytes");
+        let imported = import(
+            &[(leftover.clone(), tags(1, "T"))],
+            &library,
+            &script(),
+            Conflict::Rename,
+            None,
+        )
+        .unwrap();
+        assert_eq!(imported.files, [Some(dir.join("01 T (1).flac"))]);
+        assert!(!leftover.exists());
+        assert!(!dir.join("01 T (2).flac").exists());
+
+        // Skip leaves a file alone that differs, but a finished copy is imported.
+        let (_root, staging, library) = setup();
+        let dir = library.join("Artist/Album");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("01 T.flac"), "bytes").unwrap();
+        let leftover = staged(&staging, "a.flac", "bytes");
+        let imported = import(
+            &[(leftover.clone(), tags(1, "T"))],
+            &library,
+            &script(),
+            Conflict::Skip,
+            None,
+        )
+        .unwrap();
+        assert_eq!(imported.files, [Some(dir.join("01 T.flac"))]);
+        assert!(!leftover.exists());
+    }
+
+    #[test]
+    fn resuming_reports_where_files_really_landed() {
+        let (_root, staging, library) = setup();
+        let dir = library.join("Artist/Album");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("01 T.flac"), "old").unwrap();
+        let one = staged(&staging, "a.flac", "one");
+        let files = [
+            (one, tags(1, "T")),
+            (staging.join("missing.flac"), tags(2, "U")),
+        ];
+        let mut placed = Placed::default();
+        let error = import_resuming(
+            &files,
+            &library,
+            &script(),
+            Conflict::Rename,
+            None,
+            &mut placed,
+        )
+        .unwrap_err();
+        assert!(error.contains("missing.flac"));
+        assert!(dir.join("01 T (1).flac").is_file());
+
+        let two = staged(&staging, "missing.flac", "two");
+        assert!(two.is_file());
+        let imported = import_resuming(
+            &files,
+            &library,
+            &script(),
+            Conflict::Rename,
+            None,
+            &mut placed,
+        )
+        .unwrap();
+        assert_eq!(
+            imported.files,
+            [Some(dir.join("01 T (1).flac")), Some(dir.join("02 U.flac"))]
         );
     }
 

@@ -499,7 +499,13 @@ async fn the_web_ui_is_served_under_the_url_base_with_or_without_its_slash() {
     let dir = tempfile::tempdir().expect("a directory");
     let app = orf_server::server::app(&daemon_at(dir.path(), "/download").await);
 
-    let (status, _, page) = raw(&app, "GET", "/download", &[]).await;
+    let (status, headers, _) = raw(&app, "GET", "/download?x=1", &[]).await;
+    assert_eq!(status, StatusCode::PERMANENT_REDIRECT);
+    assert_eq!(headers[header::LOCATION], "/download/?x=1");
+    let (status, headers, _) = raw(&app, "HEAD", "/download", &[]).await;
+    assert_eq!(status, StatusCode::PERMANENT_REDIRECT);
+    assert_eq!(headers[header::LOCATION], "/download/");
+    let (status, _, page) = raw(&app, "GET", "/download/", &[]).await;
     assert_eq!(status, StatusCode::OK);
     let (status, _, slashed) = raw(&app, "GET", "/download/", &[]).await;
     assert_eq!((status, slashed), (StatusCode::OK, page.clone()));
@@ -509,6 +515,30 @@ async fn the_web_ui_is_served_under_the_url_base_with_or_without_its_slash() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _, _) = raw(&app, "POST", "/download/", &[]).await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+}
+
+#[tokio::test]
+async fn session_cookies_are_scoped_to_the_url_base() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let app = orf_server::server::app(&daemon_at(dir.path(), "/download").await);
+    let request = Request::builder()
+        .method("POST")
+        .uri("/download/api/orf/v1/session/login")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({"username": "orf", "password": "secret"}).to_string(),
+        ))
+        .expect("a request");
+    let response = app.oneshot(request).await.expect("a response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let cookies: Vec<_> = response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .map(|value| value.to_str().expect("text").to_owned())
+        .collect();
+    assert_eq!(cookies.len(), 2);
+    assert!(cookies.iter().all(|c| c.contains("; Path=/download/;")));
 }
 
 #[tokio::test]

@@ -572,3 +572,35 @@ fn an_agents_files_are_searched_beside_ours_and_survive_a_reload() {
     assert_eq!(fx.shares.file_count(), 1);
     assert!(fx.shares.hosts().is_empty());
 }
+
+#[cfg(unix)]
+#[test]
+fn links_leaving_the_roots_are_shared_only_when_followed() {
+    let outside = tempfile::tempdir().unwrap();
+    put(outside.path(), "secret.mp3", 3);
+    let build = |follow_symlinks: bool| {
+        let fx = fixture(&ShareSettings {
+            follow_symlinks,
+            ..ShareSettings::default()
+        });
+        let dir = fx.dir.path().join("m");
+        put(&dir, "real.mp3", 1);
+        std::os::unix::fs::symlink(dir.join("real.mp3"), dir.join("inside.mp3")).unwrap();
+        std::os::unix::fs::symlink(outside.path().join("secret.mp3"), dir.join("out.mp3")).unwrap();
+        fx.shares
+            .set_roots(&[root(&dir, "M", PermissionLevel::Public)])
+            .unwrap();
+        fx.shares.rescan();
+        let mut names: Vec<String> = fx
+            .shares
+            .browse_listing("u")
+            .directories
+            .into_iter()
+            .flat_map(|d| d.files.into_iter().map(|f| f.name))
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(build(true), ["inside.mp3", "out.mp3", "real.mp3"]);
+    assert_eq!(build(false), ["inside.mp3", "real.mp3"]);
+}

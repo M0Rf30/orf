@@ -53,16 +53,36 @@ impl AttributeProbe for TagcoreProbe {
 pub struct ScanFilters {
     patterns: RegexSet,
     hidden: bool,
+    follow_symlinks: bool,
 }
 
 impl ScanFilters {
     /// `patterns` are regular expressions matched against a file or folder's full path;
-    /// `hidden` shares names that start with a dot.
-    pub fn new(patterns: &[String], hidden: bool) -> Result<Self, regex::Error> {
+    /// `hidden` shares names that start with a dot; `follow_symlinks` shares a symlinked file
+    /// even when it points outside every share root (one that points inside a root is always shared).
+    pub fn new(
+        patterns: &[String],
+        hidden: bool,
+        follow_symlinks: bool,
+    ) -> Result<Self, regex::Error> {
         Ok(Self {
             patterns: RegexSet::new(patterns)?,
             hidden,
+            follow_symlinks,
         })
+    }
+
+    /// Whether the symlinked file at `path` is shared: its target must lie inside one of
+    /// `roots` (canonical paths) unless symlinks are followed anywhere.
+    fn allows_link(&self, path: &Path, roots: &[PathBuf]) -> bool {
+        self.follow_symlinks
+            || fs::canonicalize(path)
+                .is_ok_and(|target| roots.iter().any(|root| target.starts_with(root)))
+    }
+
+    /// Whether the scan needs the canonical share roots (see [`Self::allows_link`]).
+    pub(crate) const fn confines_links(&self) -> bool {
+        !self.follow_symlinks
     }
 
     fn skips(&self, name: &str, path: &Path) -> bool {
@@ -112,10 +132,11 @@ pub(crate) fn scan_root(
     root: &ShareRootRow,
     known: &[ShareFileRow],
     filters: &ScanFilters,
+    canonical_roots: &[PathBuf],
     probe: &dyn AttributeProbe,
 ) -> Result<ScanOutcome, ShareError> {
     let mut report = ScanReport::default();
-    let (found, unread) = walk(Path::new(&root.path), filters, &mut report)?;
+    let (found, unread) = walk(Path::new(&root.path), filters, canonical_roots, &mut report)?;
 
     let known: HashMap<&str, &ShareFileRow> = known
         .iter()
@@ -214,11 +235,13 @@ fn covers(path: &str, rel: &str) -> bool {
     path.is_empty() || rel == path || (path.ends_with('/') && rel.starts_with(path))
 }
 
-/// Every file below `root`, and the paths that could not be read (see [`covers`]). Symlinked folders are not followed (a loop would never end);
-/// symlinked files are shared as the file they point to.
+/// Every file below `root`, and the paths that could not be read (see [`covers`]). Symlinked
+/// folders are not followed (a loop would never end); symlinked files are shared as the file they
+/// point to, if [`ScanFilters::allows_link`] says so.
 fn walk(
     root: &Path,
     filters: &ScanFilters,
+    canonical_roots: &[PathBuf],
     report: &mut ScanReport,
 ) -> Result<(Vec<Found>, Vec<String>), ShareError> {
     let first = fs::read_dir(root).map_err(|source| ShareError::Root {
@@ -260,6 +283,10 @@ fn walk(
                         report.skipped += 1;
                     }
                 }
+                continue;
+            }
+            if file_type.is_symlink() && !filters.allows_link(&path, canonical_roots) {
+                report.skipped += 1;
                 continue;
             }
             // `metadata` follows a symlink; a link to a folder is not a file.

@@ -12,6 +12,10 @@ use crate::tree::{TreeError, at, bad, flag, normalize, number, strings, text};
 /// a test sends.
 const EXTRA_TYPES: &[&str] = &["noop"];
 
+/// The most attempts a webhook may ask for; a larger number is lowered to it, so a typo does
+/// not keep an endpoint under retry for hours.
+pub const MAX_ATTEMPTS: u32 = 10;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Webhook {
     pub name: String,
@@ -118,7 +122,11 @@ fn webhook(name: &str, hook: &Value) -> Result<Webhook, TreeError> {
     if timeout_ms < 500 {
         return bad(format!("webhook '{name}': timeout must be at least 500"));
     }
-    let attempts = number(hook, &["retry", "attempts"])?.unwrap_or(1).max(1);
+    let asked = number(hook, &["retry", "attempts"])?.unwrap_or(1).max(1);
+    let attempts = u32::try_from(asked).unwrap_or(u32::MAX).min(MAX_ATTEMPTS);
+    if asked > u64::from(MAX_ATTEMPTS) {
+        tracing::warn!(webhook = %name, asked, max = MAX_ATTEMPTS, "retry.attempts is too high; using the maximum");
+    }
     Ok(Webhook {
         name: name.to_owned(),
         on,
@@ -127,7 +135,7 @@ fn webhook(name: &str, hook: &Value) -> Result<Webhook, TreeError> {
         ignore_certificate_errors: flag(hook, &["call", "ignorecertificateerrors"])?
             .unwrap_or(false),
         timeout_ms,
-        attempts: u32::try_from(attempts).unwrap_or(u32::MAX),
+        attempts,
     })
 }
 
@@ -203,6 +211,17 @@ mod tests {
         assert_eq!(hook.attempts, 3);
         assert!(hook.ignore_certificate_errors);
         assert_eq!(hook.timeout_ms, 5000);
+    }
+
+    #[test]
+    fn retry_attempts_are_capped() {
+        let (hooks, _) = parse(&json!({"webhooks": {"h": {
+            "on": ["Any"],
+            "call": {"url": "http://a"},
+            "retry": {"attempts": 4_000_000_000_u64}
+        }}}))
+        .unwrap();
+        assert_eq!(hooks[0].attempts, MAX_ATTEMPTS);
     }
 
     #[test]

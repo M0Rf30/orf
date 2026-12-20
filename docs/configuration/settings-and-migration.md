@@ -81,6 +81,7 @@ Folders other users can browse and download from. The index is built in memory f
 | `scan_on_startup` | `true` |
 | `watch` | `true` (rescan a folder when its files change) |
 | `watch_debounce_secs` | `3` |
+| `follow_symlinks` | `true` (share a symlinked file even when it points outside every share root; with `false` only links that point inside a root are shared. Symlinked folders are never followed) |
 
 A buddy sees public and buddy files, a trusted buddy sees all three, and your own username always counts as public. `ORF_SHARED_DIRS` (a `:`-separated list) replaces `roots` with public folders, for containers.
 

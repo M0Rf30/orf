@@ -297,6 +297,9 @@ impl Config {
                 "the naming script is empty".to_owned(),
             ));
         }
+        if let Err(error) = tagcore::naming::Script::parse(&automation.naming) {
+            return Err(invalid("automation.naming", error.to_string()));
+        }
         if automation.formats.is_empty() {
             return Err(invalid(
                 "automation.formats",
@@ -775,6 +778,10 @@ mod tests {
                 "uploads.geoblock.database",
             ),
             ("[[shares.roots]]\npath = \"\"\n", "shares.roots"),
+            (
+                "[automation]\nnaming = \"$if(%title%\"\n",
+                "automation.naming",
+            ),
         ] {
             let error = Config::from_sources(Some(file), &env(&[])).unwrap_err();
             assert!(
