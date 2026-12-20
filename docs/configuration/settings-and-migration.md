@@ -151,9 +151,19 @@ See [streaming](../usage/streaming.md).
 | `stall_minutes` | `30` (a download without progress this long falls back to the next candidate) |
 | `retry_hours` | `24` (a failed want is tried again after this; `0` never) |
 | `verify_decode` | `true` |
+| `replaygain` | `true` (measures each file's loudness during the decode and writes `REPLAYGAIN_TRACK_GAIN`, `_TRACK_PEAK`, `_ALBUM_GAIN` and `_ALBUM_PEAK` against -18 LUFS; the album is the job's files) |
+| `replaygain_overwrite` | `false` (keeps ReplayGain tags a file already has; `true` replaces them) |
 | `verify_spectrum` | `true` (rejects a folder of lossless files whose spectrum has the sharp ceiling of lossy audio; it decodes the files even with `verify_decode = false`) |
 | `acoustid_key` | empty (no fingerprint check) |
 | `cover_art` | `true` (embedded, and `cover.jpg` in the album folder) |
+| `cover_min_px` | `500` (a cover whose shorter side is smaller is skipped for the next source; `0` takes any) |
+| `cover_max_px` | `1000` (the embedded copy is scaled down to this on its longer side; `cover.jpg` stays full size; `0` never scales) |
+| `discogs_token` | empty (a Discogs personal access token; with one, Discogs is the last cover source; hidden in the settings API) |
+| `genres` | `true` (writes the release's MusicBrainz genres to `genre`) |
+| `max_genres` | `3` |
+| `genre_separator` | `", "` (joins the genres into one value; empty writes one value per genre) |
+| `genre_min_usage` | `90` (keeps genres voted at least this percent as often as the top one) |
+| `identify_queries` | `true` (finds the MusicBrainz release of a folder downloaded for a free-text want, by AcoustID or a search on its tags, and tags it from that release) |
 | `musicbrainz_url` | `https://musicbrainz.org` |
 | `artist_check_hours` | `24` |
 | `artist_release_types` | `["album", "ep"]` |

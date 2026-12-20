@@ -152,9 +152,9 @@ pub fn merge(table: &mut Table, patch: &Json) -> Result<(), String> {
 pub const REDACTED: &str = "*****";
 
 /// The keys of `[automation]` that hold a secret of their own.
-const SECRET_KEYS: [&str; 2] = ["acoustid_key", "lastfm_api_key"];
+const SECRET_KEYS: [&str; 3] = ["acoustid_key", "lastfm_api_key", "discogs_token"];
 
-/// Replaces the secrets of `[automation]` in the settings the API shows: the AcoustID and
+/// Replaces the secrets of `[automation]` in the settings the API shows: the AcoustID, Discogs and
 /// Last.fm keys and the passwords of the servers it tells about an import. Unset ones stay as they are, so a
 /// client can tell that nothing is stored.
 pub fn redact_automation(settings: &mut Json) {

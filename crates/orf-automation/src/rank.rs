@@ -24,6 +24,8 @@ use orf_api::{SearchResponse, SharedFile};
 use orf_core::settings::AutomationSettings;
 use orf_core::store::{CandidateRecord, Delivery};
 
+use tagcore::verify::disc_number;
+
 use crate::Expected;
 
 /// At most this many candidates are kept per job, rejected ones included.
@@ -211,23 +213,6 @@ fn disc_sets<'a>(folders: &mut BTreeMap<(&'a str, &'a str), Folder<'a>>) -> Vec<
         sets.extend(set);
     }
     sets
-}
-
-/// The disc a folder name says it holds: `cd`, `disc` or `disk` in any case, optionally a
-/// space, `-`, `_`, `.` or `#`, a number of one or two digits, then nothing or a title that
-/// starts with something other than a letter or digit (`CD1`, `Disc 2`, `disk-03 (Bonus)`).
-pub(crate) fn disc_number(folder: &str) -> Option<u32> {
-    let lowered = folder.trim().to_ascii_lowercase();
-    let rest = ["cd", "disc", "disk"]
-        .iter()
-        .find_map(|word| lowered.strip_prefix(word))?
-        .trim_start_matches([' ', '-', '_', '.', '#']);
-    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-    let after = rest.strip_prefix(digits.as_str())?;
-    if digits.is_empty() || digits.len() > 2 || after.starts_with(|c: char| c.is_alphanumeric()) {
-        return None;
-    }
-    digits.parse().ok().filter(|disc| *disc > 0)
 }
 
 /// The disc of the folder a file path is in; 0 when it is in none.
@@ -1024,39 +1009,6 @@ mod tests {
         assert_eq!(ranked.len(), 1);
         assert_eq!(ranked[0].directory, "m\\Album");
         assert_eq!(ranked[0].rejected.as_deref(), Some("6 ≠ 7 tracks"));
-    }
-
-    #[test]
-    fn disc_folder_names() {
-        for (name, disc) in [
-            ("CD1", 1),
-            ("cd 2", 2),
-            ("CD-03", 3),
-            ("Disc 1", 1),
-            ("DISC_2", 2),
-            ("Disk2", 2),
-            ("disk 10", 10),
-            ("Disc 1 - Title", 1),
-            ("CD2 (Bonus)", 2),
-            ("  CD 1  ", 1),
-        ] {
-            assert_eq!(disc_number(name), Some(disc), "{name}");
-        }
-        for name in [
-            "CD",
-            "Disc",
-            "Discography",
-            "Discovery 1",
-            "CD1a",
-            "CD123",
-            "CD0",
-            "Album CD1",
-            "1",
-            "",
-            "Disc One",
-        ] {
-            assert_eq!(disc_number(name), None, "{name}");
-        }
     }
 
     #[test]

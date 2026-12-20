@@ -2,42 +2,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The loved tracks of a ListenBrainz or Last.fm user, newest first: what a followed feed turns
-//! into query wants.
+//! into query wants. Paging and parsing are tagcore's; this fetches the pages.
 
 use std::time::Duration;
 
 use serde_json::Value;
+pub use tagcore::scrobble::loved::LovedTrack;
+use tagcore::scrobble::loved::{FeedError, LovedFeed, LovedService};
 
 /// How long a service has to answer one page.
 const TIMEOUT: Duration = Duration::from_secs(20);
 /// The most one request asks for (ListenBrainz allows more, Last.fm up to 1000).
 const PAGE: u32 = 100;
-/// A user name longer than this is not one.
-const MAX_USER: usize = 128;
 /// Identifies orf to the services, as MusicBrainz asks of its clients.
 const USER_AGENT: &str = concat!(
     "orf/",
     env!("CARGO_PKG_VERSION"),
     " ( https://github.com/M0Rf30/orf )"
 );
-
-/// A track a user loved.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LovedTrack {
-    pub artist: String,
-    pub title: String,
-}
-
-impl LovedTrack {
-    /// What a want for the track searches for.
-    #[must_use]
-    pub fn text(&self) -> String {
-        format!("{} {}", self.artist, self.title)
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-    }
-}
 
 /// Which service a feed reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,73 +37,27 @@ pub async fn fetch(
     user: &str,
     limit: u32,
 ) -> Result<Vec<LovedTrack>, String> {
-    let user = user.trim();
-    if user.is_empty() || user.len() > MAX_USER || user.contains(char::is_control) {
-        return Err(format!("'{user}' is not a user name"));
-    }
+    let (source, name) = match service {
+        Service::ListenBrainz(base) => (LovedService::ListenBrainz(base), "ListenBrainz"),
+        Service::LastFm { url, key } => (LovedService::Audioscrobbler { url, key }, "Last.fm"),
+    };
+    let mut feed = LovedFeed::new(source, user, limit, PAGE).map_err(|error| match error {
+        FeedError::NoKey => "no Last.fm API key is set ([automation] lastfm_api_key)".to_owned(),
+        error @ FeedError::BadUser(_) => error.to_string(),
+    })?;
     let client = reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .timeout(TIMEOUT)
         .build()
         .map_err(|error| error.to_string())?;
-    let per_page = limit.clamp(1, PAGE);
-    let mut tracks: Vec<LovedTrack> = Vec::new();
-    // Entries the service sent so far, which is where ListenBrainz's next page starts.
-    let mut consumed = 0usize;
-    let mut page = 1u32;
-    // Pages that add nothing (entries without metadata, duplicates) are skipped, but a service
-    // that never ends its pages is not followed for ever.
-    let max_pages = limit.div_ceil(per_page) + EXTRA_PAGES;
-    while tracks.len() < limit as usize && page <= max_pages {
-        let (url, name) = match service {
-            Service::ListenBrainz(base) => (
-                format!(
-                    "{}/1/feedback/user/{}/get-feedback?score=1&metadata=true&count={per_page}&offset={consumed}",
-                    base.trim().trim_end_matches('/'),
-                    tagcore::http::encode_query(user),
-                ),
-                "ListenBrainz",
-            ),
-            Service::LastFm { url, key } => {
-                if key.trim().is_empty() {
-                    return Err(
-                        "no Last.fm API key is set ([automation] lastfm_api_key)".to_owned()
-                    );
-                }
-                (
-                    format!(
-                        "{}?method=user.getlovedtracks&user={}&api_key={}&format=json&limit={per_page}&page={page}",
-                        url.trim(),
-                        tagcore::http::encode_query(user),
-                        tagcore::http::encode_query(key.trim()),
-                    ),
-                    "Last.fm",
-                )
-            }
-        };
+    let user = user.trim();
+    while let Some(url) = feed.next_url() {
         let body = get(&client, &url, name, user).await?;
-        let found = match service {
-            Service::ListenBrainz(_) => listenbrainz_tracks(&body),
-            Service::LastFm { .. } => lastfm_tracks(&body)?,
-        };
-        for track in found.tracks {
-            if !tracks.contains(&track) {
-                tracks.push(track);
-            }
-        }
-        // A short page is the last one.
-        if found.raw < per_page as usize {
-            break;
-        }
-        consumed += found.raw;
-        page += 1;
+        feed.accept(&body)
+            .map_err(|message| format!("{name}: {message}"))?;
     }
-    tracks.truncate(limit as usize);
-    Ok(tracks)
+    Ok(feed.into_tracks())
 }
-
-/// Pages read beyond the ones `limit` tracks need, for pages that add no track.
-const EXTRA_PAGES: u32 = 20;
 
 async fn get(client: &reqwest::Client, url: &str, name: &str, user: &str) -> Result<Value, String> {
     let response = client
@@ -148,75 +84,6 @@ async fn get(client: &reqwest::Client, url: &str, name: &str, user: &str) -> Res
         return Err(format!("{name}: {why}"));
     }
     Ok(body)
-}
-
-/// One page of tracks: those with an artist and a title, and how many entries the page had.
-struct Page {
-    tracks: Vec<LovedTrack>,
-    raw: usize,
-}
-
-fn text(value: &Value, pointer: &str) -> String {
-    value
-        .pointer(pointer)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .trim()
-        .to_owned()
-}
-
-fn track(artist: String, title: String) -> Option<LovedTrack> {
-    (!artist.is_empty() && !title.is_empty()).then_some(LovedTrack { artist, title })
-}
-
-/// `GET /1/feedback/user/{user}/get-feedback`: a `feedback` array whose entries carry the
-/// recording's `track_metadata`. Entries that metadata could not be found for are skipped.
-fn listenbrainz_tracks(body: &Value) -> Page {
-    let entries = body
-        .get("feedback")
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice);
-    Page {
-        raw: entries.len(),
-        tracks: entries
-            .iter()
-            .filter(|entry| entry.get("score").and_then(Value::as_i64) != Some(-1))
-            .filter_map(|entry| {
-                track(
-                    text(entry, "/track_metadata/artist_name"),
-                    text(entry, "/track_metadata/track_name"),
-                )
-            })
-            .collect(),
-    }
-}
-
-/// `user.getlovedtracks`: `lovedtracks.track`, an array (an object when there is one track),
-/// each with a `name` and an `artist` that is an object with a `name` (or `#text`). Last.fm
-/// answers an error with `error` and `message`.
-fn lastfm_tracks(body: &Value) -> Result<Page, String> {
-    if let Some(message) = body.get("message").and_then(Value::as_str)
-        && body.get("error").is_some()
-    {
-        return Err(format!("Last.fm: {message}"));
-    }
-    let entries: Vec<&Value> = match body.pointer("/lovedtracks/track") {
-        Some(Value::Array(entries)) => entries.iter().collect(),
-        Some(single @ Value::Object(_)) => vec![single],
-        _ => Vec::new(),
-    };
-    Ok(Page {
-        raw: entries.len(),
-        tracks: entries
-            .into_iter()
-            .filter_map(|entry| {
-                let artist = Some(text(entry, "/artist/name"))
-                    .filter(|name| !name.is_empty())
-                    .unwrap_or_else(|| text(entry, "/artist/#text"));
-                track(artist, text(entry, "/name"))
-            })
-            .collect(),
-    })
 }
 
 #[cfg(test)]
@@ -389,7 +256,7 @@ mod tests {
         assert_eq!(
             seen.lock().unwrap().as_slice(),
             [
-                "GET /2.0/?method=user.getlovedtracks&user=rj&api_key=k%20e%20y&format=json&limit=100&page=1 HTTP/1.1"
+                "GET /2.0/?method=user.getLovedTracks&user=rj&api_key=k%20e%20y&limit=100&page=1&format=json HTTP/1.1"
             ]
         );
     }

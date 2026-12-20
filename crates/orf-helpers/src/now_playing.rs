@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use orf_core::settings::{NowPlayingSettings, NowPlayingSource};
 use serde_json::Value;
+use tagcore::scrobble::{NowPlaying, ReadError, audioscrobbler, listenbrainz};
 
 /// How long a lookup may take.
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -73,10 +74,7 @@ pub async fn current(settings: &NowPlayingSettings) -> Result<Option<Track>, Now
         NowPlayingSource::Mpris => mpris(&settings.player).await,
         NowPlayingSource::Listenbrainz => {
             let user = user(settings, "ListenBrainz")?;
-            let url = format!(
-                "https://api.listenbrainz.org/1/user/{}/playing-now",
-                encode(user)
-            );
+            let url = listenbrainz::user_url(listenbrainz::DEFAULT_BASE_URL, user, "playing-now");
             let body = fetch("ListenBrainz", &url).await?;
             parse_listenbrainz(&body)
         }
@@ -88,20 +86,15 @@ pub async fn current(settings: &NowPlayingSettings) -> Result<Option<Track>, Now
                 .map(str::trim)
                 .filter(|key| !key.is_empty())
                 .ok_or(NowPlayingError::NeedsApiKey)?;
-            let url = format!(
-                "https://ws.audioscrobbler.com/2.0/?method=user.getrecenttracks&user={}&api_key={}&limit=1&format=json",
-                encode(user),
-                encode(key)
-            );
+            let url =
+                audioscrobbler::recent_tracks_url(audioscrobbler::LASTFM_ENDPOINT, key, user, 1, 1);
             let body = fetch("Last.fm", &url).await?;
             parse_audioscrobbler("Last.fm", &body)
         }
         NowPlayingSource::Librefm => {
             let user = user(settings, "Libre.fm")?;
-            let url = format!(
-                "https://libre.fm/2.0/?method=user.getrecenttracks&user={}&limit=1&format=json",
-                encode(user)
-            );
+            let url =
+                audioscrobbler::recent_tracks_url(audioscrobbler::LIBREFM_ENDPOINT, "", user, 1, 1);
             let body = fetch("Libre.fm", &url).await?;
             parse_audioscrobbler("Libre.fm", &body)
         }
@@ -174,20 +167,6 @@ fn user<'a>(
     }
 }
 
-/// Percent-encodes everything but the unreserved characters.
-fn encode(text: &str) -> String {
-    use std::fmt::Write as _;
-    let mut out = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
-            out.push(char::from(byte));
-        } else {
-            let _ = write!(out, "%{byte:02X}");
-        }
-    }
-    out
-}
-
 async fn fetch(service: &'static str, url: &str) -> Result<String, NowPlayingError> {
     let http = |error: reqwest::Error| NowPlayingError::Http {
         service,
@@ -211,11 +190,31 @@ async fn fetch(service: &'static str, url: &str) -> Result<String, NowPlayingErr
     Ok(body)
 }
 
-fn text_of(value: Option<&Value>) -> Option<String> {
-    value
-        .and_then(Value::as_str)
-        .filter(|text| !text.is_empty())
-        .map(str::to_owned)
+/// What a service reports as playing, with `?` for what it does not say (as Nicotine+ does).
+fn track_of(playing: NowPlaying) -> Track {
+    let or_unknown = |text: String| {
+        if text.is_empty() {
+            "?".to_owned()
+        } else {
+            text
+        }
+    };
+    let artist = or_unknown(playing.artist);
+    let title = or_unknown(playing.title);
+    Track {
+        nowplaying: format!("{artist} - {title}"),
+        artist,
+        title,
+        album: or_unknown(playing.album),
+        ..Track::default()
+    }
+}
+
+fn read_error(service: &'static str, error: ReadError) -> NowPlayingError {
+    match error {
+        ReadError::Malformed(message) => NowPlayingError::Parse { service, message },
+        ReadError::Service(message) => NowPlayingError::Service { service, message },
+    }
 }
 
 /// Reads an audioscrobbler `user.getrecenttracks` answer. `None` unless the track is the one
@@ -224,89 +223,16 @@ fn parse_audioscrobbler(
     service: &'static str,
     body: &str,
 ) -> Result<Option<Track>, NowPlayingError> {
-    let parse = |message: &str| NowPlayingError::Parse {
-        service,
-        message: message.to_owned(),
-    };
-    let json: Value = serde_json::from_str(body).map_err(|error| parse(&error.to_string()))?;
-    if let Some(error) = json.get("error") {
-        // Last.fm answers `{"error": 6, "message": "..."}`; Nicotine+ also reads an object.
-        let message = json
-            .get("message")
-            .and_then(Value::as_str)
-            .or_else(|| error.get("#text").and_then(Value::as_str))
-            .unwrap_or("the service reported an error");
-        let code = error.get("code").cloned().unwrap_or_else(|| error.clone());
-        return Err(NowPlayingError::Service {
-            service,
-            message: format!("{message} (error code {code})"),
-        });
-    }
-    let tracks = json
-        .get("recenttracks")
-        .and_then(|recent| recent.get("track"))
-        .ok_or_else(|| parse("no recent tracks in the answer"))?;
-    // Usually a list with one track; now and then the track itself.
-    let track = match tracks {
-        Value::Array(list) => list.first(),
-        other => Some(other),
-    };
-    let Some(track) = track else {
-        return Ok(None);
-    };
-    let playing = track
-        .get("@attr")
-        .and_then(|attr| attr.get("nowplaying"))
-        .and_then(Value::as_str)
-        == Some("true");
-    if !playing {
-        return Ok(None);
-    }
-    let artist = text_of(track.get("artist").and_then(|artist| artist.get("#text")))
-        .unwrap_or_else(|| "?".to_owned());
-    let title = text_of(track.get("name")).unwrap_or_else(|| "?".to_owned());
-    let album = text_of(track.get("album").and_then(|album| album.get("#text")))
-        .unwrap_or_else(|| "?".to_owned());
-    Ok(Some(Track {
-        nowplaying: format!("{artist} - {title}"),
-        artist,
-        title,
-        album,
-        ..Track::default()
-    }))
+    audioscrobbler::parse_now_playing(body)
+        .map(|playing| playing.map(track_of))
+        .map_err(|error| read_error(service, error))
 }
 
 /// Reads a ListenBrainz `playing-now` answer.
 fn parse_listenbrainz(body: &str) -> Result<Option<Track>, NowPlayingError> {
-    let parse = |message: &str| NowPlayingError::Parse {
-        service: "ListenBrainz",
-        message: message.to_owned(),
-    };
-    let json: Value = serde_json::from_str(body).map_err(|error| parse(&error.to_string()))?;
-    let payload = json
-        .get("payload")
-        .ok_or_else(|| parse("no payload in the answer"))?;
-    if payload.get("playing_now").and_then(Value::as_bool) != Some(true) {
-        return Ok(None);
-    }
-    let Some(metadata) = payload
-        .get("listens")
-        .and_then(Value::as_array)
-        .and_then(|listens| listens.first())
-        .and_then(|listen| listen.get("track_metadata"))
-    else {
-        return Ok(None);
-    };
-    let artist = text_of(metadata.get("artist_name")).unwrap_or_else(|| "?".to_owned());
-    let title = text_of(metadata.get("track_name")).unwrap_or_else(|| "?".to_owned());
-    let album = text_of(metadata.get("release_name")).unwrap_or_else(|| "?".to_owned());
-    Ok(Some(Track {
-        nowplaying: format!("{artist} - {title}"),
-        artist,
-        title,
-        album,
-        ..Track::default()
-    }))
+    listenbrainz::parse_now_playing(body)
+        .map(|playing| playing.map(track_of))
+        .map_err(|error| read_error("ListenBrainz", error))
 }
 
 async fn command(command: &str) -> Result<Option<Track>, NowPlayingError> {
@@ -555,12 +481,6 @@ mod tests {
         let mut track = track();
         track.title = "$a".into();
         assert_eq!(format("$t", &track), "$a");
-    }
-
-    #[test]
-    fn user_names_are_url_encoded() {
-        assert_eq!(encode("a b/c&é"), "a%20b%2Fc%26%C3%A9");
-        assert_eq!(encode("Rust_fan-1.x~"), "Rust_fan-1.x~");
     }
 
     #[test]

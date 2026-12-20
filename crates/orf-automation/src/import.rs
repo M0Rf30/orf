@@ -3,13 +3,12 @@
 
 //! Import: tagged files move from the staging folder into the library, named by the script.
 
-use std::collections::HashSet;
 use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use orf_core::settings::Conflict;
 use tagcore::naming::Script;
+use tagcore::place::{ConflictPolicy, Placed, Target, common_dir, file_extension, place_all};
 use tagcore::{CoverImage, Metadata};
 
 /// Where an import put the files.
@@ -54,10 +53,6 @@ pub fn import(
     )
 }
 
-/// Where the files of an [`import_resuming`] call went so far, by position in the list.
-#[derive(Debug, Default)]
-pub struct Placed(Vec<Option<Option<PathBuf>>>);
-
 /// As [`import`], and `placed` keeps what each file did, so calling it again with the same
 /// files and `placed` after a failure reports the path every earlier file really landed at,
 /// numbered or not, and does not touch them again.
@@ -69,28 +64,17 @@ pub fn import_resuming(
     cover: Option<&CoverImage>,
     placed: &mut Placed,
 ) -> Result<Imported, String> {
-    placed.0.resize(files.len(), None);
-    let mut landed = Vec::with_capacity(files.len());
     // Where every file belongs, skipped ones included, for the album folder.
     let mut homes: Vec<PathBuf> = Vec::with_capacity(files.len());
-    // What this call put in the library, for the files after.
-    let mut taken: HashSet<PathBuf> = HashSet::new();
-    for ((source, tags), slot) in files.iter().zip(placed.0.iter_mut()) {
+    let mut items = Vec::with_capacity(files.len());
+    for (source, tags) in files {
         let ext = file_extension(source);
         let relative = script.render_file(tags, Some(&ext));
         let target = Target::new(library_dir, &relative, &ext);
         homes.push(target.numbered(0));
-        let result = match slot {
-            Some(done) => done.clone(),
-            None => {
-                let result = place(source, &target, conflict, &taken)?;
-                *slot = Some(result.clone());
-                result
-            }
-        };
-        taken.extend(result.clone());
-        landed.push(result);
+        items.push((source.clone(), target));
     }
+    let landed = place_all(&items, policy(conflict), placed)?;
 
     let dir = common_dir(&homes).unwrap_or_else(|| library_dir.to_path_buf());
     if let Some(cover) = cover
@@ -101,201 +85,13 @@ pub fn import_resuming(
     Ok(Imported { dir, files: landed })
 }
 
-/// Where a file goes: the folder, the name without extension, the extension.
-struct Target {
-    folder: PathBuf,
-    stem: String,
-    ext: String,
-}
-
-impl Target {
-    fn new(library_dir: &Path, relative: &Path, ext: &str) -> Self {
-        let stem = relative.file_name().map_or_else(
-            || "untitled".to_owned(),
-            |name| name.to_string_lossy().into_owned(),
-        );
-        Self {
-            folder: relative.parent().map_or_else(
-                || library_dir.to_path_buf(),
-                |parent| library_dir.join(parent),
-            ),
-            stem,
-            ext: ext.to_owned(),
-        }
+/// What a [`Conflict`] setting means to the placement.
+fn policy(conflict: Conflict) -> ConflictPolicy {
+    match conflict {
+        Conflict::Rename => ConflictPolicy::Rename,
+        Conflict::Overwrite => ConflictPolicy::Overwrite,
+        Conflict::Skip => ConflictPolicy::Skip,
     }
-
-    /// The path, with ` (n)` before the extension for `n` above zero.
-    fn numbered(&self, n: u32) -> PathBuf {
-        let mut name = self.stem.clone();
-        if n > 0 {
-            name.push_str(&format!(" ({n})"));
-        }
-        if !self.ext.is_empty() {
-            name.push('.');
-            name.push_str(&self.ext);
-        }
-        self.folder.join(name)
-    }
-}
-
-/// Puts one file in place; the path it landed at, `None` when it was skipped. `taken` are
-/// the destinations the files before it in the same import took.
-fn place(
-    source: &Path,
-    target: &Target,
-    conflict: Conflict,
-    taken: &HashSet<PathBuf>,
-) -> Result<Option<PathBuf>, String> {
-    let wanted = target.numbered(0);
-    if !present(source) {
-        // An earlier run moved it.
-        return if present(&wanted) {
-            Ok(Some(wanted))
-        } else {
-            Err(format!("{} is missing", source.display()))
-        };
-    }
-    fs::create_dir_all(&target.folder)
-        .map_err(|error| format!("cannot create {}: {error}", target.folder.display()))?;
-
-    let destination = if present(&wanted) {
-        if same_file(source, &wanted) {
-            // Already in place.
-            return Ok(Some(wanted));
-        }
-        if same_bytes(source, &wanted) {
-            remove(source)?;
-            return Ok(Some(wanted));
-        }
-        match if taken.contains(&wanted) {
-            Conflict::Rename
-        } else {
-            conflict
-        } {
-            Conflict::Skip => {
-                remove(source)?;
-                return Ok(None);
-            }
-            Conflict::Overwrite => wanted,
-            Conflict::Rename => {
-                let mut free = None;
-                for n in 1.. {
-                    let path = target.numbered(n);
-                    if !present(&path) {
-                        free = Some(path);
-                        break;
-                    }
-                    if same_bytes(source, &path) {
-                        remove(source)?;
-                        return Ok(Some(path));
-                    }
-                }
-                free.ok_or_else(|| format!("no free name for {}", wanted.display()))?
-            }
-        }
-    } else {
-        wanted
-    };
-    relocate(source, &destination)?;
-    Ok(Some(destination))
-}
-
-/// Renames, or copies next to the destination and renames that when the file systems differ.
-fn relocate(source: &Path, destination: &Path) -> Result<(), String> {
-    if fs::rename(source, destination).is_ok() {
-        return Ok(());
-    }
-    let name = destination
-        .file_name()
-        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-    let temporary = destination.with_file_name(format!(".{name}.orf-part"));
-    copy_contents(source, &temporary)
-        .and_then(|()| fs::rename(&temporary, destination))
-        .map_err(|error| {
-            // Nothing half-written stays in the library.
-            let _ = fs::remove_file(&temporary);
-            format!(
-                "cannot move {} to {}: {error}",
-                source.display(),
-                destination.display()
-            )
-        })?;
-    remove(source)
-}
-
-/// Copies the bytes only. `fs::copy` also copies the permission bits, which a network share
-/// mounted with a forced owner (CIFS `uid=`) refuses with `EPERM` to anyone but that owner;
-/// the library's own defaults (umask, mount options) are what the file should get anyway.
-fn copy_contents(source: &Path, destination: &Path) -> std::io::Result<()> {
-    let mut from = fs::File::open(source)?;
-    let mut to = fs::File::create(destination)?;
-    std::io::copy(&mut from, &mut to)?;
-    to.sync_all()
-}
-
-fn remove(path: &Path) -> Result<(), String> {
-    fs::remove_file(path).map_err(|error| format!("cannot remove {}: {error}", path.display()))
-}
-
-/// Whether something is at `path` (a dangling link counts).
-fn present(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok()
-}
-
-fn same_file(a: &Path, b: &Path) -> bool {
-    match (fs::canonicalize(a), fs::canonicalize(b)) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => false,
-    }
-}
-
-/// Whether both files hold the same bytes.
-fn same_bytes(a: &Path, b: &Path) -> bool {
-    fn compare(a: &Path, b: &Path) -> std::io::Result<bool> {
-        let (mut a, mut b) = (fs::File::open(a)?, fs::File::open(b)?);
-        if a.metadata()?.len() != b.metadata()?.len() {
-            return Ok(false);
-        }
-        let (mut left, mut right) = (vec![0_u8; 64 * 1024], vec![0_u8; 64 * 1024]);
-        loop {
-            let read = a.read(&mut left)?;
-            if read == 0 {
-                return Ok(true);
-            }
-            b.read_exact(right.get_mut(..read).unwrap_or_default())?;
-            if left.get(..read) != right.get(..read) {
-                return Ok(false);
-            }
-        }
-    }
-    compare(a, b).unwrap_or(false)
-}
-
-/// The file's extension, lowercase, letters and digits only.
-fn file_extension(path: &Path) -> String {
-    path.extension()
-        .map(|ext| {
-            ext.to_string_lossy()
-                .chars()
-                .filter(char::is_ascii_alphanumeric)
-                .collect::<String>()
-                .to_ascii_lowercase()
-        })
-        .unwrap_or_default()
-}
-
-/// The deepest folder that holds all the files.
-fn common_dir(files: &[PathBuf]) -> Option<PathBuf> {
-    let mut parents = files.iter().filter_map(|file| file.parent());
-    let mut common = parents.next()?.to_path_buf();
-    for parent in parents {
-        while !parent.starts_with(&common) {
-            if !common.pop() {
-                break;
-            }
-        }
-    }
-    Some(common)
 }
 
 /// Writes `cover.<ext>` in `dir` unless a `cover.*` is already there.
@@ -452,37 +248,6 @@ mod tests {
     }
 
     #[test]
-    fn overwrite_replaces() {
-        let (_root, staging, library) = setup();
-        let first = staged(&staging, "a.flac", "old");
-        import(
-            &[(first, tags(1, "T"))],
-            &library,
-            &script(),
-            Conflict::Overwrite,
-            None,
-        )
-        .unwrap();
-        let second = staged(&staging, "b.flac", "new");
-        let imported = import(
-            &[(second.clone(), tags(1, "T"))],
-            &library,
-            &script(),
-            Conflict::Overwrite,
-            None,
-        )
-        .unwrap();
-        let path = library.join("Artist/Album/01 T.flac");
-        assert_eq!(imported.files, [Some(path.clone())]);
-        assert_eq!(fs::read_to_string(path).unwrap(), "new");
-        assert!(!second.exists());
-        assert_eq!(
-            fs::read_dir(library.join("Artist/Album")).unwrap().count(),
-            1
-        );
-    }
-
-    #[test]
     fn skip_keeps_the_library_file_and_deletes_the_staged_one() {
         let (_root, staging, library) = setup();
         let first = staged(&staging, "a.flac", "old");
@@ -512,87 +277,6 @@ mod tests {
     }
 
     #[test]
-    fn resumes_after_an_interruption() {
-        let (_root, staging, library) = setup();
-        let one = staged(&staging, "a.flac", "one");
-        let two = staged(&staging, "b.flac", "two");
-        let files = [(one.clone(), tags(1, "A")), (two.clone(), tags(2, "B"))];
-        let first = import(&files, &library, &script(), Conflict::Rename, None).unwrap();
-
-        // The same call again: sources gone, destinations there.
-        let again = import(&files, &library, &script(), Conflict::Rename, None).unwrap();
-        assert_eq!(again, first);
-        assert_eq!(
-            fs::read_dir(library.join("Artist/Album")).unwrap().count(),
-            2
-        );
-
-        // Only the first was moved before the interruption.
-        let (_root, staging, library) = setup();
-        let one = staged(&staging, "a.flac", "one");
-        let two = staged(&staging, "b.flac", "two");
-        let files = [(one.clone(), tags(1, "A")), (two.clone(), tags(2, "B"))];
-        import(&files[..1], &library, &script(), Conflict::Overwrite, None).unwrap();
-        let resumed = import(&files, &library, &script(), Conflict::Overwrite, None).unwrap();
-        assert!(resumed.files.iter().all(Option::is_some));
-        assert!(!two.exists());
-        assert_eq!(
-            fs::read_to_string(library.join("Artist/Album/02 B.flac")).unwrap(),
-            "two"
-        );
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn the_copy_takes_the_librarys_permissions_not_the_downloads() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let (_root, staging, library) = setup();
-        let source = staged(&staging, "a.flac", "bytes");
-        fs::set_permissions(&source, fs::Permissions::from_mode(0o400)).unwrap();
-        fs::create_dir_all(&library).unwrap();
-        let destination = library.join("a.flac");
-        copy_contents(&source, &destination).unwrap();
-        assert_eq!(fs::read(&destination).unwrap(), b"bytes");
-        // A read-only download must not make a read-only library file.
-        let mode = fs::metadata(&destination).unwrap().permissions().mode();
-        assert_ne!(mode & 0o200, 0, "mode {mode:o}");
-    }
-
-    #[test]
-    fn an_identical_copy_is_not_duplicated_by_rename() {
-        let (_root, staging, library) = setup();
-        let one = staged(&staging, "a.flac", "same bytes");
-        import(
-            &[(one, tags(1, "T"))],
-            &library,
-            &script(),
-            Conflict::Rename,
-            None,
-        )
-        .unwrap();
-        // A copy that finished but whose source removal did not.
-        let leftover = staged(&staging, "a.flac", "same bytes");
-        let imported = import(
-            &[(leftover.clone(), tags(1, "T"))],
-            &library,
-            &script(),
-            Conflict::Rename,
-            None,
-        )
-        .unwrap();
-        assert_eq!(
-            imported.files,
-            [Some(library.join("Artist/Album/01 T.flac"))]
-        );
-        assert!(!leftover.exists());
-        assert_eq!(
-            fs::read_dir(library.join("Artist/Album")).unwrap().count(),
-            1
-        );
-    }
-
-    #[test]
     fn files_of_one_batch_never_replace_each_other() {
         for conflict in [Conflict::Overwrite, Conflict::Skip, Conflict::Rename] {
             let (_root, staging, library) = setup();
@@ -617,45 +301,6 @@ mod tests {
                 "two"
             );
         }
-    }
-
-    #[test]
-    fn a_copy_left_by_a_crashed_run_counts() {
-        // Renamed once already: the copy is at the numbered name.
-        let (_root, staging, library) = setup();
-        let dir = library.join("Artist/Album");
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("01 T.flac"), "old").unwrap();
-        fs::write(dir.join("01 T (1).flac"), "bytes").unwrap();
-        let leftover = staged(&staging, "a.flac", "bytes");
-        let imported = import(
-            &[(leftover.clone(), tags(1, "T"))],
-            &library,
-            &script(),
-            Conflict::Rename,
-            None,
-        )
-        .unwrap();
-        assert_eq!(imported.files, [Some(dir.join("01 T (1).flac"))]);
-        assert!(!leftover.exists());
-        assert!(!dir.join("01 T (2).flac").exists());
-
-        // Skip leaves a file alone that differs, but a finished copy is imported.
-        let (_root, staging, library) = setup();
-        let dir = library.join("Artist/Album");
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("01 T.flac"), "bytes").unwrap();
-        let leftover = staged(&staging, "a.flac", "bytes");
-        let imported = import(
-            &[(leftover.clone(), tags(1, "T"))],
-            &library,
-            &script(),
-            Conflict::Skip,
-            None,
-        )
-        .unwrap();
-        assert_eq!(imported.files, [Some(dir.join("01 T.flac"))]);
-        assert!(!leftover.exists());
     }
 
     #[test]

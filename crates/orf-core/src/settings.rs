@@ -196,10 +196,35 @@ pub struct AutomationSettings {
     /// lossy encoder leaves, and fails a folder whose files are lossy audio in a lossless
     /// container. Needs the decode, which it then does whatever `verify_decode` says.
     pub verify_spectrum: bool,
+    /// Measures the loudness of every downloaded file during the decode and writes the
+    /// ReplayGain 2.0 tags (track and album gain and peak, reference -18 LUFS).
+    pub replaygain: bool,
+    /// Replaces ReplayGain tags a file already has; off keeps them.
+    pub replaygain_overwrite: bool,
     /// AcoustID application key; empty skips the fingerprint check.
     pub acoustid_key: String,
     /// Embeds the release's front cover in the files and writes `cover.jpg` next to them.
     pub cover_art: bool,
+    /// The shortest side, in pixels, a cover may have; smaller ones are skipped for the next
+    /// source. Zero accepts any.
+    pub cover_min_px: u32,
+    /// The longest side, in pixels, of the cover embedded in the files; a larger one is scaled
+    /// down for the tags while `cover.jpg` keeps the full size. Zero never scales.
+    pub cover_max_px: u32,
+    /// A Discogs personal access token: with one, Discogs is the cover source after the
+    /// folder's own image and the Cover Art Archive. Empty never asks Discogs.
+    pub discogs_token: String,
+    /// Writes the release's MusicBrainz genres to the `genre` tag.
+    pub genres: bool,
+    /// The most genres written.
+    pub max_genres: u32,
+    /// Joins the genres into one value with this text; empty writes one value per genre.
+    pub genre_separator: String,
+    /// Keeps genres voted at least this many percent as often as the most voted one.
+    pub genre_min_usage: u32,
+    /// Identifies the folder of a query want as a MusicBrainz release (AcoustID with a key,
+    /// else a search on the files' tags) and tags it from that release.
+    pub identify_queries: bool,
     /// `scheme://host[:port]` of the MusicBrainz server.
     pub musicbrainz_url: String,
     /// Hours between two checks of a followed artist for new releases.
@@ -246,8 +271,18 @@ impl Default for AutomationSettings {
             retry_hours: 24,
             verify_decode: true,
             verify_spectrum: true,
+            replaygain: true,
+            replaygain_overwrite: false,
             acoustid_key: String::new(),
             cover_art: true,
+            cover_min_px: 500,
+            cover_max_px: 1000,
+            discogs_token: String::new(),
+            genres: true,
+            max_genres: 3,
+            genre_separator: ", ".to_owned(),
+            genre_min_usage: 90,
+            identify_queries: true,
             musicbrainz_url: "https://musicbrainz.org".to_owned(),
             artist_check_hours: 24,
             artist_release_types: vec!["album".to_owned(), "ep".to_owned()],
@@ -313,11 +348,24 @@ impl std::fmt::Debug for AutomationSettings {
             .field("retry_hours", &self.retry_hours)
             .field("verify_decode", &self.verify_decode)
             .field("verify_spectrum", &self.verify_spectrum)
+            .field("replaygain", &self.replaygain)
+            .field("replaygain_overwrite", &self.replaygain_overwrite)
             .field(
                 "acoustid_key",
                 &(!self.acoustid_key.is_empty()).then_some("<redacted>"),
             )
             .field("cover_art", &self.cover_art)
+            .field("cover_min_px", &self.cover_min_px)
+            .field("cover_max_px", &self.cover_max_px)
+            .field(
+                "discogs_token",
+                &(!self.discogs_token.is_empty()).then_some("<redacted>"),
+            )
+            .field("genres", &self.genres)
+            .field("max_genres", &self.max_genres)
+            .field("genre_separator", &self.genre_separator)
+            .field("genre_min_usage", &self.genre_min_usage)
+            .field("identify_queries", &self.identify_queries)
             .field("musicbrainz_url", &self.musicbrainz_url)
             .field("artist_check_hours", &self.artist_check_hours)
             .field("artist_release_types", &self.artist_release_types)

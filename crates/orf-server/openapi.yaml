@@ -1628,7 +1628,7 @@ paths:
   /settings:
     get:
       operationId: get_settings
-      summary: "The settings; secrets (the password, the AcoustID and Last.fm keys, automation servers' passwords) are shown as *****"
+      summary: "The settings; secrets (the password, the AcoustID, Discogs and Last.fm keys, automation servers' passwords) are shown as *****"
       tags: [settings]
       responses:
         '200':

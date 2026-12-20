@@ -10,11 +10,14 @@ use orf_core::settings::AutomationSettings;
 use playcore::{DecoderOptions, SymphoniaDecoder};
 use tagcore::Metadata;
 use tagcore::acoustid::LookupResult;
-use tagcore::metadata::split_position;
+use tagcore::quality::Analyzer;
+use tagcore::replaygain::Meter;
+use tagcore::verify::{
+    clock, duration_within, is_majority, sort_in_track_order, track_count_matches,
+};
 
 use crate::Expected;
-use crate::rank::disc_number;
-use crate::spectrum::Analyzer;
+use crate::replaygain::Loudness;
 
 /// The PCM rate a DSD file is decimated to for the decode check, as tagcore does.
 const DSD_PCM_RATE: u32 = 44_100;
@@ -30,6 +33,8 @@ pub struct Checked {
     /// The tags the file came with (`~length` set).
     pub metadata: Metadata,
     pub duration: Option<Duration>,
+    /// The loudness measured by the decode pass (`settings.replaygain`).
+    pub loudness: Option<Loudness>,
 }
 
 /// Checks the downloaded `files` (audio only, from one folder or from one folder per disc)
@@ -42,12 +47,15 @@ pub struct Checked {
 /// - with `settings.verify_decode`, each file decodes to the end with playcore's
 ///   `SymphoniaDecoder` without an error and without `truncated()`;
 /// - with `settings.verify_spectrum`, a majority of the lossless files (FLAC, WAV, ALAC, ...)
-///   must not have the sharp ceiling of lossy audio in their spectrum ([`spectrum`]), which
+///   must not have the sharp ceiling of lossy audio in their spectrum ([`tagcore::quality`]), which
 ///   the same decode pass measures; with `verify_decode` off, a lossless file that cannot be
 ///   decoded is left out of the measure instead of failing the folder;
 /// - with an `acoustid_key` and recording ids in `expected`, each file's fingerprint is
 ///   looked up and a majority of the files must match their track's recording; a lookup
 ///   that fails on the network is logged and skipped, not held against the folder.
+///
+/// - with `settings.replaygain`, the same decode pass measures each file's loudness
+///   ([`Checked::loudness`]); a file that cannot be measured is left without one;
 ///
 /// Returns the files in track order, or why the folder fails, worded for the user
 /// (`"03 Song.flac is truncated at 1:12"`). Blocking.
@@ -59,7 +67,7 @@ pub fn verify(
     if files.is_empty() {
         return Err("the folder has no audio files".to_owned());
     }
-    if !expected.is_open() && files.len() != expected.tracks.len() {
+    if !track_count_matches(files.len(), expected.tracks.len()) {
         return Err(format!(
             "the folder has {} audio files, the release has {} tracks",
             files.len(),
@@ -71,12 +79,12 @@ pub fn verify(
         .iter()
         .map(|path| load(path))
         .collect::<Result<Vec<_>, _>>()?;
-    sort_in_track_order(&mut checked);
+    order(&mut checked);
 
     let tolerance = Duration::from_secs(u64::from(settings.duration_tolerance_secs));
     for (file, track) in checked.iter().zip(&expected.tracks) {
         if let (Some(actual), Some(wanted)) = (file.duration, track.length)
-            && actual.abs_diff(wanted) > tolerance
+            && !duration_within(actual, wanted, tolerance)
         {
             return Err(format!(
                 "{} is {} long, its track is {}",
@@ -87,25 +95,30 @@ pub fn verify(
         }
     }
 
-    if settings.verify_decode || settings.verify_spectrum {
+    if settings.verify_decode || settings.verify_spectrum || settings.replaygain {
         let mut buffer = vec![0f32; DECODE_BUFFER];
         // The lossless files measured, and the ones among them with a ceiling.
         let mut measured = 0;
         let mut ceilings: Vec<(&Path, u32)> = Vec::new();
+        let mut loudness: Vec<Option<Loudness>> = Vec::new();
         for file in &checked {
             let analyse = settings.verify_spectrum && is_lossless(&file.path);
-            if !analyse && !settings.verify_decode {
+            if !analyse && !settings.verify_decode && !settings.replaygain {
+                loudness.push(None);
                 continue;
             }
-            let ceiling = match decode_to_end(&file.path, &mut buffer, analyse) {
-                Ok(ceiling) => ceiling,
-                // The decode check is off: a file that cannot be measured is not measured.
-                Err(error) if !settings.verify_decode => {
-                    tracing::warn!(file = %file.path.display(), "spectrum check skipped: {error}");
-                    continue;
-                }
-                Err(error) => return Err(error),
-            };
+            let (ceiling, measured_loudness) =
+                match decode_to_end(&file.path, &mut buffer, analyse, settings.replaygain) {
+                    Ok(result) => result,
+                    // The decode check is off: a file that cannot be measured is not measured.
+                    Err(error) if !settings.verify_decode => {
+                        tracing::warn!(file = %file.path.display(), "decode skipped: {error}");
+                        loudness.push(None);
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
+            loudness.push(measured_loudness);
             if analyse {
                 measured += 1;
             }
@@ -130,6 +143,11 @@ pub fn verify(
                 f64::from(*hz) / 1000.0
             ));
         }
+        if settings.replaygain {
+            for (file, loudness) in checked.iter_mut().zip(loudness) {
+                file.loudness = loudness;
+            }
+        }
     }
 
     if !settings.acoustid_key.is_empty() {
@@ -145,7 +163,7 @@ pub(crate) fn load_in_order(files: &[PathBuf]) -> Result<Vec<Checked>, String> {
         .iter()
         .map(|path| load(path))
         .collect::<Result<Vec<_>, _>>()?;
-    sort_in_track_order(&mut checked);
+    order(&mut checked);
     Ok(checked)
 }
 
@@ -156,6 +174,7 @@ fn load(path: &Path) -> Result<Checked, String> {
         path: path.to_path_buf(),
         duration: loaded.properties.duration,
         metadata: loaded.metadata,
+        loudness: None,
     })
 }
 
@@ -167,47 +186,9 @@ fn name(path: &Path) -> String {
         .into_owned()
 }
 
-/// `m:ss`.
-fn clock(duration: Duration) -> String {
-    let secs = duration.as_secs();
-    format!("{}:{:02}", secs / 60, secs % 60)
-}
-
-/// The disc a file's folder is named for (`CD2`, `Disc 1 - Title`).
-fn folder_disc(path: &Path) -> Option<u32> {
-    path.parent()
-        .and_then(Path::file_name)
-        .and_then(|name| disc_number(&name.to_string_lossy()))
-}
-
-/// Disc and track number from a file's tags; a file without a disc tag is on the disc its
-/// folder is named for, else on disc 1.
-fn position(file: &Checked) -> Option<(u32, u32)> {
-    let number = |key: &str| {
-        file.metadata
-            .get(key)
-            .and_then(|value| split_position(value).0)
-    };
-    let disc = number("discnumber").or_else(|| folder_disc(&file.path));
-    Some((disc.unwrap_or(1), number("tracknumber")?))
-}
-
-/// By disc and track number when every file has one, else by the disc its folder is named
-/// for (`CD1`, `CD2`), then by path.
-fn sort_in_track_order(files: &mut [Checked]) {
-    if files.iter().all(|file| position(file).is_some()) {
-        files.sort_by(|a, b| {
-            position(a)
-                .cmp(&position(b))
-                .then_with(|| a.path.cmp(&b.path))
-        });
-    } else {
-        files.sort_by(|a, b| {
-            folder_disc(&a.path)
-                .cmp(&folder_disc(&b.path))
-                .then_with(|| a.path.cmp(&b.path))
-        });
-    }
+/// Puts the files in track order ([`sort_in_track_order`]).
+fn order(files: &mut [Checked]) {
+    sort_in_track_order(files, |file| (&file.path, &file.metadata));
 }
 
 /// Whether the audio of `path` is stored losslessly, so that a ceiling in its spectrum means a
@@ -228,7 +209,12 @@ fn is_lossless(path: &Path) -> bool {
 
 /// Decodes `path` to the end, reusing `buffer`; with `analyse`, also returns the frequency
 /// where its spectrum has the ceiling of lossy audio, if it has one.
-fn decode_to_end(path: &Path, buffer: &mut [f32], analyse: bool) -> Result<Option<u32>, String> {
+fn decode_to_end(
+    path: &Path,
+    buffer: &mut [f32],
+    analyse: bool,
+    measure: bool,
+) -> Result<(Option<u32>, Option<Loudness>), String> {
     let mut decoder = SymphoniaDecoder::open(path, DecoderOptions::default())
         .map_err(|error| format!("{} cannot be decoded: {error}", name(path)))?;
     if decoder.is_dsd() {
@@ -237,6 +223,13 @@ fn decode_to_end(path: &Path, buffer: &mut [f32], analyse: bool) -> Result<Optio
             .map_err(|error| format!("{} cannot be decoded: {error}", name(path)))?;
     }
     let mut analyzer = analyse.then(|| Analyzer::new(decoder.sample_rate(), decoder.channels()));
+    let mut meter = measure
+        .then(|| Meter::new(decoder.sample_rate(), u32::from(decoder.channels())))
+        .and_then(|meter| {
+            meter
+                .inspect_err(|error| tracing::warn!(file = %path.display(), "{error}"))
+                .ok()
+        });
     let mut seconds = 0f64;
     loop {
         let read = decoder.read(buffer).map_err(|error| {
@@ -252,6 +245,12 @@ fn decode_to_end(path: &Path, buffer: &mut [f32], analyse: bool) -> Result<Optio
         if let (Some(analyzer), Some(samples)) = (&mut analyzer, buffer.get(..read)) {
             analyzer.push(samples);
         }
+        if let (Some(active), Some(samples)) = (&mut meter, buffer.get(..read))
+            && let Err(error) = active.push(samples)
+        {
+            tracing::warn!(file = %path.display(), "{error}");
+            meter = None;
+        }
         let per_second = f64::from(decoder.sample_rate()) * f64::from(decoder.channels().max(1));
         if per_second > 0.0 {
             seconds += read as f64 / per_second;
@@ -264,7 +263,14 @@ fn decode_to_end(path: &Path, buffer: &mut [f32], analyse: bool) -> Result<Optio
             clock(Duration::try_from_secs_f64(seconds).unwrap_or_default())
         ));
     }
-    Ok(analyzer.and_then(|analyzer| analyzer.ceiling()))
+    let loudness = meter.and_then(|meter| {
+        meter
+            .finish()
+            .inspect_err(|error| tracing::warn!(file = %path.display(), "{error}"))
+            .ok()
+            .map(Loudness::new)
+    });
+    Ok((analyzer.and_then(|analyzer| analyzer.ceiling()), loudness))
 }
 
 /// Whether AcoustID's answer holds `recording`.
@@ -276,11 +282,6 @@ fn names_recording(results: &[LookupResult], recording: &str) -> bool {
                 .iter()
                 .any(|found| found.id.eq_ignore_ascii_case(recording))
     })
-}
-
-/// More than half of `looked_up` files matched.
-fn is_majority(matched: usize, looked_up: usize) -> bool {
-    matched * 2 > looked_up
 }
 
 /// Looks each file's fingerprint up and holds the folder against `expected`'s recordings.
@@ -521,9 +522,27 @@ mod tests {
         assert!(verify(&[cut], &Expected::default(), &quick()).is_ok());
     }
 
+    /// `seconds` of a flat spectrum of sines every 100 Hz up to `top` Hz, as stereo.
+    fn tones(rate: u32, top: u32, seconds: u32) -> Vec<f32> {
+        use std::f64::consts::PI;
+        let frequencies: Vec<f64> = (1..=top / 100).map(|k| f64::from(k * 100) + 7.0).collect();
+        let amplitude = 1.2 / frequencies.len() as f64 * 4.0;
+        (0..rate * seconds)
+            .flat_map(|n| {
+                let t = f64::from(n) / f64::from(rate);
+                let sample: f64 = frequencies
+                    .iter()
+                    .enumerate()
+                    .map(|(k, f)| (2.0 * PI * f * t + (k * k) as f64).sin() * amplitude)
+                    .sum();
+                [sample as f32; 2]
+            })
+            .collect()
+    }
+
     /// A 16-bit stereo WAV of `seconds` of flat-spectrum tones up to `top` Hz at 44.1 kHz.
     fn wav(top: u32, seconds: u32) -> Vec<u8> {
-        let samples = crate::spectrum::testing::tones(44_100, top, seconds, 2);
+        let samples = tones(44_100, top, seconds);
         let data: Vec<u8> = samples
             .iter()
             .flat_map(|sample| ((sample * 32_767.0) as i16).to_le_bytes())
@@ -611,14 +630,6 @@ mod tests {
         assert!(!names_recording(&results, "weak"));
         assert!(!names_recording(&results, "other"));
         assert!(!names_recording(&[], "wanted"));
-    }
-
-    #[test]
-    fn a_majority_is_more_than_half() {
-        assert!(is_majority(1, 1));
-        assert!(is_majority(2, 3));
-        assert!(!is_majority(1, 2));
-        assert!(!is_majority(0, 1));
     }
 
     // ---- AcoustID, against a fake transport ----
@@ -803,11 +814,5 @@ mod tests {
             tag_track(file, None, &number);
         }
         assert_eq!(order(&files), expected);
-    }
-
-    #[test]
-    fn times_read_as_minutes_and_seconds() {
-        assert_eq!(clock(Duration::from_secs(72)), "1:12");
-        assert_eq!(clock(Duration::from_secs(3605)), "60:05");
     }
 }

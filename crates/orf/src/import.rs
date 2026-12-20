@@ -114,6 +114,7 @@ fn report(imported: &Imported, settings_path: &Path, dry_run: bool) -> Result<()
             shown.password = Some("*****".to_owned());
         }
         hide(&mut shown.automation.acoustid_key);
+        hide(&mut shown.automation.discogs_token);
         hide(&mut shown.automation.lastfm_api_key);
         for target in &mut shown.automation.mpd {
             if target.password.is_some() {

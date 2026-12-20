@@ -60,6 +60,7 @@ use tagcore::{CoverImage, Metadata, Release};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
+use crate::replaygain::ReplayGain;
 use crate::runner::Core;
 use crate::verify::Checked;
 use crate::{
@@ -394,7 +395,8 @@ impl Run {
                 return Err(Stop::Job("the want is gone".to_owned()));
             };
             let mbid = want.target.clone();
-            match blocking(move || musicbrainz::release(&mbid)).await? {
+            let settings = self.core.settings.clone();
+            match blocking(move || musicbrainz::release(&mbid, &settings)).await? {
                 Ok((release, expected)) => Loaded {
                     release: Some(Arc::new(release)),
                     expected: Arc::new(expected),
@@ -947,20 +949,42 @@ impl Run {
     }
 
     async fn tag(&mut self) -> Step<()> {
-        let loaded = self.loaded().await?;
+        let mut loaded = self.loaded().await?;
         let checked = mem::take(&mut self.checked);
-        let with_cover = self.core.settings.cover_art;
-        let (cover, tagged) = blocking(move || {
+        let core = self.core.clone();
+        let replaygain = self.core.settings.replaygain.then_some(ReplayGain {
+            overwrite: self.core.settings.replaygain_overwrite,
+        });
+        let job = self.job.id;
+        let (loaded, cover, tagged) = blocking(move || {
+            let settings = &core.settings;
+            // A query want has no release to tag from: find the one the files are.
+            if loaded.release.is_none()
+                && settings.identify_queries
+                && let Some((release, expected, route)) = musicbrainz::identify(&checked, settings)
+            {
+                tracing::info!(job, mbid = %release.id.id, ?route, "folder identified as a MusicBrainz release");
+                loaded = Loaded {
+                    release: Some(Arc::new(release)),
+                    expected: Arc::new(expected),
+                };
+            }
             let release = loaded.release.as_deref();
+            let folder = checked.first().and_then(|file| file.path.parent());
             let cover = release
-                .filter(|_| with_cover)
-                .and_then(musicbrainz::front_cover);
-            let tagged = tag::tag(&checked, release, cover.as_ref());
-            (cover, tagged)
+                .filter(|_| settings.cover_art)
+                .and_then(|release| musicbrainz::cover(release, folder, settings));
+            // The files get a copy no larger than `cover_max_px`; `cover.jpg` is full size.
+            let embedded = cover
+                .as_ref()
+                .map(|cover| tagcore::coverart::shrink(cover, settings.cover_max_px));
+            let tagged = tag::tag(&checked, release, embedded.as_ref(), replaygain);
+            (loaded, cover, tagged)
         })
         .await?;
         match tagged {
             Ok(tagged) => {
+                self.loaded = Some(loaded);
                 self.tagged = tagged;
                 self.cover = cover;
                 self.enter(JobStage::Importing).await
@@ -1021,7 +1045,7 @@ impl Run {
             Err(error) => return Err(Stop::Job(format!("the import failed: {error}"))),
         };
         // What the tries before did, so a file moved already is not looked for again.
-        let placed = Arc::new(std::sync::Mutex::new(import::Placed::default()));
+        let placed = Arc::new(std::sync::Mutex::new(tagcore::place::Placed::default()));
         let mut attempt = 0;
         let error = loop {
             let core = self.core.clone();

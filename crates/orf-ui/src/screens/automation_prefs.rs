@@ -34,6 +34,10 @@ pub struct AutomationForm {
     search_interval: InputField,
     search_timeout: InputField,
     acoustid: SecretField,
+    discogs: SecretField,
+    cover_min: InputField,
+    cover_max: InputField,
+    max_genres: InputField,
     musicbrainz_url: InputField,
     artist_hours: InputField,
     release_types: InputField,
@@ -127,6 +131,10 @@ impl AutomationForm {
             search_interval: InputField::new(cx),
             search_timeout: InputField::new(cx),
             acoustid: SecretField::new(cx),
+            discogs: SecretField::new(cx),
+            cover_min: InputField::new(cx),
+            cover_max: InputField::new(cx),
+            max_genres: InputField::new(cx),
             musicbrainz_url: InputField::new(cx),
             artist_hours: InputField::new(cx),
             release_types: InputField::new(cx),
@@ -163,6 +171,10 @@ impl AutomationForm {
         self.search_timeout
             .set_text(&a.search_timeout_secs.to_string(), cx);
         self.acoustid.set_text(&a.acoustid_key, cx);
+        self.discogs.set_text(&a.discogs_token, cx);
+        self.cover_min.set_text(&a.cover_min_px.to_string(), cx);
+        self.cover_max.set_text(&a.cover_max_px.to_string(), cx);
+        self.max_genres.set_text(&a.max_genres.to_string(), cx);
         self.musicbrainz_url.set_text(&a.musicbrainz_url, cx);
         self.artist_hours
             .set_text(&a.artist_check_hours.to_string(), cx);
@@ -207,6 +219,10 @@ impl AutomationForm {
         a.search_interval_secs = number(&self.search_interval, a.search_interval_secs);
         a.search_timeout_secs = number(&self.search_timeout, a.search_timeout_secs);
         a.acoustid_key = self.acoustid.text().trim().to_owned();
+        a.discogs_token = self.discogs.text().trim().to_owned();
+        a.cover_min_px = small(&self.cover_min, a.cover_min_px);
+        a.cover_max_px = small(&self.cover_max, a.cover_max_px);
+        a.max_genres = small(&self.max_genres, a.max_genres);
         a.musicbrainz_url = self.musicbrainz_url.text(cx).trim().to_owned();
         a.artist_check_hours = number(&self.artist_hours, a.artist_check_hours);
         a.artist_release_types = split(&self.release_types.text(cx))
@@ -438,6 +454,28 @@ impl OrfApp {
                 t,
             ))
             .child(field(
+                t!("auto-replaygain"),
+                t!("auto-replaygain-hint"),
+                self.automation_switch(
+                    "auto-replaygain",
+                    draft.replaygain,
+                    |a| &mut a.replaygain,
+                    cx,
+                ),
+                t,
+            ))
+            .child(field(
+                t!("auto-replaygain-overwrite"),
+                t!("auto-replaygain-overwrite-hint"),
+                self.automation_switch(
+                    "auto-replaygain-overwrite",
+                    draft.replaygain_overwrite,
+                    |a| &mut a.replaygain_overwrite,
+                    cx,
+                ),
+                t,
+            ))
+            .child(field(
                 t!("auto-acoustid"),
                 t!("auto-acoustid-hint"),
                 TextField::new(form.acoustid.input())
@@ -450,6 +488,50 @@ impl OrfApp {
                 t!("auto-cover"),
                 t!("auto-cover-hint"),
                 self.automation_switch("auto-cover", draft.cover_art, |a| &mut a.cover_art, cx),
+                t,
+            ))
+            .child(field(
+                t!("auto-cover-min"),
+                t!("auto-cover-min-hint"),
+                number(&form.cover_min, t!("auto-unit-pixels")),
+                t,
+            ))
+            .child(field(
+                t!("auto-cover-max"),
+                t!("auto-cover-max-hint"),
+                number(&form.cover_max, t!("auto-unit-pixels")),
+                t,
+            ))
+            .child(field(
+                t!("auto-discogs"),
+                t!("auto-discogs-hint"),
+                TextField::new(form.discogs.input())
+                    .width(380.0)
+                    .mono()
+                    .leading(Icon::Key),
+                t,
+            ))
+            .child(field(
+                t!("auto-genres"),
+                t!("auto-genres-hint"),
+                self.automation_switch("auto-genres", draft.genres, |a| &mut a.genres, cx),
+                t,
+            ))
+            .child(field(
+                t!("auto-max-genres"),
+                t!("auto-max-genres-hint"),
+                number(&form.max_genres, t!("auto-unit-genres")),
+                t,
+            ))
+            .child(field(
+                t!("auto-identify"),
+                t!("auto-identify-hint"),
+                self.automation_switch(
+                    "auto-identify",
+                    draft.identify_queries,
+                    |a| &mut a.identify_queries,
+                    cx,
+                ),
                 t,
             ))
             .child(field(

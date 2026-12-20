@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 orf-core.workspace = true
+tagcore.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "process", "macros"] }
 serde_json.workspace = true
 thiserror.workspace = true

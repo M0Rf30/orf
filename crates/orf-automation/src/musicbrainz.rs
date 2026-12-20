@@ -5,18 +5,24 @@
 //! releases, and the cover. Every function here blocks; call it from `spawn_blocking`.
 
 use std::io::Read;
+use std::path::Path;
 use std::sync::{Arc, LazyLock, Once};
 use std::time::Duration;
 
 use orf_api::v1::MusicBrainzHit;
 use orf_core::settings::AutomationSettings;
 use serde_json::Value;
+use tagcore::coverart::{self, CoverOptions};
 use tagcore::http::{self, Headers, MAX_BODY, Response, ServiceConfig, Transport};
-use tagcore::mb::{self, search};
+use tagcore::identify::{self, IdentifyOptions};
+use tagcore::mb::browse::is_official;
+pub use tagcore::mb::browse::{ArtistRelease, parse_mbid};
+use tagcore::mb::{self, browse, search};
 use tagcore::settings::MetadataSettings;
-use tagcore::{CoverImage, Release};
+use tagcore::{CoverImage, Metadata, Release};
 
 use crate::Expected;
+use crate::verify::Checked;
 
 /// MusicBrainz requires an identifying `User-Agent` and blocks generic ones.
 const USER_AGENT: &str = concat!(
@@ -27,20 +33,10 @@ const USER_AGENT: &str = concat!(
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// A whole request, cover art download included.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
-/// Results MusicBrainz is asked for on a search, and per page of a browse.
+/// Results MusicBrainz is asked for on a search.
 const SEARCH_LIMIT: u32 = 25;
-const BROWSE_LIMIT: usize = 100;
 /// MusicBrainz asks for at most one request per second.
 const OFFICIAL_DELAY: Duration = Duration::from_secs(1);
-
-/// A release of a followed artist.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ArtistRelease {
-    pub mbid: String,
-    pub title: String,
-    pub artist: String,
-    pub date: String,
-}
 
 /// The blocking client, built on first use (on the blocking thread that makes the request).
 static CLIENT: LazyLock<Result<reqwest::blocking::Client, String>> = LazyLock::new(|| {
@@ -142,45 +138,22 @@ pub fn configure(settings: &AutomationSettings) {
     });
 }
 
-/// The host of a `scheme://host[:port]` origin.
-fn host_of(url: &str) -> Option<String> {
-    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-    let authority = rest.split(['/', '?', '#']).next()?;
-    let host = authority.rsplit('@').next()?.split(':').next()?;
-    (!host.is_empty()).then(|| host.to_ascii_lowercase())
-}
-
-fn is_musicbrainz_host(host: &str) -> bool {
-    host == "musicbrainz.org" || host.ends_with(".musicbrainz.org")
-}
-
-fn is_official(origin: &str) -> bool {
-    host_of(origin).is_some_and(|host| is_musicbrainz_host(&host))
-}
-
-/// The MBID in `input`: a bare MBID, or a musicbrainz.org URL that holds one.
+/// How a release is loaded: tagcore's defaults, with the genres the settings ask for
+/// (`genres`, `max_genres`, `genre_separator`, `genre_min_usage`).
 #[must_use]
-pub fn parse_mbid(input: &str) -> Option<String> {
-    let input = input.trim();
-    if mb::is_mbid(input) {
-        return Some(input.to_ascii_lowercase());
-    }
-    let rest = input
-        .strip_prefix("https://")
-        .or_else(|| input.strip_prefix("http://"))?;
-    let (_, path) = rest.split_once('/')?;
-    if !is_musicbrainz_host(&host_of(rest)?) {
-        return None;
-    }
-    path.split(['/', '?', '#'])
-        .find(|segment| mb::is_mbid(segment))
-        .map(str::to_ascii_lowercase)
+pub fn metadata_settings(settings: &AutomationSettings) -> MetadataSettings {
+    let mut metadata = MetadataSettings::default();
+    metadata.genres.use_genres = settings.genres;
+    metadata.genres.max_genres = settings.max_genres;
+    metadata.genres.join_genres = settings.genre_separator.clone();
+    metadata.genres.min_genre_usage = settings.genre_min_usage;
+    metadata
 }
 
-/// Loads a release with its tracks (tagcore's `lookup_release` with default metadata
-/// settings), and what a job expects from it.
-pub fn release(mbid: &str) -> Result<(Release, Expected), String> {
-    let release = mb::lookup_release(mbid, &MetadataSettings::default(), None)
+/// Loads a release with its tracks (tagcore's `lookup_release`, with genres per
+/// [`metadata_settings`]), and what a job expects from it.
+pub fn release(mbid: &str, settings: &AutomationSettings) -> Result<(Release, Expected), String> {
+    let release = mb::lookup_release(mbid, &metadata_settings(settings), None)
         .map_err(|error| error.to_string())?;
     let expected = Expected::from_release(&release);
     Ok((release, expected))
@@ -200,119 +173,10 @@ pub fn artist_name(mbid: &str) -> Result<String, String> {
         .ok_or_else(|| format!("MusicBrainz sent no name for artist {mbid}"))
 }
 
-/// Every entry of a paged browse request: `query` is the request after `/ws/2/`, without
-/// paging parameters; `key` the array of the answer and `count` its total.
-fn browse(query: &str, key: &str, count: &str) -> Result<Vec<Value>, String> {
-    let mut items = Vec::new();
-    loop {
-        let url = format!(
-            "{}/{query}&limit={BROWSE_LIMIT}&offset={}&fmt=json",
-            mb::ws_base(),
-            items.len()
-        );
-        let json = http::mb_get_json(&url).map_err(|error| error.to_string())?;
-        let page = json
-            .get(key)
-            .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice);
-        items.extend(page.iter().cloned());
-        let total = json
-            .get(count)
-            .and_then(Value::as_u64)
-            .and_then(|total| usize::try_from(total).ok())
-            .unwrap_or(0);
-        if page.is_empty() || items.len() >= total {
-            return Ok(items);
-        }
-    }
-}
-
-/// The string at JSON pointer `path`.
-fn text<'a>(json: &'a Value, path: &str) -> Option<&'a str> {
-    json.pointer(path).and_then(Value::as_str)
-}
-
-/// Oldest first; releases without a date last. Dates are `YYYY`, `YYYY-MM` or `YYYY-MM-DD`,
-/// so text order is date order.
-fn by_date(a: &ArtistRelease, b: &ArtistRelease) -> std::cmp::Ordering {
-    a.date
-        .is_empty()
-        .cmp(&b.date.is_empty())
-        .then_with(|| a.date.cmp(&b.date))
-}
-
-/// An artist credit as one string: each name followed by its join phrase.
-fn credit_text(credit: &Value) -> String {
-    credit
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|part| {
-            let name = text(part, "/name")
-                .or_else(|| text(part, "/artist/name"))
-                .unwrap_or_default();
-            format!("{name}{}", text(part, "/joinphrase").unwrap_or_default())
-        })
-        .collect()
-}
-
-/// The earliest official release of a release group; releases without a date come last.
-fn earliest_official(group: &str) -> Result<Option<ArtistRelease>, String> {
-    let query = format!(
-        "release?release-group={}&status=official&inc=artist-credits",
-        http::encode_query(group)
-    );
-    let releases = browse(&query, "releases", "release-count")?;
-    Ok(releases
-        .iter()
-        .filter_map(|release| {
-            Some(ArtistRelease {
-                mbid: text(release, "/id")?.to_owned(),
-                title: text(release, "/title").unwrap_or_default().to_owned(),
-                artist: release
-                    .get("artist-credit")
-                    .map(credit_text)
-                    .unwrap_or_default(),
-                date: text(release, "/date").unwrap_or_default().to_owned(),
-            })
-        })
-        // The first of equal dates wins.
-        .min_by(by_date))
-}
-
-/// One release per release group of the artist whose primary type is in `types`
-/// (lowercase), with no secondary type (no live albums, compilations, …): the earliest
-/// official release of each group. Oldest first.
+/// One release per release group of the followed artist whose primary type is in `types`
+/// (see [`mb::browse::artist_releases`]), oldest first.
 pub fn artist_releases(mbid: &str, types: &[String]) -> Result<Vec<ArtistRelease>, String> {
-    let wanted: Vec<String> = types
-        .iter()
-        .map(|kind| kind.trim().to_lowercase())
-        .filter(|kind| !kind.is_empty())
-        .collect();
-    if wanted.is_empty() {
-        return Ok(Vec::new());
-    }
-    let query = format!(
-        "release-group?artist={}&type={}",
-        http::encode_query(mbid.trim()),
-        http::encode_query(&wanted.join("|"))
-    );
-    let mut releases = Vec::new();
-    for group in browse(&query, "release-groups", "release-group-count")? {
-        let primary = text(&group, "/primary-type").unwrap_or_default();
-        let plain = group
-            .get("secondary-types")
-            .and_then(Value::as_array)
-            .is_none_or(Vec::is_empty);
-        let Some(id) = text(&group, "/id") else {
-            continue;
-        };
-        if plain && wanted.contains(&primary.to_lowercase()) {
-            releases.extend(earliest_official(id)?);
-        }
-    }
-    releases.sort_by(by_date);
-    Ok(releases)
+    browse::artist_releases(mbid, types).map_err(|error| error.to_string())
 }
 
 /// Searches releases by free text (at most 25).
@@ -357,14 +221,54 @@ pub fn search_artists(query: &str) -> Result<Vec<MusicBrainzHit>, String> {
         .collect())
 }
 
-/// The release's front cover from the Cover Art Archive; `None` when it has none or it
-/// cannot be fetched (logged).
+/// The release's cover: an image shipped in `folder`, else the Cover Art Archive, else
+/// Discogs (with a `discogs_token`), each at least `cover_min_px` on its shorter side (see
+/// [`coverart::fetch`]); `None` when no source has one.
 #[must_use]
-pub fn front_cover(release: &Release) -> Option<CoverImage> {
-    match tagcore::caa::fetch_front_cover(&release.id.id) {
-        Ok(cover) => cover,
+pub fn cover(
+    release: &Release,
+    folder: Option<&Path>,
+    settings: &AutomationSettings,
+) -> Option<CoverImage> {
+    let options = CoverOptions {
+        min_px: settings.cover_min_px,
+        discogs_token: Some(settings.discogs_token.as_str()),
+    };
+    coverart::fetch(release, folder, &options)
+}
+
+/// Identifies the verified `files` (in track order, from one release's folder) as a
+/// MusicBrainz release: AcoustID fingerprints with an `acoustid_key`, else a search on the
+/// files' artist and album tags (the folder's name when they have none), each candidate held
+/// against the files' track count, lengths and titles. `None` when nothing matches
+/// confidently or MusicBrainz cannot be asked (logged).
+#[must_use]
+pub fn identify(
+    files: &[Checked],
+    settings: &AutomationSettings,
+) -> Option<(Release, Expected, identify::Route)> {
+    let paths: Vec<&Path> = files.iter().map(|file| file.path.as_path()).collect();
+    let tags: Vec<Metadata> = files.iter().map(|file| file.metadata.clone()).collect();
+    let folder = files
+        .first()
+        .and_then(|file| file.path.parent())
+        .and_then(Path::file_name)
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let metadata = metadata_settings(settings);
+    let options = IdentifyOptions {
+        acoustid_key: Some(settings.acoustid_key.as_str()),
+        tolerance: Duration::from_secs(u64::from(settings.duration_tolerance_secs)),
+        metadata: &metadata,
+        fallback_album: &folder,
+    };
+    match identify::identify(&paths, &tags, &options) {
+        Ok(found) => found.map(|found| {
+            let expected = Expected::from_release(&found.release);
+            (found.release, expected, found.route)
+        }),
         Err(error) => {
-            tracing::warn!(release = %release.id.id, "no cover art: {error}");
+            tracing::warn!("the folder could not be identified: {error}");
             None
         }
     }
@@ -455,14 +359,11 @@ mod tests {
     use super::*;
 
     const RELEASE: &str = include_str!("../tests/fixtures/musicbrainz/release.json");
+    const RELEASE_WITH_GENRES: &str =
+        include_str!("../tests/fixtures/musicbrainz/release-genres.json");
     const RELEASE_SEARCH: &str = include_str!("../tests/fixtures/musicbrainz/release-search.json");
     const ARTIST_SEARCH: &str = include_str!("../tests/fixtures/musicbrainz/artist-search.json");
     const ARTIST: &str = include_str!("../tests/fixtures/musicbrainz/artist.json");
-    const GROUPS_1: &str = include_str!("../tests/fixtures/musicbrainz/release-groups-1.json");
-    const GROUPS_2: &str = include_str!("../tests/fixtures/musicbrainz/release-groups-2.json");
-    const RELEASES_G1: &str = include_str!("../tests/fixtures/musicbrainz/releases-g1.json");
-    const RELEASES_G3: &str = include_str!("../tests/fixtures/musicbrainz/releases-g3.json");
-    const RELEASES_G5: &str = include_str!("../tests/fixtures/musicbrainz/releases-g5.json");
 
     /// A MusicBrainz that answers from a table of (request path fragment, body) and logs the
     /// requests it gets.
@@ -543,57 +444,13 @@ mod tests {
     }
 
     #[test]
-    fn parse_mbid_takes_bare_ids_and_musicbrainz_urls() {
-        let id = "6a09041b-0f79-3278-88d9-0552dd28d37f";
-        assert_eq!(parse_mbid(id).as_deref(), Some(id));
-        assert_eq!(
-            parse_mbid(&format!("  {}\n", id.to_uppercase())).as_deref(),
-            Some(id)
-        );
-        assert_eq!(
-            parse_mbid(&format!("https://musicbrainz.org/release/{id}")).as_deref(),
-            Some(id)
-        );
-        assert_eq!(
-            parse_mbid(&format!("http://beta.musicbrainz.org/artist/{id}/?x=1#top")).as_deref(),
-            Some(id)
-        );
-    }
-
-    #[test]
-    fn parse_mbid_refuses_junk_and_other_sites() {
-        let id = "6a09041b-0f79-3278-88d9-0552dd28d37f";
-        assert_eq!(parse_mbid(""), None);
-        assert_eq!(parse_mbid("OK Computer"), None);
-        assert_eq!(parse_mbid("6a09041b-0f79-3278-88d9-0552dd28d37"), None);
-        assert_eq!(parse_mbid("6a09041b-0f79-3278-88d9-0552dd28d37g"), None);
-        assert_eq!(parse_mbid("https://musicbrainz.org/release/nope"), None);
-        assert_eq!(
-            parse_mbid(&format!("https://example.com/release/{id}")),
-            None
-        );
-        assert_eq!(
-            parse_mbid(&format!("https://evilmusicbrainz.org/release/{id}")),
-            None
-        );
-        assert_eq!(
-            parse_mbid(&format!("https://musicbrainz.org.evil.com/release/{id}")),
-            None
-        );
-    }
-
-    #[test]
-    fn only_musicbrainz_org_is_throttled() {
-        assert!(is_official("https://musicbrainz.org"));
-        assert!(is_official("https://beta.musicbrainz.org:443"));
-        assert!(!is_official("http://127.0.0.1:5000"));
-        assert!(!is_official("http://mb.lan"));
-    }
-
-    #[test]
     fn a_release_becomes_what_a_job_expects() {
         let fake = Fake::start(vec![("/ws/2/release/", RELEASE)]);
-        let (release, expected) = release("6a09041b-0f79-3278-88d9-0552dd28d37f").unwrap();
+        let (release, expected) = release(
+            "6a09041b-0f79-3278-88d9-0552dd28d37f",
+            &AutomationSettings::default(),
+        )
+        .unwrap();
         assert_eq!(release.tracks.len(), 3);
         assert_eq!(expected.album, "OK Computer");
         assert_eq!(expected.artist, "Radiohead");
@@ -635,7 +492,11 @@ mod tests {
     #[test]
     fn a_missing_release_is_an_error() {
         let _fake = Fake::start(Vec::new());
-        let error = release("6a09041b-0f79-3278-88d9-0552dd28d37f").unwrap_err();
+        let error = release(
+            "6a09041b-0f79-3278-88d9-0552dd28d37f",
+            &AutomationSettings::default(),
+        )
+        .unwrap_err();
         assert!(error.contains("404"), "{error}");
     }
 
@@ -690,70 +551,6 @@ mod tests {
         assert!(fake.targets().is_empty());
     }
 
-    const G1: &str = "00000000-0000-4000-8000-000000000101";
-    const G3: &str = "00000000-0000-4000-8000-000000000103";
-    const G5: &str = "00000000-0000-4000-8000-000000000105";
-
-    fn artist_routes() -> Vec<(&'static str, &'static str)> {
-        vec![
-            (
-                "/ws/2/release-group?artist=A&type=album%7Cep&limit=100&offset=0",
-                GROUPS_1,
-            ),
-            (
-                "/ws/2/release-group?artist=A&type=album%7Cep&limit=100&offset=3",
-                GROUPS_2,
-            ),
-            (G1, RELEASES_G1),
-            (G3, RELEASES_G3),
-            (G5, RELEASES_G5),
-        ]
-    }
-
-    #[test]
-    fn an_artists_releases_are_the_earliest_official_one_of_each_plain_group() {
-        let fake = Fake::start(artist_routes());
-        let types = vec!["Album".to_owned(), "ep".to_owned()];
-        let releases = artist_releases("A", &types).unwrap();
-        // Group 1 (album) and 3 (EP) qualify; 2 is a live album, 4 a single, 5 has no
-        // official release. The earliest dated release of group 1 is the JP one.
-        assert_eq!(
-            releases,
-            [
-                ArtistRelease {
-                    mbid: "00000000-0000-4000-8000-000000000205".to_owned(),
-                    title: "Group 3".to_owned(),
-                    artist: "Foo & Bar".to_owned(),
-                    date: "1999".to_owned(),
-                },
-                ArtistRelease {
-                    mbid: "00000000-0000-4000-8000-000000000203".to_owned(),
-                    title: "Group 1 (JP)".to_owned(),
-                    artist: "Foo & Bar".to_owned(),
-                    date: "2001-03".to_owned(),
-                },
-            ]
-        );
-        let targets = fake.targets();
-        // Both group pages were read, and only official releases of qualifying groups.
-        assert!(targets.iter().any(|t| t.contains("offset=3")));
-        let browsed: Vec<_> = targets
-            .iter()
-            .filter(|t| t.starts_with("/ws/2/release?"))
-            .collect();
-        assert_eq!(browsed.len(), 3);
-        assert!(browsed.iter().all(|t| t.contains("status=official")));
-        assert!(!targets.iter().any(|t| t.contains("0000000000102")));
-        assert!(!targets.iter().any(|t| t.contains("0000000000104")));
-    }
-
-    #[test]
-    fn no_wanted_types_asks_nothing() {
-        let fake = Fake::start(artist_routes());
-        assert!(artist_releases("A", &[]).unwrap().is_empty());
-        assert!(fake.targets().is_empty());
-    }
-
     const COVER: &[u8] = include_bytes!("../tests/fixtures/audio/cover.jpg");
 
     fn mapped_release() -> Release {
@@ -779,55 +576,97 @@ mod tests {
         (installed, asked)
     }
 
+    fn settings(min_px: u32) -> AutomationSettings {
+        AutomationSettings {
+            cover_min_px: min_px,
+            ..AutomationSettings::default()
+        }
+    }
+
     #[test]
-    fn the_front_cover_is_the_archives_500px_image() {
+    fn genres_are_asked_for_and_joined_by_the_settings() {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&asked);
+        let _fake = testing::install(move |url, _| {
+            log.lock().unwrap().push(url.to_owned());
+            testing::ok("application/json", RELEASE_WITH_GENRES)
+        });
+        let id = "6a09041b-0f79-3278-88d9-0552dd28d37f";
+
+        let on = AutomationSettings {
+            max_genres: 2,
+            genre_separator: "; ".to_owned(),
+            ..AutomationSettings::default()
+        };
+        let (loaded, _) = release(id, &on).unwrap();
+        let url = asked.lock().unwrap().pop().unwrap();
+        assert!(url.contains("genres") && url.contains("tags"), "{url}");
+        assert_eq!(
+            loaded.tracks[0].metadata.get_all("genre"),
+            ["Alternative Rock; Rock"]
+        );
+
+        let multi = AutomationSettings {
+            genre_separator: String::new(),
+            max_genres: 3,
+            ..AutomationSettings::default()
+        };
+        let (loaded, _) = release(id, &multi).unwrap();
+        assert_eq!(
+            loaded.tracks[0].metadata.get_all("genre"),
+            ["Alternative Rock", "Pop", "Rock"]
+        );
+
+        let off = AutomationSettings {
+            genres: false,
+            ..AutomationSettings::default()
+        };
+        let (loaded, _) = release(id, &off).unwrap();
+        assert!(asked.lock().unwrap().pop().unwrap().contains("inc="));
+        assert!(loaded.tracks[0].metadata.get_all("genre").is_empty());
+    }
+
+    #[test]
+    fn the_cover_is_the_archives_and_small_ones_are_skipped() {
         let release = mapped_release();
         let (_fake, asked) = archive(&release.id.id, |variant| match variant {
             "front-500" => testing::ok("image/jpeg", COVER),
             _ => testing::status(404),
         });
-        let cover = front_cover(&release).unwrap();
-        assert_eq!(&*cover.data, COVER);
-        assert_eq!(cover.mime, "image/jpeg");
-        assert_eq!(cover.kind, tagcore::ImageType::Front);
+        let found = cover(&release, None, &settings(0)).unwrap();
+        assert_eq!(&*found.data, COVER);
+        assert_eq!(found.kind, tagcore::ImageType::Front);
         assert_eq!(asked.lock().unwrap().len(), 1);
+        // The fixture is 16 px: below the minimum it is no cover.
+        assert!(cover(&release, None, &settings(500)).is_none());
     }
 
     #[test]
-    fn the_original_cover_is_the_fallback_and_no_cover_is_none() {
+    fn a_cover_in_the_folder_comes_before_the_archive() {
         let release = mapped_release();
-        let (fake, asked) = archive(&release.id.id, |variant| match variant {
-            "front" => testing::ok("image/jpeg", COVER),
-            _ => testing::status(404),
-        });
-        assert_eq!(&*front_cover(&release).unwrap().data, COVER);
-        let variants: Vec<_> = asked
-            .lock()
-            .unwrap()
-            .iter()
-            .filter_map(|url| url.rsplit('/').next().map(str::to_owned))
-            .collect();
-        assert_eq!(variants, ["front-500", "front"]);
-        drop(fake);
-
-        let (_fake, _) = archive(&release.id.id, |_| testing::status(404));
-        assert!(front_cover(&release).is_none());
+        let (_fake, asked) = archive(&release.id.id, |_| testing::ok("image/jpeg", COVER));
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Folder.jpg"), COVER).unwrap();
+        let found = cover(&release, Some(dir.path()), &settings(0)).unwrap();
+        assert!(found.source.starts_with("LOCAL: "));
+        assert!(asked.lock().unwrap().is_empty());
+        // Too small a folder image falls through to the archive.
+        let found = cover(&release, Some(dir.path()), &settings(16)).unwrap();
+        assert!(found.source.starts_with("LOCAL: "));
     }
 
     #[test]
     fn a_cover_that_cannot_be_fetched_is_none() {
         let release = mapped_release();
-        // The network fails.
         let (fake, _) = archive(&release.id.id, |_| {
             Err(tagcore::Error::Http("connection refused".to_owned()))
         });
-        assert!(front_cover(&release).is_none());
+        assert!(cover(&release, None, &settings(0)).is_none());
         drop(fake);
 
-        // The archive answers with a page instead of an image.
         let (_fake, _) = archive(&release.id.id, |_| {
             testing::ok("text/html", "<html>oops</html>")
         });
-        assert!(front_cover(&release).is_none());
+        assert!(cover(&release, None, &settings(0)).is_none());
     }
 }

@@ -62,7 +62,8 @@ pub async fn describe(
             date: String::new(),
         },
         WantKind::Release => {
-            let (_, expected) = blocking(move || musicbrainz::release(&target))
+            let settings = settings.clone();
+            let (_, expected) = blocking(move || musicbrainz::release(&target, &settings))
                 .await?
                 .map_err(Error::MusicBrainz)?;
             Description {
