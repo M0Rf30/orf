@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Packs the web UI (the `trunk build` output of `crates/orf-web`) for `src/web.rs` to embed:
-//! every file is compressed with brotli into `$OUT_DIR/web/<path>.br`.
+//! every file is compressed into `$OUT_DIR/web/<path>.br` (brotli) and `<path>.gz` (gzip, for browsers
+//! on plain HTTP, which do not take brotli there).
 //!
 //! The dist comes from `ORF_WEB_DIST` or `crates/orf-web/dist`. Without one the page says how to
 //! build it, so `cargo build`, `clippy` and `test` work on a checkout that never ran trunk.
@@ -42,6 +43,15 @@ fn compress(bytes: &[u8], quality: u32) -> Result<Vec<u8>, Box<dyn Error>> {
     Ok(packed)
 }
 
+fn gzip(bytes: &[u8], level: u32) -> std::io::Result<Vec<u8>> {
+    let mut writer = flate2::write::GzEncoder::new(
+        Vec::with_capacity(bytes.len() / 2),
+        flate2::Compression::new(level),
+    );
+    writer.write_all(bytes)?;
+    writer.finish()
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-env-changed=ORF_WEB_DIST");
     println!("cargo:rerun-if-changed=build.rs");
@@ -56,10 +66,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     fs::create_dir_all(&out)?;
     // Quality 11 is slow on a big wasm file; a release build is the one that ships.
-    let quality = if env::var("PROFILE").is_ok_and(|profile| profile == "release") {
-        11
+    let (quality, level) = if env::var("PROFILE").is_ok_and(|profile| profile == "release") {
+        (11, 9)
     } else {
-        5
+        (5, 6)
     };
 
     let mut found = Vec::new();
@@ -71,15 +81,19 @@ fn main() -> Result<(), Box<dyn Error>> {
             out.join("index.html.br"),
             compress(PLACEHOLDER.as_bytes(), 5)?,
         )?;
+        fs::write(out.join("index.html.gz"), gzip(PLACEHOLDER.as_bytes(), 6)?)?;
         return Ok(());
     }
     for path in found {
         let relative = path.strip_prefix(&dist)?;
         let target = out.join(format!("{}.br", relative.display()));
+        let bytes = fs::read(&path)?;
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(target, compress(&fs::read(&path)?, quality)?)?;
+        fs::write(target, compress(&bytes, quality)?)?;
+        let target = out.join(format!("{}.gz", relative.display()));
+        fs::write(target, gzip(&bytes, level)?)?;
     }
     Ok(())
 }

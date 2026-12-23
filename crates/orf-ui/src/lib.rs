@@ -209,6 +209,17 @@ mod web {
                 .is_some()
     }
 
+    /// Waits until the page lets the app start: its sign-in form comes first (`orfReady` in
+    /// `crates/orf-web/index.html`).
+    async fn page_ready() {
+        let ready = web_sys::window()
+            .and_then(|window| js_sys::Reflect::get(&window, &"orfReady".into()).ok())
+            .and_then(|ready| ready.dyn_into::<js_sys::Promise>().ok());
+        if let Some(ready) = ready {
+            let _ = wasm_bindgen_futures::JsFuture::from(ready).await;
+        }
+    }
+
     /// The address of the directory the page was served from, `https://host:port/base`.
     fn page_base() -> Option<String> {
         let location = web_sys::window()?.location();
@@ -235,6 +246,7 @@ mod web {
         gpui_platform::web_init();
 
         wasm_bindgen_futures::spawn_local(async move {
+            page_ready().await;
             let loading = web_sys::window()
                 .and_then(|window| window.document())
                 .and_then(|document| document.get_element_by_id("loading"));

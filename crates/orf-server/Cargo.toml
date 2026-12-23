@@ -38,14 +38,16 @@ rustls = { version = "0.23", default-features = false, features = ["std", "tls12
 getrandom = "0.4"
 md-5 = "0.11"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry"] }
-# The web UI, packed by build.rs, and its brotli decoder for clients that do not take `br`.
+# The web UI, packed by build.rs, and its brotli decoder for clients that take no compression.
 rust-embed = { workspace = true, features = ["interpolate-folder-path"] }
 brotli-decompressor = "6"
 
 [build-dependencies]
 brotli = "9"
+flate2 = "1"
 
 [dev-dependencies]
+flate2 = "1"
 http-body-util = "0.1"
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }

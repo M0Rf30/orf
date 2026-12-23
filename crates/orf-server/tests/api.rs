@@ -542,7 +542,7 @@ async fn session_cookies_are_scoped_to_the_url_base() {
 }
 
 #[tokio::test]
-async fn the_web_ui_goes_out_as_brotli_to_those_who_take_it() {
+async fn the_web_ui_goes_out_compressed_to_those_who_take_it() {
     let dir = tempfile::tempdir().expect("a directory");
     let app = orf_server::server::app(&daemon(dir.path()).await);
 
@@ -558,6 +558,22 @@ async fn the_web_ui_goes_out_as_brotli_to_those_who_take_it() {
     brotli_decompressor::BrotliDecompress(&mut packed.as_slice(), &mut unpacked)
         .expect("valid brotli");
     assert_eq!(unpacked, plain);
+
+    // Browsers on plain HTTP offer gzip but not brotli.
+    let gzip = ("accept-encoding", "gzip, deflate");
+    let (status, zipped_headers, zipped) = raw(&app, "GET", "/", &[gzip]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(zipped_headers[header::CONTENT_ENCODING], "gzip");
+    let mut unzipped = Vec::new();
+    std::io::Read::read_to_end(
+        &mut flate2::read::GzDecoder::new(zipped.as_slice()),
+        &mut unzipped,
+    )
+    .expect("valid gzip");
+    assert_eq!(unzipped, plain);
+    let tag = zipped_headers[header::ETAG].to_str().expect("a tag");
+    let (status, _, _) = raw(&app, "GET", "/", &[gzip, ("if-none-match", tag)]).await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
 
     // The tag of the document answers a second ask with nothing to send.
     let etag = headers[header::ETAG].to_str().expect("a tag").to_owned();

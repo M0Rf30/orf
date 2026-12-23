@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Gianluca Boiano
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The web UI: the `trunk build` output of `crates/orf-web`, embedded brotli-compressed
-//! (`build.rs`) and served at the root of the URL base.
+//! The web UI: the `trunk build` output of `crates/orf-web`, embedded compressed with
+//! brotli and gzip (`build.rs`) and served at the root of the URL base.
 //!
-//! A client that takes `br` gets the stored bytes as they are; any other gets them decompressed.
+//! A client that takes `br` or `gzip` gets the stored bytes as they are (browsers offer `br` only
+//! over HTTPS); any other gets them decompressed.
 //! A path that is no file and looks like a page falls back to `index.html`, so the UI can own its
 //! own addresses.
 
@@ -39,8 +40,8 @@ fn content_type(path: &str) -> &'static str {
     }
 }
 
-/// Whether the client's `Accept-Encoding` takes brotli.
-fn takes_brotli(headers: &HeaderMap) -> bool {
+/// Whether the client's `Accept-Encoding` takes `encoding`.
+fn takes(headers: &HeaderMap, encoding: &str) -> bool {
     headers
         .get_all(header::ACCEPT_ENCODING)
         .iter()
@@ -56,7 +57,7 @@ fn takes_brotli(headers: &HeaderMap) -> bool {
                     .and_then(|q| q.trim().parse::<f32>().ok())
                     .is_some_and(|q| q <= 0.0)
             });
-            name.eq_ignore_ascii_case("br") && !refused
+            name.eq_ignore_ascii_case(encoding) && !refused
         })
 }
 
@@ -94,10 +95,18 @@ pub async fn serve(request: Request) -> Response {
     if path.starts_with("api/") {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let (name, file) = match Dist::get(&format!("{path}.br")) {
+    // What is stored, and its `Content-Encoding`; without one the brotli copy is decompressed.
+    let (extension, encoding) = if takes(&parts.headers, "br") {
+        ("br", Some("br"))
+    } else if takes(&parts.headers, "gzip") {
+        ("gz", Some("gzip"))
+    } else {
+        ("br", None)
+    };
+    let (name, file) = match Dist::get(&format!("{path}.{extension}")) {
         Some(file) if !path.is_empty() => (path.to_owned(), file),
         _ if looks_like_file(path) => return StatusCode::NOT_FOUND.into_response(),
-        _ => match Dist::get("index.html.br") {
+        _ => match Dist::get(&format!("index.html.{extension}")) {
             Some(file) => ("index.html".to_owned(), file),
             None => return StatusCode::NOT_FOUND.into_response(),
         },
@@ -122,8 +131,8 @@ pub async fn serve(request: Request) -> Response {
     {
         return (StatusCode::NOT_MODIFIED, headers).into_response();
     }
-    let body = if takes_brotli(&parts.headers) {
-        headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static("br"));
+    let body = if let Some(encoding) = encoding {
+        headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static(encoding));
         file.data.into_owned()
     } else {
         match decompress(&file.data) {
@@ -161,12 +170,14 @@ mod tests {
     }
 
     #[test]
-    fn brotli_is_taken_only_when_asked_for() {
-        assert!(takes_brotli(&headers("gzip, deflate, br")));
-        assert!(takes_brotli(&headers("br;q=0.8, gzip")));
-        assert!(!takes_brotli(&headers("gzip, deflate")));
-        assert!(!takes_brotli(&headers("br;q=0, gzip")));
-        assert!(!takes_brotli(&HeaderMap::new()));
+    fn an_encoding_is_taken_only_when_asked_for() {
+        assert!(takes(&headers("gzip, deflate, br"), "br"));
+        assert!(takes(&headers("br;q=0.8, gzip"), "br"));
+        assert!(!takes(&headers("gzip, deflate"), "br"));
+        assert!(!takes(&headers("br;q=0, gzip"), "br"));
+        assert!(!takes(&HeaderMap::new(), "br"));
+        assert!(takes(&headers("gzip, deflate"), "gzip"));
+        assert!(!takes(&headers("br, gzip;q=0"), "gzip"));
     }
 
     #[test]

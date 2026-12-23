@@ -9,5 +9,8 @@
 target = "index.html"
 dist = "dist"
 public_url = "./"
+# No preload links: the loader's fetch carries no integrity, so a browser may not match it with the
+# preload and downloads the wasm twice. The loader is in the head and starts at once anyway.
+pattern_preload = ""
 # No COOP/COEP on GitHub Pages or in orfd: gpui-ce's `multithreaded` (Web Workers, shared-memory
 # wasm) is left off, so the page runs on one thread.

@@ -367,8 +367,13 @@
     </div>
     <script>
       // Without a session the page shows the form above; with one (or on a daemon that asks for
-      // none) the app underneath just runs. The paths are relative, so any url_base works.
+      // none) the app just runs. The app downloads meanwhile and starts once `orfReady` resolves
+      // (orf-ui lib.rs, web::run). The paths are relative, so any url_base works.
       (function () {
+        var ready;
+        window.orfReady = new Promise(function (resolve) {
+          ready = resolve;
+        });
         // The app's strings (orf-ui/i18n/*/orf-ui.ftl, the gate-* keys) for the languages it has.
         var strings = {
           en: {
@@ -459,9 +464,11 @@
             if (r.status === 401 || r.status === 403) {
               box.hidden = false;
               form.elements.username.focus();
+            } else {
+              ready();
             }
           })
-          .catch(function () {});
+          .catch(ready);
         form.addEventListener("submit", function (e) {
           e.preventDefault();
           button.disabled = true;
@@ -483,8 +490,9 @@
             .then(function (r) {
               if (r.ok) {
                 password.value = "";
-                // The app starts over with the cookie.
-                location.reload();
+                // The app has the cookie now. No reload: it would drop a download under way.
+                box.hidden = true;
+                ready();
                 return;
               }
               if (r.status === 401) {
